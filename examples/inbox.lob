@@ -1,0 +1,32 @@
+// Inbox reads email and drafts replies. Sending is the only part that waits
+// for a yes; reading and saving drafts don't.
+
+agent Inbox {
+  uses mail, files, clock
+
+  fn is_urgent(e: Email) -> Bool {
+    e.subject.lower().contains("urgent") or e.body.lower().contains("today")
+  }
+
+  fn reply_to(e: Email) -> Text {
+    "Hi,\n\nThanks for this. I'm on it and will get back to you by end of day.\n\nDana"
+  }
+
+  fn main() {
+    let mail_today = mail.inbox()
+    var urgent: List[Email] = []
+    for e in mail_today {
+      if is_urgent(e) {
+        urgent.push(e)
+      }
+    }
+    print("{mail_today.len()} emails, {urgent.len()} urgent")
+
+    for e in urgent {
+      files.save("drafts/{clock.today()}-{e.from}.txt", reply_to(e))
+      ask "Send a reply to {e.from} about \"{e.subject}\"?" {
+        mail.send!(e.from, "Re: {e.subject}", reply_to(e))
+      }
+    }
+  }
+}

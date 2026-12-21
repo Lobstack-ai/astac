@@ -1,0 +1,10 @@
+// Refused: Ledger was only given files, but tries to email.
+agent Ledger {
+  uses files
+  fn main() {
+    let report = files.read("report.txt")
+    ask "Email the report to the board?" {
+      mail.send!("board@northwind.com", "Report", report)
+    }
+  }
+}

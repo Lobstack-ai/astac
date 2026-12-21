@@ -1,0 +1,4 @@
+/target
+examples/northwind/payments.txt
+examples/northwind/mail/sent/
+examples/northwind/drafts/

@@ -1,0 +1,7 @@
+// Refused: pays without asking anyone.
+agent Ledger {
+  uses pay
+  fn main() {
+    pay.send!("Fly.io", $240, "Invoice 4021")
+  }
+}
