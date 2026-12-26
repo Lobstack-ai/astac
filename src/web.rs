@@ -84,7 +84,7 @@ fn go(mode: &str, src: &str, answers: &str, day: &str, time: &str, agent: &str, 
 fn wanted(rt: &Runtime, w: &interp::live::Want) -> String {
     match w {
         interp::live::Want::Do(a) => format!("\"state\":\"do\",\"want\":{},\"words\":{},\"permanent\":{},\"agent\":{}", interp::live::act_json(a), q(&a.words()),
-            a.what.split_once('.').is_some_and(|(c, o)| explain::permanent(c, o).is_some()), json::maybe(rt.agent.as_deref())),
+            a.what.split_once('.').is_some_and(|(c, o)| rt.is_permanent(c, o)), json::maybe(rt.agent.as_deref())),
         interp::live::Want::Ask => format!("\"state\":\"ask\",\"ask\":{},\"agent\":{},\"allows\":{},\"acts\":[{}],\"all\":{},\"stops\":{}", q(rt.waiting.as_deref().unwrap_or("")),
             json::maybe(rt.waiting_who.as_deref()), json::list(&rt.waiting_allows),
             rt.waiting_acts.iter().map(|a| format!("{{\"act\":{},\"words\":{}}}", interp::live::act_json(a), q(&a.words()))).collect::<Vec<_>>().join(","), rt.waiting_all, json::maybe(rt.waiting_stops.as_deref())),

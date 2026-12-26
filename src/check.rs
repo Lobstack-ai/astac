@@ -28,6 +28,8 @@ pub enum Ty {
     List(Box<Ty>),
     Record(String),
     Enum(String),
+    /// Whatever a connected app sent back. Its parts are looked up by name.
+    Data,
     Map(Box<Ty>, Box<Ty>),
     /// Only for the items of an empty list, until we learn what goes in it.
     Unknown,
@@ -42,6 +44,7 @@ impl fmt::Display for Ty {
             Ty::Bool => write!(f, "Bool"),
             Ty::Money => write!(f, "Money"),
             Ty::Nothing => write!(f, "Nothing"),
+            Ty::Data => write!(f, "Data"),
             Ty::List(t) => write!(f, "List[{}]", t),
             Ty::Record(n) | Ty::Enum(n) => write!(f, "{}", n),
             Ty::Map(k, v) => write!(f, "Map[{}, {}]", k, v),
@@ -141,10 +144,61 @@ fn plain_action(cap: &str, op: &str) -> String {
     }
 }
 
-/// When an agent runs, if Astac understands it: as five cron fields, or "mail" when mail starts it.
-pub fn when(s: &str) -> Option<String> {
-    let s = s.to_lowercase();
-    let v: Vec<&str> = s.split(' ').collect();
+/// When an agent runs by itself.
+#[derive(Debug, Clone, PartialEq)]
+pub enum When {
+    /// Five cron fields.
+    Time(String),
+    Mail,
+    /// A new file in one of its folders.
+    File(String),
+    /// A new row in one of the person's tables, by its name.
+    Row(String),
+    /// A page that says something else than it did.
+    Page(String),
+}
+
+impl When {
+    /// What happened, as `main` can take it: its type, and what that is in words.
+    pub fn hands(&self) -> Option<(&'static str, &'static str)> {
+        Some(match self {
+            When::Time(_) => return None,
+            When::Mail => ("Email", "the email"),
+            When::File(_) => ("Text", "where the file is"),
+            When::Row(_) => ("Data", "the row"),
+            When::Page(_) => ("Text", "what the page says now"),
+        })
+    }
+    pub fn json(&self) -> String {
+        let (kind, of) = match self {
+            When::Time(_) => return "null".into(),
+            When::Mail => ("mail", ""),
+            When::File(f) => ("file", f.as_str()),
+            When::Row(t) => ("row", t.as_str()),
+            When::Page(p) => ("page", p.as_str()),
+        };
+        format!("{{\"kind\":{},\"of\":{}}}", crate::json::q(kind), crate::json::q(of))
+    }
+}
+
+pub fn when(s: &str) -> Option<When> {
+    // Names and addresses keep their capitals. The words around them don't matter.
+    let low = s.to_ascii_lowercase();
+    let around = |a: &str, b: &str| {
+        let x = s.get(a.len()..s.len().checked_sub(b.len())?)?;
+        (low.starts_with(a) && low.ends_with(b) && !x.is_empty() && x.trim() == x && x.len() <= 200 && !x.contains(['"', '\n', '\r'])).then(|| x.to_string())
+    };
+    if let Some(f) = around("when a file is added to ", "") {
+        let f = f.trim_end_matches('/').to_string();
+        return f.split('/').all(|p| !p.is_empty() && !p.starts_with('.') && !p.contains(['\\', ':'])).then_some(When::File(f));
+    }
+    if let Some(t) = around("when a row is added to ", "") {
+        return Some(When::Row(t));
+    }
+    if let Some(p) = around("when ", " changes") {
+        return (site_of(&p).is_some() && !p.contains(' ')).then_some(When::Page(p));
+    }
+    let v: Vec<&str> = low.split(' ').collect();
     let time = |t: &str| {
         let (h, m) = t.split_once(':')?;
         let (h, m) = (h.parse::<u32>().ok()?, if m.len() == 2 { m.parse::<u32>().ok()? } else { return None });
@@ -152,12 +206,12 @@ pub fn when(s: &str) -> Option<String> {
     };
     let days = [("day", "*"), ("weekday", "1-5"), ("monday", "1"), ("tuesday", "2"), ("wednesday", "3"), ("thursday", "4"), ("friday", "5"), ("saturday", "6"), ("sunday", "0")];
     match v.as_slice() {
-        ["every", "hour"] => Some("0 * * * *".into()),
-        ["when", "mail", "arrives"] => Some("mail".into()),
+        ["every", "hour"] => Some(When::Time("0 * * * *".into())),
+        ["when", "mail", "arrives"] => Some(When::Mail),
         ["every", d, "at", t] => {
             let (h, m) = time(t)?;
             let d = days.iter().find(|x| x.0 == *d)?.1;
-            Some(format!("{} {} * * {}", m, h, d))
+            Some(When::Time(format!("{} {} * * {}", m, h, d)))
         }
         _ => None,
     }
@@ -220,6 +274,7 @@ impl Checker {
                 "Bool" => Ty::Bool,
                 "Money" => Ty::Money,
                 "Nothing" => Ty::Nothing,
+                "Data" => Ty::Data,
                 "String" => {
                     self.err(Diag::new("Astac calls this type Text.", *s).help("Write Text instead of String."));
                     Ty::Text
@@ -281,9 +336,8 @@ impl Checker {
                 self.types.insert(t.name.clone(), Rc::new(fields));
             }
         }
-        for c in &prog.caps {
-            self.err(Diag::new("Only LobstackOS defines capabilities in this version.", c.span)
-                .help("Use files, mail, pay, web, calendar, code, model, memory, notify, workshop or clock. Your own capabilities (connectors) come in a later version."));
+        for c in prog.caps.iter().filter(|c| !c.app) {
+            self.err(Diag::new("Only LobstackOS defines capabilities.", c.span).help("For a connected app, write app instead: app slack { fn … }."));
         }
         for c in &system.caps {
             let mut ops = HashMap::new();
@@ -293,6 +347,9 @@ impl Checker {
                 ops.insert(o.name.clone(), Sig { params, ret, irreversible: o.irreversible, uses: vec![c.name.clone()] });
             }
             self.caps.insert(c.name.clone(), ops);
+        }
+        for c in prog.caps.iter().filter(|c| c.app) {
+            self.app(c);
         }
 
         for f in &prog.fns {
@@ -341,9 +398,10 @@ impl Checker {
             }
             self.agent_sites.insert(a.name.clone(), a.sites.iter().map(|(s, _)| s.clone()).collect());
             if let Some((r, sp)) = &a.runs {
-                if when(r).is_none() {
-                    self.err(Diag::new(format!("Astac doesn't know when \"{}\" is.", r), *sp)
-                        .help("Try \"every day at 8:00\", \"every weekday at 8:00\", \"every Friday at 16:00\", \"every hour\" or \"when mail arrives\"."));
+                match when(r) {
+                    None => self.err(Diag::new(format!("Astac doesn't know when \"{}\" is.", r), *sp)
+                        .help("Try \"every weekday at 8:00\", \"every hour\", \"when mail arrives\", \"when a file is added to invoices\", \"when a row is added to Leads\" or \"when https://ecb.europa.eu/rates changes\".")),
+                    Some(w) => self.starts(a, &w, *sp),
                 }
             }
             let mut m = HashMap::new();
@@ -462,6 +520,76 @@ impl Checker {
             if !uses.iter().any(|u| u == "model") {
                 self.err(Diag::new("This agent has a model limit but can't ask a model.", s).help("Add model to its uses line, or remove the limit."));
             }
+        }
+    }
+
+    /// What starts an agent has to be something it can see, and `main` takes what happened or nothing.
+    fn starts(&mut self, a: &AgentDecl, w: &When, at: Span) {
+        let needs = match w {
+            When::File(_) => Some("files"),
+            When::Page(_) => Some("web"),
+            When::Mail => Some("mail"),
+            _ => None,
+        };
+        if let Some(c) = needs.filter(|c| !a.uses.iter().any(|u| u.0 == *c)) {
+            self.err(Diag::new(format!("{} starts on something it can't see, because it doesn't use {}.", a.name, c), at).help(format!("Add {} to its uses line.", c)));
+        }
+        if let When::Page(p) = w {
+            let sites: Vec<String> = a.sites.iter().map(|s| s.0.clone()).collect();
+            if needs.is_some() && !site_of(p).is_some_and(|h| site_ok(&h, &sites)) {
+                self.err(Diag::new("The page this agent starts on isn't on one of its sites.", at).help("Add the website to its sites line."));
+            }
+        }
+        let Some(main) = a.fns.iter().find(|f| f.name == "main") else { return };
+        let Some((ty, words)) = w.hands() else { return };
+        match main.params.as_slice() {
+            [] => {}
+            [p] => {
+                let t = self.resolve(&p.ty);
+                if t != Ty::Unknown && t.to_string() != ty {
+                    self.err(Diag::new(format!("What starts this agent is {}, so main takes it as {}, not {}.", words, ty, t), p.span));
+                }
+            }
+            [_, p, ..] => self.err(Diag::new(format!("Nobody is there to give {} when this agent starts by itself.", p.name), p.span).help(format!("main can take one thing: {}, as {}.", words, ty))),
+        }
+    }
+
+    /// A connected app and the actions this program uses. Lobstack compares them with the real app when it's installed.
+    fn app(&mut self, c: &CapDecl) {
+        if self.caps.contains_key(&c.name) {
+            self.err(Diag::new(format!("There's already something called {} here.", c.name), c.span));
+            return;
+        }
+        if c.ops.is_empty() {
+            self.err(Diag::new(format!("{} needs at least one action.", c.name), c.span).help("List the ones this program uses, like: fn list_channels() -> Data."));
+        }
+        let mut ops: HashMap<String, Sig> = HashMap::new();
+        for o in &c.ops {
+            let params: Vec<(String, Ty)> = o.params.iter().map(|p| (p.name.clone(), self.resolve(&p.ty))).collect();
+            for (p, (_, t)) in o.params.iter().zip(&params) {
+                if !self.sendable(t, 0) {
+                    self.err(Diag::new(format!("{} can't be sent to an app.", t), p.span).help("Use Text, Int, Float, Bool, Data, a type of your own made of those, or a List or Map of them."));
+                }
+            }
+            let ret = o.ret.as_ref().map(|t| self.resolve(t)).unwrap_or(Ty::Nothing);
+            if !matches!(ret, Ty::Data | Ty::Text | Ty::Nothing | Ty::Unknown) {
+                self.err(Diag::new(format!("{}.{} can't promise {}, because the app decides what it sends.", c.name, o.name, ret), o.span).help("Give back Data and look up the parts you need, or Text for all of it as it came."));
+            }
+            if ops.contains_key(&o.name) {
+                self.err(Diag::new(format!("{} already has an action called {}.", c.name, o.name), o.span));
+            }
+            ops.insert(o.name.clone(), Sig { params, ret, irreversible: o.irreversible, uses: vec![c.name.clone()] });
+        }
+        self.caps.insert(c.name.clone(), ops);
+    }
+
+    fn sendable(&self, t: &Ty, depth: usize) -> bool {
+        match t {
+            Ty::Text | Ty::Int | Ty::Float | Ty::Bool | Ty::Data | Ty::Unknown => true,
+            Ty::List(x) => self.sendable(x, depth + 1),
+            Ty::Map(k, v) => **k == Ty::Text && self.sendable(v, depth + 1),
+            Ty::Record(n) => depth < 8 && self.types.get(n).is_some_and(|f| f.iter().all(|x| self.sendable(&x.1, depth + 1))),
+            _ => false,
         }
     }
 
@@ -868,7 +996,7 @@ impl Checker {
                 let outside = matches!(&**try_, Expr::Call { callee, bang: false, .. }
                     if matches!(&**callee, Expr::Field(c, _, _) if matches!(&**c, Expr::Ident(n, _) if self.caps.contains_key(n) && ctx.lookup(n).is_none()))
                     || matches!(&**callee, Expr::Field(c, m, _) if m == "run" && matches!(&**c, Expr::Ident(n, _) if self.agent_fns.contains_key(n) && ctx.lookup(n).is_none()))
-                    || matches!(&**callee, Expr::Field(_, m, _) if matches!(m.as_str(), "get" | "first" | "last"))
+                    || matches!(&**callee, Expr::Field(_, m, _) if matches!(m.as_str(), "get" | "first" | "last" | "text" | "int" | "float" | "bool" | "list" | "items"))
                     || matches!(&**callee, Expr::Ident(n, _) if n == "parse_money" || n == "parse_int"));
                 if !outside {
                     self.err(Diag::new("else after a call is for things that might not work out, like web.read(…), files.read(…) or prices.get(…).", *span)
@@ -1237,6 +1365,16 @@ impl Checker {
                 }
                 (vec![t("field", Ty::Text)], ot.clone())
             }
+            (Ty::Data, "get") => (vec![t("name", Ty::Text)], Ty::Data),
+            (Ty::Data, "text") => (vec![t("name", Ty::Text)], Ty::Text),
+            (Ty::Data, "int") => (vec![t("name", Ty::Text)], Ty::Int),
+            (Ty::Data, "float") => (vec![t("name", Ty::Text)], Ty::Float),
+            (Ty::Data, "bool") => (vec![t("name", Ty::Text)], Ty::Bool),
+            (Ty::Data, "list") => (vec![t("name", Ty::Text)], Ty::List(Box::new(Ty::Data))),
+            (Ty::Data, "has") => (vec![t("name", Ty::Text)], Ty::Bool),
+            (Ty::Data, "items") => (vec![], Ty::List(Box::new(Ty::Data))),
+            (Ty::Data, "names") => (vec![], Ty::List(Box::new(Ty::Text))),
+            (Ty::Data, "words") => (vec![], Ty::Text),
             (Ty::Map(k, v), "get") => (vec![t("name", (**k).clone())], (**v).clone()),
             (Ty::Map(k, _), "has") => (vec![t("name", (**k).clone())], Ty::Bool),
             (Ty::Map(k, v), "set") => {

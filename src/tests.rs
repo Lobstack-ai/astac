@@ -303,7 +303,7 @@ fn going_over_the_limit_is_not_something_else_can_hide() {
 #[test]
 fn runs_is_plain_words() {
     for ok in ["every hour", "every day at 7:30", "every weekday at 8:00", "every Friday at 16:00", "when mail arrives"] {
-        run(&format!("agent A {{\n  uses clock\n  runs \"{}\"\n  fn main() {{ print(\"x\") }}\n}}", ok), &temp("runs"), vec![]);
+        run(&format!("agent A {{\n  uses clock, mail\n  runs \"{}\"\n  fn main() {{ print(\"x\") }}\n}}", ok), &temp("runs"), vec![]);
     }
     assert!(errors("agent A {\n  uses clock\n  runs \"now and then\"\n  fn main() { print(\"x\") }\n}").contains("doesn't know when"));
 }
@@ -1080,11 +1080,23 @@ fn a_permission_covers_only_what_it_says() {
 
 #[test]
 fn times_become_schedules() {
-    for (w, c) in [("every weekday at 8:00", "0 8 * * 1-5"), ("every Friday at 16:05", "5 16 * * 5"), ("every day at 7:30", "30 7 * * *"), ("every Sunday at 0:00", "0 0 * * 0"), ("every hour", "0 * * * *"), ("when mail arrives", "mail")] {
-        assert_eq!(crate::check::when(w).as_deref(), Some(c));
+    use crate::check::{when, When};
+    for (w, c) in [("every weekday at 8:00", "0 8 * * 1-5"), ("every Friday at 16:05", "5 16 * * 5"), ("every day at 7:30", "30 7 * * *"), ("every Sunday at 0:00", "0 0 * * 0"), ("every hour", "0 * * * *")] {
+        assert_eq!(when(w), Some(When::Time(c.into())));
+    }
+    for (w, c) in [
+        ("when mail arrives", When::Mail),
+        ("when a file is added to Invoices/2026", When::File("Invoices/2026".into())),
+        ("when a row is added to New leads", When::Row("New leads".into())),
+        ("When https://ecb.europa.eu/Rates changes", When::Page("https://ecb.europa.eu/Rates".into())),
+    ] {
+        assert_eq!(when(w), Some(c));
+    }
+    for bad in ["when a file is added to ", "when a file is added to ../x", "when a file is added to .astac", "when a file is added to C:/x", "when a row is added to  x", "when  changes", "when changes", "when http://a.com changes", "when it changes", "when é changes"] {
+        assert_eq!(when(bad), None, "{}", bad);
     }
     for bad in ["every day at 24:00", "every day at 8:5", "every  hour", "every day at 8:60", "daily"] {
-        assert_eq!(crate::check::when(bad), None);
+        assert_eq!(when(bad), None);
     }
 }
 
@@ -1109,4 +1121,126 @@ fn a_card_says_when_a_limit_would_stop_it() {
     rt.echo = false;
     assert!(rt.run_main().is_err());
     assert!(rt.waiting_stops.unwrap().contains("limit of $5.00") && rt.waiting_all);
+}
+
+#[test]
+fn an_agent_starts_on_something_it_can_see() {
+    let go = |uses: &str, runs: &str, main: &str| format!("agent A {{\n  uses {}\n  runs \"{}\"\n  fn main({}) {{ print(\"x\") }}\n}}", uses, runs, main);
+    for (u, r, m) in [("files", "when a file is added to in", ""), ("files", "when a file is added to in", "path: Text"), ("mail", "when mail arrives", "email: Email"), ("clock", "when a row is added to Leads", "row: Data"), ("web\n  sites \"a.com\"", "when https://x.a.com/p changes", "page: Text")] {
+        assert!(load("t", &go(u, r, m)).is_ok(), "{} {}", r, m);
+    }
+    for (u, r, m, want) in [
+        ("clock", "when a file is added to in", "", "doesn't use files"),
+        ("clock", "when mail arrives", "", "doesn't use mail"),
+        ("mail", "when mail arrives", "email: Text", "takes it as Email"),
+        ("files", "when a file is added to in", "a: Text, b: Text", "Nobody is there to give b"),
+        ("web\n  sites \"a.com\"", "when https://b.com/p changes", "", "isn't on one of its sites"),
+    ] {
+        let e = errors(&go(u, r, m));
+        assert!(e.contains(want), "{}", e);
+    }
+    // It can't start itself, however the folder is spelled. Next to it is fine.
+    for (path, stops) in [("in/b.txt", true), ("./IN/b.txt", true), ("in2/b.txt", false), ("out/b.txt", false)] {
+        let r = run(&format!("agent A {{\n  uses files\n  runs \"when a file is added to in\"\n  fn main() {{ files.save(\"{}\", \"x\") }}\n}}", path), &temp("loop"), vec![]);
+        assert_eq!(r.err.is_some_and(|e| e.contains("can't put one there itself")), stops, "{}", path);
+    }
+}
+
+const SLACK: &str = "app slack {\n  fn list_channels(limit: Int) -> Data\n  fn post_message!(channel_id: Text, text: Text)\n  fn reply!(text: Text) -> Data\n}\n";
+
+#[test]
+fn an_app_answers_with_data() {
+    let src = format!("{}{}", SLACK, r##"
+agent Hello {
+  uses slack
+  fn main() {
+    for c in slack.list_channels(100).list("channels") {
+      if c.text("name") == "general" {
+        let id = c.text("id")
+        ask "Say hello in #{c.text("name")}?" { slack.post_message!(id, "Hello") }
+      }
+    }
+  }
+}
+"##);
+    let test = r##"
+test "it says hello once" {
+  trial.app("slack.list_channels", """{"ok":true,"channels":[{"id":"C1","name":"random"},{"id":"C2","name":"general","topic":{"value":"All"},"n":3,"f":2.5,"no":null}]}""")
+  trial.yes()
+  Hello.run()
+  expect trial.did("slack.post_message channel_id C2, text Hello")
+  expect not trial.did("slack.post_message channel_id C1")
+}
+test "a no is a no" {
+  trial.app("slack.list_channels", """{"channels":[{"id":"C2","name":"general"}]}""")
+  Hello.run()
+  expect not trial.did("slack.post_message")
+}
+test "nothing set up is nothing there" {
+  expect stop "didn't answer" { Hello.run() }
+}
+test "looking things up" {
+  trial.app("slack.list_channels", """{"a":{"b":"deep","n":3,"f":2.5,"yes":true,"no":null,"l":[1,"two"]},"x.y":"dotted"}""")
+  let d = slack.list_channels(1)
+  expect d.text("a.b") == "deep"
+  expect d.text("x.y") == "dotted"
+  expect d.get("a").int("n") == 3
+  expect d.text("a.n") == "3"
+  expect d.float("a.f") == 2.5
+  expect d.bool("a.yes")
+  expect not d.has("a.no")
+  expect (d.text("a.nope") else "none") == "none"
+  expect (d.int("a.f") else 0) == 0
+  expect d.list("a.l").len() == 2
+  expect d.list("a.l").last().words() == "two"
+  expect d.names() == ["a", "x.y"]
+  expect stop "no whole number called" { print("{d.int("a.b")}") }
+  expect stop "isn't a list" { print("{d.items().len()}") }
+}
+"##;
+    let u = load("t", &format!("{}{}", src, test)).unwrap_or_else(|e| panic!("{}", e));
+    for r in crate::interp::run_tests(&u.prog, 0) {
+        assert!(r.problem.is_none(), "{}: {}", r.name, r.problem.unwrap().msg);
+    }
+}
+
+#[test]
+fn an_app_follows_the_three_rules() {
+    let with = |app: &str, uses: &str, body: &str| format!("{}\nagent A {{\n  uses {}\n  fn main() {{\n    {}\n  }}\n}}", app, uses, body);
+    for (app, uses, body, want) in [
+        (SLACK, "clock", "print(slack.list_channels(1).words())", "slack"),
+        (SLACK, "slack", "slack.post_message!(\"C\", \"x\")", "ask"),
+        (SLACK, "slack", "slack.post_message(\"C\", \"x\")", "!"),
+        (SLACK, "slack", "slack.delete_everything()", "delete_everything"),
+        ("app pay {\n  fn send(to: Text)\n}", "pay", "print(\"x\")", "already something called pay"),
+        ("app x {\n}", "x", "print(\"x\")", "at least one action"),
+        ("app x {\n  fn a(m: Money)\n}", "x", "print(\"x\")", "can't be sent to an app"),
+        ("app x {\n  fn a() -> List[Text]\n}", "x", "print(\"x\")", "can't promise"),
+        ("app x {\n  fn a()\n  fn a!()\n}", "x", "print(\"x\")", "already has an action called a"),
+        ("capability x {\n  fn a()\n}", "x", "print(\"x\")", "write app instead"),
+        ("type T {\n  t: List[T]\n}\napp x {\n  fn a(t: T)\n}", "x", "print(\"x\")", "can't be sent"),
+    ] {
+        let e = errors(&with(app, uses, body));
+        assert!(e.contains(want), "{} -> {}", body, e);
+    }
+}
+
+#[test]
+fn an_apps_powers_are_shown_and_gaining_one_is_noticed() {
+    use crate::explain::{powers, Powers};
+    let p = |app: &str, body: &str| -> Powers {
+        let u = load("t", &format!("{}\nagent A {{\n  uses slack\n  fn main() {{\n    {}\n  }}\n}}", app, body)).unwrap_or_else(|e| panic!("{}", e));
+        powers(&u.prog, &u.prog.agents[0])
+    };
+    let less = p("app slack {\n  fn list_channels(limit: Int) -> Data\n}", "print(slack.list_channels(1).words())");
+    assert_eq!(less.can(), ["read from Slack (list channels)"]);
+    let more = p(SLACK, "ask \"?\" { slack.post_message!(\"C\", \"x\") }");
+    assert!(more.permanent.iter().any(|x| x == "post message in Slack"));
+    assert_eq!(more.more_than(&less), ["post message in Slack (asks first)"]);
+    // Reading one more thing is one more thing, even in an app it already had.
+    let reads = p("app slack {\n  fn list_channels(limit: Int) -> Data\n  fn get_users() -> Data\n}", "print(\"x\")");
+    assert_eq!(reads.more_than(&less), ["read from Slack (get users)"]);
+    assert!(less.more_than(&reads).is_empty());
+    let j = Json::parse(&more.json()).unwrap();
+    assert_eq!(j.get("apps").list()[0].get("actions").list()[1].get("permanent"), &Json::Bool(true));
 }

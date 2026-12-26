@@ -83,6 +83,8 @@ pub struct OpSig {
 #[derive(Debug, Clone)]
 pub struct CapDecl {
     pub name: String,
+    /// A connected app, declared by the program. Otherwise one LobstackOS provides.
+    pub app: bool,
     pub ops: Vec<OpSig>,
     pub span: Span,
 }

@@ -25,6 +25,8 @@ use crate::json::{self, Json};
 pub struct Act {
     pub what: String,
     pub args: Vec<Val>,
+    /// For a connected app: what it calls each of them.
+    pub names: Vec<String>,
 }
 
 pub enum Want {
@@ -63,12 +65,15 @@ pub fn val_json(v: &Val) -> String {
         Val::Nothing => "null".into(),
         Val::List(l) => format!("[{}]", l.iter().map(val_json).collect::<Vec<_>>().join(",")),
         Val::Record(_, f) => format!("{{{}}}", f.iter().map(|(k, v)| format!("{}:{}", json::q(k), val_json(v))).collect::<Vec<_>>().join(",")),
+        Val::Data(j) => j.to_string(),
+        Val::Map(m) => format!("{{{}}}", m.iter().map(|(k, v)| format!("{}:{}", json::q(&k.val().to_string()), val_json(v))).collect::<Vec<_>>().join(",")),
         other => json::q(&other.to_string()),
     }
 }
 
 pub fn act_json(a: &Act) -> String {
-    format!("{{\"do\":{},\"args\":[{}]}}", json::q(&a.what), a.args.iter().map(val_json).collect::<Vec<_>>().join(","))
+    let with = if a.names.is_empty() { String::new() } else { format!(",\"with\":{{{}}}", a.names.iter().zip(&a.args).map(|(n, v)| format!("{}:{}", json::q(n), val_json(v))).collect::<Vec<_>>().join(",")) };
+    format!("{{\"do\":{},\"args\":[{}]{}}}", json::q(&a.what), a.args.iter().map(val_json).collect::<Vec<_>>().join(","), with)
 }
 
 fn same(a: &Json, v: &[Val]) -> bool {
@@ -94,6 +99,20 @@ fn read_value(what: &str, j: &Json) -> Option<Val> {
             _ => None,
         },
         _ => Some(Val::Nothing),
+    }
+}
+
+pub fn email(j: &Json) -> Option<Val> {
+    read_value("mail.inbox", &Json::List(vec![j.clone()])).and_then(|v| if let Val::List(l) = v { l.into_iter().next() } else { None })
+}
+
+/// What an app sent, as the program declared it.
+pub fn app_value(a: &OpSig, j: &Json) -> Val {
+    match &a.ret {
+        None => Val::Nothing,
+        Some(TypeExpr::Named(n, _)) if n == "Text" => Val::Text(Val::Data(j.clone()).to_string()),
+        Some(TypeExpr::Named(n, _)) if n == "Nothing" => Val::Nothing,
+        _ => Val::Data(j.clone()),
     }
 }
 
@@ -148,8 +167,9 @@ impl<'p> Runtime<'p> {
         }
     }
 
-    pub(super) fn do_live(&mut self, what: &str, args: &[Val], span: Span) -> R<Val> {
-        let j = self.next(Want::Do(Act { what: what.into(), args: args.to_vec() }), span)?;
+    pub(super) fn do_live(&mut self, act: Act, app: Option<&OpSig>, span: Span) -> R<Val> {
+        let j = self.next(Want::Do(act.clone()), span)?;
+        let (what, args) = (act.what.as_str(), &act.args[..]);
         if j.get("do").str() != Some(what) || !same(j.get("args"), args) {
             return fail(CHANGED, span);
         }
@@ -159,6 +179,11 @@ impl<'p> Runtime<'p> {
         }
         if *j.get("ok") != Json::Bool(true) {
             return Err(Ctrl::Miss(Diag::new(short(j.get("error").str().unwrap_or("It didn't work.")), span)));
+        }
+        if let Some(a) = app {
+            let v = app_value(a, j.get("value"));
+            self.room(super::weight(&v, 0, MAX_VALUE).unwrap_or(usize::MAX), span)?;
+            return Ok(v);
         }
         let v = read_value(what, j.get("value")).ok_or_else(|| Ctrl::Miss(Diag::new(format!("{} sent back something Astac can't read.", what), span)))?;
         self.room(j.get("value").str().map(|s| s.len()).unwrap_or(0), span)?;

@@ -42,7 +42,7 @@ test "pays only after a yes" {
 - `sites "ecb.europa.eu"`: the only websites it can open. Required with `web`.
 - `limit spend $500 per run`: required if another agent is going to install it and it uses `pay`.
 - `limit model 20 per run`: the most questions it can ask a model. Without this line it's 100.
-- `runs "every weekday at 8:00"`: also `every day at 7:30`, `every Friday at 16:00`, `every hour`, `when mail arrives`.
+- `runs "every weekday at 8:00"`: also `every day at 7:30`, `every Friday at 16:00`, `every hour`. Or when something happens: `when mail arrives`, `when a file is added to invoices` (a folder of its own), `when a row is added to Leads` (a table in Lobstack), `when https://ecb.europa.eu/rates changes` (a page on its `sites`). Then `main` can take what happened: `fn main(email: Email)`, `fn main(path: Text)`, `fn main(row: Data)`, `fn main(page: Text)`. It can't save into the folder that starts it.
 - `team Reader, Writer`: agents it can hand work to with `Reader.run(…)`. This agent's own `uses` and `sites` must include everything theirs do. A yes given to this agent doesn't count for them: each one asks for itself.
 - `builds with files, notify`: the most it can give to agents it builds with `workshop`.
 
@@ -68,12 +68,13 @@ fn say(s: State) -> Text {
 - `if x > 3 { … } else { … }`, `while …`, `for x in list { … }`, `for i in 0..10 { … }`, `break`, `continue`, `return`.
 - `and`, `or`, `not`. Comparisons don't chain: write `a < b and b < c`.
 - The last line of a function is what it gives back. There are no lambdas, and no functions inside functions.
-- Without an `else`, a call that doesn't work out stops the program. A broken rule, like going over a limit, always stops it. `call(…) else value` is for things that might not work out: any capability action without `!`, `parse_money`, `parse_int`, `map.get`, `list.first`, `list.last` and `Agent.run`.
+- Without an `else`, a call that doesn't work out stops the program. A broken rule, like going over a limit, always stops it. `call(…) else value` is for things that might not work out: any capability action without `!`, `parse_money`, `parse_int`, `map.get`, `list.first`, `list.last`, looking something up in `Data`, and `Agent.run`.
 
 ## Actions on values
 - List: `len is_empty contains push first last take(n) reverse unique sort sum join(text) sort_by("field")`
 - Map: `get(k) set(k, v) has(k) remove(k) names values len is_empty`
 - Text: `len is_empty contains starts_with ends_with upper lower trim lines split(by) replace(from, to) take(n)`
+- Data, which is what an app sends: `text(name) int(name) float(name) bool(name) list(name) get(name) has(name) items() names() words()`. A name can go deeper: `issue.text("user.login")`. `list` and `items` give `List[Data]`, and `words` gives all of it as text. A part that isn't there doesn't work out, so use `else`: `issue.text("body") else ""`.
 - `parse_money` and `parse_int` read text that is only the amount or number, like `"$45.00"`. For an amount inside a sentence, cut it out first with `split` or `between`, or ask the model for the amount only.
 - Functions: `print(x) parse_money(text) parse_int(text) float(n) round(x)`
 
@@ -88,11 +89,20 @@ fn say(s: State) -> Text {
 - `memory`: `save(name, text) read(name) names() forget(name)`, kept between runs
 - `notify`: `tell(text)` lets the person know something without waiting
 - `clock`: `today()` gives `"2026-12-31"`, `time()` gives `"09:41"`
+- Connected apps, like Slack, GitHub, Stripe, Notion and Linear: declare the actions you use at the top of the file, then put the app on the `uses` line.
+```astac
+app slack {
+  fn list_channels(limit: Int) -> Data
+  fn post_message!(channel_id: Text, text: Text)
+}
+```
+  The names and what each one takes have to be the app's own, so look them up first (`describe_app` in Lobstack). Anything that isn't only reading needs `!`. Everything an action takes has to be given, so leave out what's optional when you declare it. A reading action gives back `Data`.
 - `workshop`: `guide() check(program) test(program) agents() program(name) past(name) propose(program, why) install!(program, why)`. `check` gives `ok`, `problems`, `summary`, `needs`, `permanent`. `test` gives `ok`, `passed`, `failed`, `text`. `install!` gives true or false.
 
 ## Tests
 A test runs in a made-up world. Nothing in it is real, an `ask` with no answer set up is a no, and a `model.answer` with no answer set up doesn't work out.
-- Set up: `trial.file(path, text) trial.mail(from, subject, body) trial.page(address, text) trial.event(title, day, time) trial.code(command, ok, text) trial.model(answer) trial.yes() trial.no() trial.today(day) trial.remember(agent, name, text)`
+- Set up: `trial.file(path, text) trial.mail(from, subject, body) trial.page(address, text) trial.event(title, day, time) trial.code(command, ok, text) trial.model(answer) trial.app(action, answer) trial.yes() trial.no() trial.today(day) trial.remember(agent, name, text)`
+- What an app sends back is JSON in raw text: `trial.app("slack.list_channels", """{"channels": []}""")`. `trial.data(json)` makes Data to start an agent with a row. What was done reads like `trial.did("slack.post_message channel_id C1, text Hello")`.
 - For agents that build agents: `trial.installed(program) trial.past(agent, action, detail, status)`
 - Run the agent: `Ledger.run()`, with whatever its `main` takes. It gives back what `main` gives back.
 - Look: `expect a == b`, `expect trial.did("mail.send to ana@a.com")`, `expect not trial.did("pay.send")`, `expect trial.did("notify.tell \"Lunch at 12\"")`, `expect trial.read(path) == "…"`, `expect trial.printed("…")`, `trial.receipts()`, `expect stop "over this agent's limit" { Ledger.run() }`

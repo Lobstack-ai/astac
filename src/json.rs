@@ -36,6 +36,31 @@ pub enum Json {
     Map(Vec<(String, Json)>),
 }
 
+impl std::fmt::Display for Json {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Json::Null => write!(f, "null"),
+            Json::Bool(b) => write!(f, "{}", b),
+            Json::Num(n) => write!(f, "{}", n),
+            Json::Str(s) => write!(f, "{}", q(s)),
+            Json::List(l) => {
+                write!(f, "[")?;
+                for (i, x) in l.iter().enumerate() {
+                    write!(f, "{}{}", if i > 0 { "," } else { "" }, x)?;
+                }
+                write!(f, "]")
+            }
+            Json::Map(m) => {
+                write!(f, "{{")?;
+                for (i, (k, x)) in m.iter().enumerate() {
+                    write!(f, "{}{}:{}", if i > 0 { "," } else { "" }, q(k), x)?;
+                }
+                write!(f, "}}")
+            }
+        }
+    }
+}
+
 impl Json {
     pub fn get(&self, k: &str) -> &Json {
         match self {

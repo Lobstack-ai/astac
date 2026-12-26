@@ -7,7 +7,9 @@ use std::fmt;
 use std::io::{BufRead, Write};
 use std::path::{Component, Path};
 
+use crate::check::{when, When};
 use crate::ast::*;
+use crate::json::Json;
 use crate::diag::{Diag, Span};
 use crate::explain;
 use crate::vfs::Fs;
@@ -55,6 +57,8 @@ pub enum Val {
     /// An enum's choice, and the values it holds.
     Choice(String, Vec<Val>),
     Map(BTreeMap<Key, Val>),
+    /// What a connected app sent back.
+    Data(Json),
 }
 
 impl PartialEq for Val {
@@ -69,6 +73,7 @@ impl PartialEq for Val {
             (List(a), List(b)) => a == b,
             (Choice(a, x), Choice(b, y)) => a == b && x == y,
             (Map(a), Map(b)) => a == b,
+            (Data(a), Data(b)) => a == b,
             // Fields are equal in whatever order they were written.
             (Record(a, x), Record(b, y)) => a == b && x.len() == y.len() && x.iter().all(|(k, v)| y.iter().any(|(j, w)| j == k && v == w)),
             _ => false,
@@ -125,6 +130,8 @@ impl fmt::Display for Val {
                 }
                 write!(f, " }}")
             }
+            Val::Data(Json::Str(s)) => write!(f, "{}", s),
+            Val::Data(j) => write!(f, "{}", j),
             Val::Choice(n, v) if v.is_empty() => write!(f, "{}", n),
             Val::Choice(n, v) => write!(f, "{}({})", n, v.iter().map(quoted).collect::<Vec<_>>().join(", ")),
             Val::Map(m) => write!(f, "[{}]", m.iter().map(|(k, v)| format!("{}: {}", k.val(), quoted(v))).collect::<Vec<_>>().join(", ")),
@@ -224,6 +231,12 @@ pub struct Runtime<'p> {
     pub agent: Option<String>,
     agents: HashMap<String, &'p AgentDecl>,
     choices: HashMap<String, &'p EnumDecl>,
+    /// The folder that starts this agent when a file is added to it.
+    starts_on: Option<String>,
+    /// What a yes to a connected app allows, in words.
+    app_acts: explain::Apps,
+    /// The connected apps the program declares.
+    apps: HashMap<String, &'p CapDecl>,
     frames: Vec<Frame>,
     /// The agent the run started with. Its team works under its name.
     lead: String,
@@ -261,6 +274,7 @@ pub struct Runtime<'p> {
     allows: HashMap<*const Block, Vec<String>>,
     trial: bool,
     answers: std::collections::VecDeque<String>,
+    app_answers: HashMap<String, std::collections::VecDeque<String>>,
     nest: usize,
     depth: usize,
 }
@@ -360,6 +374,9 @@ impl<'p> Runtime<'p> {
             agent: agent.map(|a| a.name.clone()),
             agents: prog.agents.iter().map(|a| (a.name.clone(), a)).collect(),
             choices: prog.enums.iter().map(|e| (e.name.clone(), e)).collect(),
+            starts_on: agent.and_then(starts_on),
+            app_acts: explain::app_acts(prog),
+            apps: prog.caps.iter().filter(|c| c.app).map(|c| (c.name.clone(), c)).collect(),
             frames: vec![agent.map(Frame::of).unwrap_or_else(|| Frame {
                 name: String::new(),
                 uses: prog.fns.iter().find(|f| f.name == "main").and_then(|f| f.uses.as_ref()).map(|u| u.iter().map(|x| x.0.clone()).collect()).unwrap_or_default(),
@@ -384,6 +401,7 @@ impl<'p> Runtime<'p> {
             model_command: None,
             trial: false,
             answers: Default::default(),
+            app_answers: HashMap::new(),
             nest: 0,
             depth: 0,
             waiting_who: None,
@@ -417,6 +435,10 @@ impl<'p> Runtime<'p> {
         self.receipts.push(Receipt { time, who, action: action.into(), detail, status });
     }
 
+    pub fn is_permanent(&self, cap: &str, op: &str) -> bool {
+        self.apps.get(cap).map(|a| a.ops.iter().any(|o| o.name == op && o.irreversible)).unwrap_or_else(|| explain::permanent(cap, op).is_some())
+    }
+
     /// What `main` needs before it can start: names and types.
     pub fn needs(&self) -> Vec<(String, TypeExpr)> {
         self.agent_fns.get("main").map(|f| f.params.iter().map(|p| (p.name.clone(), p.ty.clone())).collect()).unwrap_or_default()
@@ -445,6 +467,9 @@ impl<'p> Runtime<'p> {
                     "false" | "no" => Ok(Val::Bool(false)),
                     _ => Err(format!("{} should be yes or no, not \"{}\".", n, v)),
                 },
+                // What started it, or what an app sent. Both travel as JSON.
+                "Data" => Ok(Val::Data(Json::parse(v).unwrap_or(Json::Str(v.clone())))),
+                "Email" => Json::parse(v).and_then(|j| live::email(&j)).ok_or_else(|| format!("{} should be an email, as JSON: {{\"from\": \"…\", \"subject\": \"…\", \"body\": \"…\"}}.", n)),
                 _ => Err(format!("{} can only be given by another agent.", n)),
             }
         }).collect()
@@ -486,9 +511,15 @@ impl<'p> Runtime<'p> {
         if self.lead.is_empty() {
             self.lead = a.name.clone();
         }
+        // A test starts an agent the way it would start itself.
+        let was_on = self.starts_on.clone();
+        if self.trial && self.frames.len() == 1 {
+            self.starts_on = starts_on(a);
+        }
         self.frames.push(Frame::of(a));
         let r = self.call_fn(main, args);
         self.frames.pop();
+        self.starts_on = was_on;
         (self.agent, self.agent_fns, self.approved, self.lead) = was;
         r
     }
@@ -815,7 +846,7 @@ impl<'p> Runtime<'p> {
                 let allows = match self.allows.get(&at) {
                     Some(a) => a.clone(),
                     None => {
-                        let a = explain::a_yes_allows(then, &self.agent_fns, &self.fns);
+                        let a = explain::a_yes_allows(then, &self.agent_fns, &self.fns, &self.app_acts);
                         self.allows.insert(at, a.clone());
                         a
                     }
@@ -999,6 +1030,36 @@ impl<'p> Runtime<'p> {
         }
     }
 
+    /// Looks something up in what an app sent. What isn't there, or isn't what was asked for, is a miss.
+    fn look(&mut self, j: &Json, m: &str, args: Vec<Val>, span: Span) -> R<Val> {
+        let name = args.first().map(|a| a.to_string()).unwrap_or_default();
+        let miss = |what: &str| Ctrl::Miss(Diag::new(if m == "items" { "This isn't a list.".to_string() } else { format!("There's no {} called \"{}\" in what the app sent.", what, short(&name)) }, span));
+        let whole = |n: f64| (n.fract() == 0.0 && n.abs() < 9e15).then_some(n as i64);
+        let p = part(j, &name);
+        let list = |l: &[Json]| Val::List(l.iter().cloned().map(Val::Data).collect());
+        Ok(match (m, p) {
+            ("has", p) => Val::Bool(p.is_some()),
+            ("words", _) => {
+                let s = Val::Data(j.clone()).to_string();
+                self.room(s.len(), span)?;
+                Val::Text(s)
+            }
+            ("names", _) => Val::List(if let Json::Map(m) = j { m.iter().map(|(k, _)| Val::Text(k.clone())).collect() } else { vec![] }),
+            ("items", _) => match j {
+                Json::List(l) => list(l),
+                _ => return Err(miss("list")),
+            },
+            ("get", Some(x)) => Val::Data(x.clone()),
+            ("list", Some(Json::List(l))) => list(l),
+            // Ids are often numbers, and a program that wants one as words can have it.
+            ("text", Some(x @ (Json::Str(_) | Json::Num(_) | Json::Bool(_)))) => Val::Text(Val::Data(x.clone()).to_string()),
+            ("int", Some(Json::Num(n))) => Val::Int(whole(*n).ok_or_else(|| miss("whole number"))?),
+            ("float", Some(Json::Num(n))) => Val::Float(*n),
+            ("bool", Some(Json::Bool(b))) => Val::Bool(*b),
+            _ => return Err(miss(match m { "text" => "text", "int" => "whole number", "float" => "number", "bool" => "yes or no", "list" => "list", _ => "part" })),
+        })
+    }
+
     fn method(&mut self, obj: &'p Expr, m: &str, mut args: Vec<Val>, span: Span, env: &mut Env) -> R<Val> {
         if matches!(m, "push" | "set" | "remove") {
             let at = self.place(obj, env)?;
@@ -1019,6 +1080,7 @@ impl<'p> Runtime<'p> {
         Ok(match (o, m) {
             (Val::List(v), "len") => Val::Int(v.len() as i64),
             (Val::Text(t), "len") => Val::Int(t.chars().count() as i64),
+            (Val::Data(j), m) => self.look(&j, m, args, span)?,
             (Val::List(v), "is_empty") => Val::Bool(v.is_empty()),
             (Val::Text(t), "is_empty") => Val::Bool(t.is_empty()),
             (Val::List(v), "contains") => Val::Bool(v.contains(&args[0])),
@@ -1161,6 +1223,25 @@ impl<'p> Runtime<'p> {
         }
     }
 
+    /// A connected app when nothing is real: the answers a test set up, or a file in the folder.
+    fn pretend_app(&mut self, cap: &str, a: &OpSig, act: &live::Act, span: Span) -> R<Val> {
+        if a.irreversible {
+            if !self.trial {
+                let _ = self.fs.append(&format!("apps/{}.sent.txt", cap), &format!("{}\n", act.words().replace('\n', " ")));
+            }
+            return Ok(if a.ret.is_some() { Val::Data(Json::Null) } else { Val::Nothing });
+        }
+        let said = match self.app_answers.get_mut(&act.what) {
+            // The last answer stays, so a program can ask more than once.
+            Some(q) if q.len() > 1 => q.pop_front(),
+            Some(q) => q.front().cloned(),
+            None if self.trial => None,
+            None => self.fs.read(&format!("apps/{}.json", act.what)).ok(),
+        };
+        let said = said.ok_or_else(|| Ctrl::Miss(Diag::new(format!("{} didn't answer.", act.what), span)))?;
+        Ok(live::app_value(a, &Json::parse(&said).unwrap_or(Json::Str(said))))
+    }
+
     fn capability(&mut self, cap: &str, op: &str, args: Vec<Val>, span: Span) -> R<Val> {
         let action = format!("{}.{}", cap, op);
         // Second lock on what it was given. The checker has already looked.
@@ -1169,12 +1250,13 @@ impl<'p> Runtime<'p> {
             self.receipt(&action, "it wasn't given this".into(), Status::Blocked);
             return fail(format!("{} was stopped, because this program wasn't given {}.", action, cap), span);
         }
-        let irreversible = explain::permanent(cap, op).is_some();
+        let app: Option<&'p OpSig> = self.apps.get(cap).and_then(|a| a.ops.iter().find(|o| o.name == op));
+        let irreversible = self.is_permanent(cap, op);
         if irreversible && self.approved == 0 {
             self.receipt(&action, "no one approved it".into(), Status::Blocked);
             return fail(format!("{} was stopped because no one approved it.", action), span);
         }
-        if self.ahead.is_some() && !irreversible && !live::only_reads(cap, op) {
+        if self.ahead.is_some() && !irreversible && app.is_none() && !live::only_reads(cap, op) {
             return fail(live::AHEAD, span);
         }
         let mut status = if irreversible { Status::YouApproved } else { Status::Allowed };
@@ -1183,10 +1265,20 @@ impl<'p> Runtime<'p> {
             other => other.to_string(),
         };
         let io = |e: std::io::Error, what: String| Ctrl::Miss(Diag::new(format!("Couldn't {}: {}.", what, e.to_string().to_lowercase()), span));
+        let act = live::Act { what: action.clone(), args: args.clone(), names: app.map(|a| a.params.iter().map(|p| p.name.clone()).collect()).unwrap_or_default() };
         // The rules come first, whoever does the work.
         match (cap, op) {
+            _ if app.is_some() => {}
             ("files", _) => {
-                self.path(&text(0), span)?;
+                let p = self.path(&text(0), span)?;
+                // Saving where it watches would start it again, and again.
+                if let ("save" | "write", Some(w)) = (op, self.starts_on.as_deref()) {
+                    let (p, w) = (p.to_lowercase(), w.to_lowercase());
+                    if p == w || p.starts_with(&format!("{}/", w)) {
+                        self.receipt(&action, format!("\"{}\"", text(0)), Status::Blocked);
+                        return fail(format!("This agent starts when a file is added to {}, so it can't put one there itself. Save it in another folder.", w), span);
+                    }
+                }
             }
             ("web", _) => {
                 self.site(&action, &text(0), span)?;
@@ -1195,14 +1287,15 @@ impl<'p> Runtime<'p> {
             _ => {}
         }
         if irreversible {
-            let act = live::Act { what: action.clone(), args: args.clone() };
+            let act = act.clone();
             if let Some(a) = &mut self.ahead {
                 if a.len() >= 100 || cap == "workshop" {
                     return fail(live::AHEAD, span);
                 }
                 a.push(act);
                 self.spent_more(&args);
-                return Ok(Val::Nothing);
+                // What the app will send back isn't known yet, and what comes next may turn on it.
+                return if app.is_some_and(|a| a.ret.is_some()) { fail(live::AHEAD, span) } else { Ok(Val::Nothing) };
             }
             if let Some(p) = &mut self.permitted {
                 // A standing permission covers the payments that were looked at, and nothing else.
@@ -1214,18 +1307,23 @@ impl<'p> Runtime<'p> {
                 status = Status::YourPermission;
             }
         }
-        if self.live.is_some() && live::outside(cap) {
+        if self.live.is_some() && (app.is_some() || live::outside(cap)) {
             if cap == "model" {
                 self.may_ask_model(span)?;
             }
-            let v = self.do_live(&action, &args, span)?;
+            let v = self.do_live(act.clone(), app, span)?;
             if (cap, op) == ("pay", "send") {
                 self.spent_more(&args);
                 self.note_paid(&args);
             }
             if op != "exists" {
-                self.receipt(&action, live::Act { what: action.clone(), args: args.clone() }.detail(), status);
+                self.receipt(&action, act.detail(), status);
             }
+            return Ok(v);
+        }
+        if let Some(a) = app {
+            let v = self.pretend_app(cap, a, &act, span)?;
+            self.receipt(&action, act.detail(), status);
             return Ok(v);
         }
         let result = match (cap, op) {
@@ -1435,6 +1533,32 @@ fn is_ours(part: &str) -> bool {
 }
 
 /// Roughly how many bytes a value takes to copy. None when that's more than `room`, or it's nested too deep.
+fn starts_on(a: &AgentDecl) -> Option<String> {
+    match a.runs.as_ref().and_then(|r| when(&r.0)) {
+        Some(When::File(f)) => Some(f),
+        _ => None,
+    }
+}
+
+fn data_size(j: &Json) -> usize {
+    64 + match j {
+        Json::Str(s) => s.len(),
+        Json::List(l) => l.iter().map(data_size).sum(),
+        Json::Map(m) => m.iter().map(|(k, x)| k.len() + data_size(x)).sum(),
+        _ => 0,
+    }
+}
+
+/// One part of what an app sent: "title", or "user.name" for a part of a part.
+fn part<'a>(j: &'a Json, name: &str) -> Option<&'a Json> {
+    let Json::Map(m) = j else { return None };
+    if let Some((_, v)) = m.iter().find(|(k, _)| k == name) {
+        return (*v != Json::Null).then_some(v);
+    }
+    let (a, b) = name.split_once('.')?;
+    part(part(j, a)?, b)
+}
+
 fn weight(v: &Val, depth: usize, room: usize) -> Option<usize> {
     if depth > VALUE_DEPTH {
         return None;
@@ -1446,6 +1570,7 @@ fn weight(v: &Val, depth: usize, room: usize) -> Option<usize> {
     };
     match v {
         Val::Text(t) => add(Some(t.len()))?,
+        Val::Data(j) => add(Some(data_size(j)))?,
         Val::List(l) | Val::Choice(_, l) => {
             for x in l {
                 add(weight(x, depth + 1, room))?;

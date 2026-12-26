@@ -97,6 +97,17 @@ impl Parser {
             t => Err(Diag::new(format!("Expected {} here, but found {}.", what, tok_name(&t)), self.span())),
         }
     }
+    /// A name where no word of the language could stand, so apps can call things `limit` or `type`.
+    fn any_word(&mut self, what: &str) -> R<(String, Span)> {
+        use Tok::*;
+        match self.peek() {
+            t @ (Fn | Let | Var | If | Else | While | For | In | Return | True | False | And | Or | Not | Type | Agent | Capability | Uses | Ask | Limit | Spend | Per | Match) => {
+                let n = format!("{:?}", t).to_lowercase();
+                Ok((n, self.bump().span))
+            }
+            _ => self.ident(what),
+        }
+    }
     /// A line break before the current token ends the expression, unless
     /// we're inside brackets.
     fn line_ends(&self) -> bool {
@@ -131,7 +142,8 @@ impl Parser {
                 Tok::Fn => p.fns.push(self.fn_decl()?),
                 Tok::Type => p.types.push(self.type_decl()?),
                 Tok::Agent => p.agents.push(self.agent_decl()?),
-                Tok::Capability => p.caps.push(self.cap_decl()?),
+                Tok::Capability => p.caps.push(self.cap_decl(false)?),
+                Tok::Ident(w) if w == "app" => p.caps.push(self.cap_decl(true)?),
                 Tok::Ident(w) if w == "enum" => p.enums.push(self.enum_decl()?),
                 Tok::Ident(w) if w == "import" => {
                     self.bump();
@@ -212,12 +224,12 @@ impl Parser {
         Ok(TypeExpr::Named(name, s))
     }
 
-    fn params(&mut self) -> R<Vec<Param>> {
+    fn params(&mut self, app: bool) -> R<Vec<Param>> {
         self.expect(&Tok::LParen, "'('")?;
         self.depth += 1;
         let mut ps = Vec::new();
         while !self.at(&Tok::RParen) {
-            let (name, s) = self.ident("a parameter name")?;
+            let (name, s) = if app { self.any_word("what the app calls it")? } else { self.ident("a parameter name")? };
             self.expect(&Tok::Colon, &format!("':' and a type after '{}', like {}: Text", name, name))?;
             let ty = self.type_expr()?;
             ps.push(Param { name, span: s.to(ty.span()), ty });
@@ -242,7 +254,7 @@ impl Parser {
         let start = self.expect(&Tok::Fn, "fn")?;
         let (name, _) = self.ident("a function name")?;
         let irreversible = self.eat(&Tok::Bang);
-        let params = self.params()?;
+        let params = self.params(false)?;
         let ret = if self.eat(&Tok::Arrow) { Some(self.type_expr()?) } else { None };
         let uses = if self.eat(&Tok::Uses) { Some(self.uses_list()?) } else { None };
         let body = self.block()?;
@@ -259,7 +271,7 @@ impl Parser {
         self.expect(&Tok::LBrace, "'{'")?;
         let mut fields = Vec::new();
         while !self.at(&Tok::RBrace) {
-            let (f, s) = self.ident("a field name")?;
+            let (f, s) = self.any_word("a field name")?;
             self.expect(&Tok::Colon, "':'")?;
             let ty = self.type_expr()?;
             fields.push(Param { name: f, span: s.to(ty.span()), ty });
@@ -269,21 +281,23 @@ impl Parser {
         Ok(TypeDecl { name, fields, span: start.to(end) })
     }
 
-    fn cap_decl(&mut self) -> R<CapDecl> {
-        let start = self.expect(&Tok::Capability, "capability")?;
-        let (name, _) = self.ident("a capability name")?;
+    /// `capability files { … }` in the prelude, or `app slack { … }` in a program.
+    fn cap_decl(&mut self, app: bool) -> R<CapDecl> {
+        let start = self.span();
+        self.bump();
+        let (name, _) = self.ident(if app { "the app's name, like slack" } else { "a capability name" })?;
         self.expect(&Tok::LBrace, "'{'")?;
         let mut ops = Vec::new();
         while !self.at(&Tok::RBrace) {
             let s = self.expect(&Tok::Fn, "fn")?;
-            let (op, _) = self.ident("an action name")?;
+            let (op, _) = self.any_word("an action name")?;
             let irreversible = self.eat(&Tok::Bang);
-            let params = self.params()?;
+            let params = self.params(app)?;
             let ret = if self.eat(&Tok::Arrow) { Some(self.type_expr()?) } else { None };
             ops.push(OpSig { name: op, irreversible, params, ret, span: s.to(self.prev_span()) });
         }
         let end = self.expect(&Tok::RBrace, "'}'")?;
-        Ok(CapDecl { name, ops, span: start.to(end) })
+        Ok(CapDecl { name, app, ops, span: start.to(end) })
     }
 
     fn agent_decl(&mut self) -> R<AgentDecl> {
@@ -650,7 +664,7 @@ impl Parser {
                 }
                 Tok::Dot => {
                     self.bump();
-                    let (f, fs) = self.ident("a field or action name after '.'")?;
+                    let (f, fs) = self.any_word("a field or action name after '.'")?;
                     e = Expr::Field(Box::new(e.clone()), f, e.span().to(fs));
                 }
                 _ => break,
@@ -805,7 +819,7 @@ impl Parser {
                     let saved = self.depth;
                     self.depth = 1;
                     while !self.at(&Tok::RBrace) {
-                        let (f, fs) = self.ident("a field name")?;
+                        let (f, fs) = self.any_word("a field name")?;
                         self.expect(&Tok::Colon, &format!("':' and a value for {}", f))?;
                         let v = self.expr()?;
                         fields.push((f, v.clone(), fs.to(v.span())));

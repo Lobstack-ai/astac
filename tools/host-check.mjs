@@ -86,4 +86,32 @@ live({ source: ahead, files }, (w) => { const a = w.state === "ask" ? { ask: w.a
 const e = live({ source: ahead, files, journal: j }, () => assert.fail("asked again"))
 assert.equal(e.end.state, "done", JSON.stringify(e.end))
 
+// A connected app, started by a row: the outside is told which action, by the app's own names, and whether it's permanent.
+const bugs = `app linear {
+  fn search(query: Text, limit: Int) -> Data
+  fn create!(title: Text, labels: List[Text], more: Map[Text, Int])
+}
+agent B {
+  uses linear
+  runs "when a row is added to Bugs"
+  fn main(row: Data) {
+    let n = linear.search(row.text("Title"), 5).list("issues").len()
+    var more = Map[Text, Int]
+    more.set("seen", n)
+    ask "File it?" { linear.create!(row.text("Title"), ["bug"], more) }
+  }
+}`
+const saw = []
+const b = live({ source: bugs, give: { row: '{"Title":"It \\"broke\\""}' } }, (w) => {
+  saw.push(w)
+  if (w.state === "ask") return { ask: w.ask, yes: true }
+  return { ...w.want, ok: true, value: w.want.do === "linear.search" ? { issues: [1, 2] } : null }
+})
+assert.equal(b.end.state, "done", JSON.stringify(b.end))
+assert.deepEqual(saw.map((w) => w.permanent), [false, undefined, true])
+assert.deepEqual(saw[0].want.with, { query: 'It "broke"', limit: 5 })
+assert.deepEqual(saw[2].want.with, { title: 'It "broke"', labels: ["bug"], more: { seen: 2 } })
+assert.deepEqual(saw[1].allows, ["create in Linear"])
+assert.ok(saw[1].all && saw[1].acts.length === 1)
+
 console.log(`The build that runs for real works. 5,000 actions: ${ms} ms, ${Math.round(r.mb)} MB.`)
