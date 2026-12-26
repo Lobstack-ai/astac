@@ -1,4 +1,4 @@
-# Astac 0.5: the language of LobstackOS
+# Astac 0.6: the language of LobstackOS
 
 Astac was called Lob until December 24, 2026. Files end in `.astc`.
 
@@ -158,6 +158,19 @@ Agents, their notes and their receipts are kept in `.astac` inside the folder. T
 
 **What this doesn't promise.** Passing its tests doesn't mean an agent is good, only that it isn't worse at what the tests cover. A program could also work out that it's in a test. The three rules still hold either way, because they don't depend on the tests.
 
+### Trying a new version on old work (new in 0.6)
+
+A run is a program, what it started from, and everything it was told. Give a program the same answers and it does the same things, so a kept run can be gone through again with a new version and nothing real happening. `workshop.rehearse(program, who)` and `astac rehearse` do that and compare the two.
+
+- **Better:** it no longer asks for something the person turned down, or it finishes where it used to stop.
+- **Worse:** it no longer does something the person said yes to, it stops where it used to finish, or it asks again for what was turned down.
+- **Different:** it would do something new, or do the same thing another way. Nobody has said whether they want that, so it isn't called better.
+- **Unknown:** it needs something the record doesn't hold. Nothing is guessed.
+
+An agent gets the counts and the kinds of change, never what was in a run. Whoever runs the program should hold some runs back from the agent and show the person how the version did on those. An agent that works on other agents can't be tried this way, because they have changed since.
+
+This doesn't promise that a version is good, only how it compares on work that has already happened.
+
 ### Connected apps (new in 0.5)
 
 A program declares the actions it uses from an app, and puts the app on its `uses` line:
@@ -186,7 +199,7 @@ app slack {
 | `clock` | `today()`, `time()` |
 | `memory` (0.3) | `save(name, text)`, `read(name)`, `names()`, `forget(name)`. Kept between runs |
 | `notify` (0.3) | `tell(text)`. Doesn't wait for an answer |
-| `workshop` (0.3) | `guide()`, `check(program)`, `test(program)`, `agents()`, `program(who)`, `past(who)`, `propose(program, why)`, `install!(program, why)` |
+| `workshop` (0.3) | `guide()`, `check(program)`, `test(program)`, `rehearse(program, who)` (0.6), `agents()`, `program(who)`, `past(who)`, `propose(program, why)`, `install!(program, why)` |
 | `trial` (0.3) | Only in tests. See `astac guide` |
 | `web` (0.2) | `read(address)`, `send!(address, text)`. Only the sites on the `sites` line |
 | `calendar` (0.2) | `events(day)`, `add(title, day, time)`, `invite!(who, title, day, time)`, `remove!(title, day)` |
@@ -216,6 +229,7 @@ The browser build has the journal as `step`, and the app's build waits, as `live
 astac new Digest                            start a new agent, with a test
 astac check digest.astc                    check without running
 astac test digest.astc                     run its tests
+astac rehearse digest.astc runs.jsonl      try it on runs that already happened
 astac explain digest.astc                  what it can do, in plain words
 astac run digest.astc --folder ./northwind run it, asking on the terminal
 astac install digest.astc --folder ./desk  install it, or a new version of it
@@ -245,7 +259,7 @@ LobstackOS runs on a Linux kernel. The kernel and drivers stay in C and Rust, as
 ## 8. What's next
 
 1. **Mail and calendars from Google.**
-2. **Past runs you can look back at**, kept for as long as a person chooses, or not at all.
+2. **A test of who writes good Astac**: plain-language jobs with hidden tests.
 3. **Outside agents** (Claude, Codex, Copilot) as team members under the same rules.
 4. **The Store takes Astac programs**, with signed versions.
 5. **Compile to WebAssembly components**, so a capability an agent wasn't given isn't there at all.

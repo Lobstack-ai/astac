@@ -23,7 +23,7 @@ cargo test
 
 ## Where it stands
 
-Version 0.5. The checker, the runtime, the receipts, the tests and the workshop all work, here and in the browser.
+Version 0.6. The checker, the runtime, the receipts, the tests and the workshop all work, here and in the browser.
 
 From the command line, mail, payments, websites, the calendar and code are files in the folder you give it, so every effect is safe to try. The model can be real: `--model "<command>"`. For everything else to be real, the program runs inside the Lobstack app, which does each thing it asks for. See "Pretend and real" in `SPEC.md`.
 
