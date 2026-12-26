@@ -177,6 +177,8 @@ From the command line, and in every test, the outside is pretend: mail, payments
 - The limits, the sites and the folder are checked before anything is asked of the outside.
 - If the program or the answers changed in between, the run stops instead of guessing.
 
+**In the Lobstack app** the outside is the app's own tools, under the app's own approvals and rules. It differs from the above in three ways today. If the app restarts in the middle of a run, that run ends and the next one starts from the top, so anything permanent asks again. `code.run` runs in the agent's repository, and has the internet unless the repository's network limit is on. And payments that don't ask are set in the agent's wallet rules, not with `astac allow`. `calendar` and `web.send!` aren't connected yet, and say so when they're used.
+
 The browser build has this as `step`. `today()` and `time()` stay as they were when the run started.
 
 ## 6. Tools
