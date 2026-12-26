@@ -140,6 +140,10 @@ capability trial {
   fn page(address: Text, text: Text)
   fn event(title: Text, day: Text, time: Text)
   fn code(command: Text, ok: Bool, text: Text)
+  // What a connected app sends back, as JSON: trial.app("slack.list_channels", """{ … }""")
+  fn app(action: Text, answer: Text)
+  // JSON as Data, for an agent that starts on a row.
+  fn data(json: Text) -> Data
   // The model's next answer. Call it again for the one after that.
   fn model(answer: Text)
   // The person's next answer to an ask. With none left, the answer is no.

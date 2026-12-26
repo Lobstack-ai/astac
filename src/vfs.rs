@@ -8,7 +8,8 @@ use std::path::PathBuf;
 /// Paths are relative, use '/', and have already been checked by the runtime.
 pub enum Fs {
     Disk(PathBuf),
-    Mem(BTreeMap<String, String>),
+    /// The files, and how many times one has changed.
+    Mem(BTreeMap<String, String>, u64),
 }
 
 impl From<PathBuf> for Fs {
@@ -23,7 +24,7 @@ fn missing() -> io::Error {
 
 impl Fs {
     pub fn mem() -> Fs {
-        Fs::Mem(BTreeMap::new())
+        Fs::Mem(BTreeMap::new(), 0)
     }
 
     /// Where a path really leads once links are followed, relative to the
@@ -57,7 +58,7 @@ impl Fs {
     pub fn names(&self, dir: &str) -> io::Result<Vec<String>> {
         match self {
             Fs::Disk(_) => Ok(std::fs::read_dir(self.at(dir)?)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect()),
-            Fs::Mem(m) => {
+            Fs::Mem(m, _) => {
                 let pre = if dir.is_empty() { String::new() } else { format!("{}/", dir) };
                 let mut out: Vec<String> = m.keys().filter_map(|k| k.strip_prefix(&pre)).map(|r| r.split('/').next().unwrap_or("").to_string()).collect();
                 out.dedup();
@@ -69,14 +70,14 @@ impl Fs {
     pub fn read(&self, p: &str) -> io::Result<String> {
         match self {
             Fs::Disk(_) => std::fs::read_to_string(self.at(p)?),
-            Fs::Mem(m) => m.get(p).cloned().ok_or_else(missing),
+            Fs::Mem(m, _) => m.get(p).cloned().ok_or_else(missing),
         }
     }
 
     pub fn exists(&self, p: &str) -> bool {
         match self {
             Fs::Disk(_) => self.at(p).is_ok_and(|a| a.exists()),
-            Fs::Mem(m) => m.contains_key(p) || m.keys().any(|k| k.starts_with(&format!("{}/", p))),
+            Fs::Mem(m, _) => m.contains_key(p) || m.keys().any(|k| k.starts_with(&format!("{}/", p))),
         }
     }
 
@@ -90,7 +91,8 @@ impl Fs {
                 }
                 std::fs::write(at, s)
             }
-            Fs::Mem(m) => {
+            Fs::Mem(m, n) => {
+                *n += 1;
                 m.insert(p.to_string(), s.to_string());
                 Ok(())
             }
@@ -107,7 +109,8 @@ impl Fs {
                 }
                 std::fs::OpenOptions::new().create(true).append(true).open(at)?.write_all(s.as_bytes())
             }
-            Fs::Mem(m) => {
+            Fs::Mem(m, n) => {
+                *n += 1;
                 m.entry(p.to_string()).or_default().push_str(s);
                 Ok(())
             }
@@ -117,7 +120,19 @@ impl Fs {
     pub fn remove(&mut self, p: &str) -> io::Result<()> {
         match self {
             Fs::Disk(_) => std::fs::remove_file(self.at(p)?),
-            Fs::Mem(m) => m.remove(p).map(|_| ()).ok_or_else(missing),
+            Fs::Mem(m, n) => {
+                *n += 1;
+                m.remove(p).map(|_| ()).ok_or_else(missing)
+            }
+        }
+    }
+
+    /// Goes up whenever a file held in memory changes.
+    #[allow(dead_code)]
+    pub fn changes(&self) -> u64 {
+        match self {
+            Fs::Disk(_) => 0,
+            Fs::Mem(_, n) => *n,
         }
     }
 
@@ -126,7 +141,7 @@ impl Fs {
     pub fn dump(&self) -> Vec<(String, String)> {
         match self {
             Fs::Disk(_) => vec![],
-            Fs::Mem(m) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            Fs::Mem(m, _) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
         }
     }
 }

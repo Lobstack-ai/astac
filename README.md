@@ -13,8 +13,9 @@ cargo test
 
 - `SPEC.md`: the language, its rules, and what's next.
 - `src/guide.md`: the language on one page. `astac guide` prints it, and agents read it to write other agents.
-- `examples/agents/`: ten agents with tests.
+- `examples/agents/`: fifteen agents with tests.
   - Everyday work: `triage`, `month-end`, `newsroom` (a team), `price-watch`, `chaser`, `release-notes`.
+  - Work in other apps: `unanswered` (Slack), `bug-details` (GitHub), `overdue` (Stripe), `notes-to-notion`, `bug-reports` (Linear).
   - Agents that work on agents: `builder` makes them, `learner` improves itself, `coach` improves the others, `store-review` checks what people want to publish.
 - `examples/refused/`: programs the checker refuses on purpose, to show the rules.
 - `std/`: the parts that come with Astac, written in Astac.
@@ -22,15 +23,15 @@ cargo test
 
 ## Where it stands
 
-Version 0.4. The checker, the runtime, the receipts, the tests and the workshop all work, here and in the browser.
+Version 0.5. The checker, the runtime, the receipts, the tests and the workshop all work, here and in the browser.
 
 From the command line, mail, payments, websites, the calendar and code are files in the folder you give it, so every effect is safe to try. The model can be real: `--model "<command>"`. For everything else to be real, the program runs inside the Lobstack app, which does each thing it asks for. See "Pretend and real" in `SPEC.md`.
 
-To build the version for the browser:
+To build the version for the browser, and the one that runs programs for real:
 
 ```
-cargo build --release --target wasm32-unknown-unknown --lib
-node tools/web-check.mjs
+cargo build --release --target wasm32-unknown-unknown --lib && node tools/web-check.mjs
+cargo build --release --target wasm32-unknown-unknown --lib --features host && node tools/host-check.mjs
 ```
 
 ## Names
@@ -38,4 +39,6 @@ node tools/web-check.mjs
 - Files end in `.astc`. Compressed game textures (ASTC) use the same ending, so an installer must ask before taking it over on a computer that already opens those.
 - **Astac** is the language. **Astacor** is Lobstack's model. They are different things.
 
-Copyright Lobstack Inc. Not open source yet.
+## Licence
+
+[Apache-2.0](./LICENSE). The names are Lobstack's: see [TRADEMARKS.md](./TRADEMARKS.md). To help, start with [CONTRIBUTING.md](./CONTRIBUTING.md).

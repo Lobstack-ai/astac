@@ -5,6 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::ast::*;
+use crate::check::When;
 use crate::check::site_ok;
 use crate::interp::money;
 use crate::json;
@@ -46,24 +47,48 @@ fn able(cap: &str) -> &'static str {
     }
 }
 
+pub fn first_up(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// An app's name as people write it.
+pub fn app_name(app: &str) -> String {
+    const KNOWN: &[(&str, &str)] = &[("github", "GitHub"), ("gitlab", "GitLab"), ("hubspot", "HubSpot"), ("clickup", "ClickUp"), ("youtube", "YouTube"), ("paypal", "PayPal"), ("posthog", "PostHog"), ("quickbooks", "QuickBooks")];
+    KNOWN.iter().find(|k| k.0 == app).map(|k| k.1.to_string()).unwrap_or_else(|| first_up(&app.replace('_', " ")))
+}
+
+/// "post message in Slack". The words are the app's own name for the action.
+pub fn app_words(app: &str, op: &str) -> String {
+    let op = op.strip_prefix(&format!("{}_", app)).unwrap_or(op).replace('_', " ");
+    format!("{} in {}", op.trim(), app_name(app))
+}
+
+/// Everything permanent that connected apps can do for this program.
+pub fn app_acts(prog: &Program) -> HashMap<(String, String), String> {
+    prog.caps.iter().filter(|c| c.app).flat_map(|c| c.ops.iter().filter(|o| o.irreversible).map(|o| ((c.name.clone(), o.name.clone()), app_words(&c.name, &o.name)))).collect()
+}
+
+pub type Apps = HashMap<(String, String), String>;
 type Fns<'p> = HashMap<String, &'p FnDecl>;
 
 struct Walk<'a, 'p> {
     own: &'a Fns<'p>,
     shared: &'a Fns<'p>,
+    apps: &'a Apps,
     /// Follow ordinary calls too, not only the ones marked `!`.
     all: bool,
     /// How often each function has been looked into. Twice is enough to know it can happen more than once.
     seen: HashMap<String, u8>,
-    found: Vec<(&'static str, usize)>,
+    found: Vec<(String, usize)>,
 }
 
 impl<'p> Walk<'_, 'p> {
-    fn add(&mut self, what: &'static str, many: bool) {
+    fn add(&mut self, what: &str, many: bool) {
         let n = if many { 2 } else { 1 };
         match self.found.iter_mut().find(|f| f.0 == what) {
             Some(f) => f.1 += n,
-            None => self.found.push((what, n)),
+            None => self.found.push((what.to_string(), n)),
         }
     }
     fn block(&mut self, b: &Block, many: bool) {
@@ -138,7 +163,8 @@ impl<'p> Walk<'_, 'p> {
                 match &**callee {
                     Expr::Field(o, m, _) => {
                         if let Expr::Ident(cap, _) = &**o {
-                            if let (true, Some(what)) = (*bang, permanent(cap, m)) {
+                            let app = self.apps.get(&(cap.clone(), m.clone())).cloned();
+                            if let (true, Some(what)) = (*bang, app.as_deref().or(permanent(cap, m))) {
                                 self.add(what, many);
                             }
                         } else {
@@ -163,10 +189,10 @@ impl<'p> Walk<'_, 'p> {
 }
 
 /// What one yes would allow, for the approval card: "send email", "send money, more than once".
-pub fn a_yes_allows(b: &Block, own: &Fns, shared: &Fns) -> Vec<String> {
-    let mut w = Walk { own, shared, all: false, seen: HashMap::new(), found: vec![] };
+pub fn a_yes_allows(b: &Block, own: &Fns, shared: &Fns, apps: &Apps) -> Vec<String> {
+    let mut w = Walk { own, shared, apps, all: false, seen: HashMap::new(), found: vec![] };
     w.block(b, false);
-    w.found.iter().map(|(s, n)| if *n > 1 { format!("{}, possibly more than once", s) } else { s.to_string() }).collect()
+    w.found.iter().map(|(s, n)| if *n > 1 { format!("{}, possibly more than once", s) } else { s.clone() }).collect()
 }
 
 /// Everything an agent could ever do, including through its team.
@@ -185,6 +211,10 @@ pub struct Powers {
     pub tests: usize,
     /// What it has to be given to start: the names main takes.
     pub needs: Vec<String>,
+    /// What it reads from connected apps, by app: every action it declares without a `!`.
+    pub reads: Vec<(String, Vec<String>)>,
+    /// The connected apps among `uses`, and every action declared for each: its name, whether it's permanent, and what it's given.
+    pub apps: Vec<(String, Vec<(String, bool, Vec<String>)>)>,
 }
 
 /// The agent a program is for: the one that isn't on another agent's team.
@@ -200,6 +230,7 @@ pub fn lead(prog: &Program) -> Result<Option<&AgentDecl>, String> {
 
 pub fn powers(prog: &Program, a: &AgentDecl) -> Powers {
     let shared: Fns = prog.fns.iter().map(|f| (f.name.clone(), f)).collect();
+    let apps = app_acts(prog);
     let mut todo = vec![a.name.as_str()];
     let mut team: Vec<String> = Vec::new();
     let mut permanent: BTreeSet<String> = BTreeSet::new();
@@ -211,13 +242,14 @@ pub fn powers(prog: &Program, a: &AgentDecl) -> Powers {
         team.push(n.into());
         let own: Fns = x.fns.iter().map(|f| (f.name.clone(), f)).collect();
         for f in &x.fns {
-            let mut w = Walk { own: &own, shared: &shared, all: true, seen: HashMap::new(), found: vec![] };
+            let mut w = Walk { own: &own, shared: &shared, apps: &apps, all: true, seen: HashMap::new(), found: vec![] };
             w.block(&f.body, false);
             permanent.extend(w.found.iter().map(|f| f.0.to_string()));
         }
         todo.extend(x.team.iter().map(|t| t.0.as_str()));
     }
     team.remove(0);
+    let mine = || prog.caps.iter().filter(|c| c.app && a.uses.iter().any(|u| u.0 == c.name));
     Powers {
         name: a.name.clone(),
         uses: a.uses.iter().map(|u| u.0.clone()).collect(),
@@ -231,13 +263,16 @@ pub fn powers(prog: &Program, a: &AgentDecl) -> Powers {
         team,
         tests: prog.tests.len(),
         needs: a.fns.iter().find(|f| f.name == "main").map(|f| f.params.iter().map(|p| p.name.clone()).collect()).unwrap_or_default(),
+        reads: mine().map(|c| (c.name.clone(), c.ops.iter().filter(|o| !o.irreversible).map(|o| o.name.clone()).collect())).collect(),
+        apps: mine().map(|c| (c.name.clone(), c.ops.iter().map(|o| (o.name.clone(), o.irreversible, o.params.iter().map(|p| p.name.clone()).collect())).collect())).collect(),
     }
 }
 
 /// The functions these blocks can end up calling.
 pub fn reached<'p>(prog: &'p Program, from: &[&'p Block], own: &Fns<'p>) -> BTreeSet<String> {
     let shared: Fns = prog.fns.iter().map(|f| (f.name.clone(), f)).collect();
-    let mut w = Walk { own, shared: &shared, all: true, seen: HashMap::new(), found: vec![] };
+    let apps = Apps::new();
+    let mut w = Walk { own, shared: &shared, apps: &apps, all: true, seen: HashMap::new(), found: vec![] };
     for b in from {
         w.block(b, false);
     }
@@ -251,7 +286,24 @@ pub fn reached_by_agents(prog: &Program) -> BTreeSet<String> {
     }).collect()
 }
 
+fn reads_words(app: &str, ops: &[&String]) -> String {
+    let ops: Vec<String> = ops.iter().map(|o| o.strip_prefix(&format!("{}_", app)).unwrap_or(o).replace('_', " ")).collect();
+    format!("read from {} ({})", app_name(app), ops.join(", "))
+}
+
+/// What a builder can hand out, when it may be a connected app.
+fn able_or_app(cap: &str) -> String {
+    match able(cap) {
+        "use something unknown" => format!("use {}", app_name(cap)),
+        s => s.into(),
+    }
+}
+
 impl Powers {
+    fn is_app(&self, u: &str) -> bool {
+        self.reads.iter().any(|r| r.0 == u)
+    }
+
     fn pays(&self) -> bool {
         self.uses.iter().any(|u| u == "pay")
     }
@@ -260,7 +312,18 @@ impl Powers {
     pub fn more_than(&self, old: &Powers) -> Vec<String> {
         let mut v = Vec::new();
         for u in self.uses.iter().filter(|u| !old.uses.contains(u)) {
-            v.push(able(u).to_string());
+            if !self.is_app(u) {
+                v.push(able(u).to_string());
+            }
+        }
+        for (app, ops) in &self.reads {
+            let had = old.reads.iter().find(|r| r.0 == *app).map(|r| &r.1[..]).unwrap_or(&[]);
+            let new: Vec<&String> = ops.iter().filter(|o| !had.contains(o)).collect();
+            if !new.is_empty() {
+                v.push(reads_words(app, &new));
+            } else if ops.is_empty() && !old.uses.contains(app) {
+                v.push(format!("use {}", app_name(app)));
+            }
         }
         for p in self.permanent.iter().filter(|p| !old.permanent.contains(p)) {
             v.push(format!("{} (asks first)", p));
@@ -279,7 +342,7 @@ impl Powers {
             v.push(format!("ask a model {} times per run instead of {}", self.model, old.model));
         }
         for b in self.builds.iter().filter(|b| !old.builds.contains(b)) {
-            v.push(format!("build agents that can {}", able(b)));
+            v.push(format!("build agents that can {}", able_or_app(b)));
         }
         if self.runs != old.runs {
             if let Some(r) = &self.runs {
@@ -297,7 +360,11 @@ impl Powers {
                 None => "pay people, with no limit".into(),
             },
             "model" => format!("ask an AI model, up to {} times per run", self.model),
-            u => able(u).into(),
+            u => match self.reads.iter().find(|r| r.0 == u) {
+                Some((app, ops)) if ops.is_empty() => format!("use {}", app_name(app)),
+                Some((app, ops)) => reads_words(app, &ops.iter().collect::<Vec<_>>()),
+                None => able(u).into(),
+            },
         }).collect()
     }
 
@@ -313,7 +380,7 @@ impl Powers {
             s.push_str(&format!("  Hands work to: {}.\n", self.team.join(", ")));
         }
         if !self.builds.is_empty() {
-            s.push_str(&format!("  Can build agents that: {}. Anything permanent still asks first.\n", self.builds.iter().map(|b| able(b)).collect::<Vec<_>>().join("; ")));
+            s.push_str(&format!("  Can build agents that: {}. Anything permanent still asks first.\n", self.builds.iter().map(|b| able_or_app(b)).collect::<Vec<_>>().join("; ")));
         }
         s.push_str(&format!("  Runs: {}.\n", self.runs.as_deref().unwrap_or("only when you start it")));
         s.push_str(&format!("  Tests: {}.\n", if self.tests == 0 { "none".into() } else { self.tests.to_string() }));
@@ -322,9 +389,12 @@ impl Powers {
 
     /// The same facts for the Store listing and the install screen.
     pub fn json(&self) -> String {
-        format!("{{\"name\":{},\"uses\":{},\"can\":{},\"asksFirst\":{},\"sites\":{},\"limit\":{},\"modelLimit\":{},\"team\":{},\"builds\":{},\"runs\":{},\"cron\":{},\"tests\":{},\"needs\":{}}}",
+        let when = self.runs.as_deref().and_then(crate::check::when);
+        format!("{{\"name\":{},\"uses\":{},\"can\":{},\"asksFirst\":{},\"sites\":{},\"limit\":{},\"modelLimit\":{},\"team\":{},\"builds\":{},\"runs\":{},\"cron\":{},\"tests\":{},\"needs\":{},\"on\":{},\"apps\":[{}]}}",
             json::q(&self.name), json::list(&self.uses), json::list(&self.can()), json::list(&self.permanent), json::list(&self.sites),
             json::maybe(self.spend.map(money).as_deref()), self.model, json::list(&self.team), json::list(&self.builds),
-            json::maybe(self.runs.as_deref()), json::maybe(self.runs.as_deref().and_then(crate::check::when).as_deref()), self.tests, json::list(&self.needs))
+            json::maybe(self.runs.as_deref()), json::maybe(match &when { Some(When::Time(c)) => Some(c.as_str()), _ => None }), self.tests, json::list(&self.needs),
+            when.as_ref().map(|w| w.json()).unwrap_or("null".into()),
+            self.apps.iter().map(|(n, ops)| format!("{{\"name\":{},\"actions\":[{}]}}", json::q(n), ops.iter().map(|(o, bang, ps)| format!("{{\"name\":{},\"permanent\":{},\"with\":{}}}", json::q(o), bang, json::list(ps))).collect::<Vec<_>>().join(","))).collect::<Vec<_>>().join(","))
     }
 }

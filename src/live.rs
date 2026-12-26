@@ -25,6 +25,8 @@ use crate::json::{self, Json};
 pub struct Act {
     pub what: String,
     pub args: Vec<Val>,
+    /// For a connected app: what it calls each of them.
+    pub names: Vec<String>,
 }
 
 pub enum Want {
@@ -37,10 +39,20 @@ pub struct Live {
     pub journal: Vec<Json>,
     pub at: usize,
     pub want: Option<Want>,
+    /// Asks the outside and waits for its answer, when the run can keep its place while it waits.
+    /// Without it the run stops at the first thing it wants, and starts over with the answer.
+    pub host: Option<Host>,
+    /// How much of the output and the receipts the outside has been told about.
+    pub told: (usize, usize, Option<u64>),
 }
 
-/// More than this and starting over each time gets slow. It also stops a runaway program.
+/// Hands over what's wanted and gives back what came of it.
+pub type Host = for<'p> fn(&mut Runtime<'p>, &Want) -> Json;
+
+/// More than this and starting over each time gets slow.
 pub const MAX_JOURNAL: usize = 2000;
+/// A run that keeps its place can go on much longer. This only stops a runaway program.
+pub const MAX_RUN: usize = 100_000;
 
 pub fn val_json(v: &Val) -> String {
     match v {
@@ -53,12 +65,15 @@ pub fn val_json(v: &Val) -> String {
         Val::Nothing => "null".into(),
         Val::List(l) => format!("[{}]", l.iter().map(val_json).collect::<Vec<_>>().join(",")),
         Val::Record(_, f) => format!("{{{}}}", f.iter().map(|(k, v)| format!("{}:{}", json::q(k), val_json(v))).collect::<Vec<_>>().join(",")),
+        Val::Data(j) => j.to_string(),
+        Val::Map(m) => format!("{{{}}}", m.iter().map(|(k, v)| format!("{}:{}", json::q(&k.val().to_string()), val_json(v))).collect::<Vec<_>>().join(",")),
         other => json::q(&other.to_string()),
     }
 }
 
 pub fn act_json(a: &Act) -> String {
-    format!("{{\"do\":{},\"args\":[{}]}}", json::q(&a.what), a.args.iter().map(val_json).collect::<Vec<_>>().join(","))
+    let with = if a.names.is_empty() { String::new() } else { format!(",\"with\":{{{}}}", a.names.iter().zip(&a.args).map(|(n, v)| format!("{}:{}", json::q(n), val_json(v))).collect::<Vec<_>>().join(",")) };
+    format!("{{\"do\":{},\"args\":[{}]{}}}", json::q(&a.what), a.args.iter().map(val_json).collect::<Vec<_>>().join(","), with)
 }
 
 fn same(a: &Json, v: &[Val]) -> bool {
@@ -87,6 +102,20 @@ fn read_value(what: &str, j: &Json) -> Option<Val> {
     }
 }
 
+pub fn email(j: &Json) -> Option<Val> {
+    read_value("mail.inbox", &Json::List(vec![j.clone()])).and_then(|v| if let Val::List(l) = v { l.into_iter().next() } else { None })
+}
+
+/// What an app sent, as the program declared it.
+pub fn app_value(a: &OpSig, j: &Json) -> Val {
+    match &a.ret {
+        None => Val::Nothing,
+        Some(TypeExpr::Named(n, _)) if n == "Text" => Val::Text(Val::Data(j.clone()).to_string()),
+        Some(TypeExpr::Named(n, _)) if n == "Nothing" => Val::Nothing,
+        _ => Val::Data(j.clone()),
+    }
+}
+
 /// Reading changes nothing, so it can also happen while working out what a yes would do.
 pub fn only_reads(cap: &str, op: &str) -> bool {
     matches!((cap, op), ("files", "list" | "read" | "exists") | ("mail", "inbox") | ("web", "read") | ("calendar", "events") | ("clock", _)
@@ -106,13 +135,25 @@ const CHANGED: &str = "This program isn't doing what it did before it stopped to
 impl<'p> Runtime<'p> {
     /// The next answer from the journal, or stop and say what's wanted.
     fn next(&mut self, want: Want, span: Span) -> R<Json> {
+        // What a yes would do is worked out before anything after it has happened. A journal can
+        // hold what came later, so it isn't looked at, or a run started over could decide differently.
+        if self.ahead.is_some() {
+            return Err(Ctrl::Fail(Diag::new(WAITING, span)));
+        }
         let l = self.live.as_mut().expect("live");
         if l.at < l.journal.len() {
             l.at += 1;
-            return Ok(l.journal[l.at - 1].clone());
+            // Used once, so a long run doesn't hold everything it ever read.
+            return Ok(if l.host.is_some() { std::mem::replace(&mut l.journal[l.at - 1], Json::Null) } else { l.journal[l.at - 1].clone() });
         }
-        if l.at >= MAX_JOURNAL {
-            return fail(format!("This run did {} things, so Astac stopped it.", MAX_JOURNAL), span);
+        let most = if l.host.is_some() { MAX_RUN } else { MAX_JOURNAL };
+        if l.at >= most {
+            return fail(format!("This run did {} things, so Astac stopped it.", most), span);
+        }
+        if let Some(host) = l.host {
+            l.at += 1;
+            l.journal.push(Json::Null);
+            return Ok(host(self, &want));
         }
         l.want = Some(want);
         Err(Ctrl::Fail(Diag::new(WAITING, span)))
@@ -126,8 +167,9 @@ impl<'p> Runtime<'p> {
         }
     }
 
-    pub(super) fn do_live(&mut self, what: &str, args: &[Val], span: Span) -> R<Val> {
-        let j = self.next(Want::Do(Act { what: what.into(), args: args.to_vec() }), span)?;
+    pub(super) fn do_live(&mut self, act: Act, app: Option<&OpSig>, span: Span) -> R<Val> {
+        let j = self.next(Want::Do(act.clone()), span)?;
+        let (what, args) = (act.what.as_str(), &act.args[..]);
         if j.get("do").str() != Some(what) || !same(j.get("args"), args) {
             return fail(CHANGED, span);
         }
@@ -137,6 +179,11 @@ impl<'p> Runtime<'p> {
         }
         if *j.get("ok") != Json::Bool(true) {
             return Err(Ctrl::Miss(Diag::new(short(j.get("error").str().unwrap_or("It didn't work.")), span)));
+        }
+        if let Some(a) = app {
+            let v = app_value(a, j.get("value"));
+            self.room(super::weight(&v, 0, MAX_VALUE).unwrap_or(usize::MAX), span)?;
+            return Ok(v);
         }
         let v = read_value(what, j.get("value")).ok_or_else(|| Ctrl::Miss(Diag::new(format!("{} sent back something Astac can't read.", what), span)))?;
         self.room(j.get("value").str().map(|s| s.len()).unwrap_or(0), span)?;

@@ -46,6 +46,16 @@ pub fn set(fs: &mut Fs, a: Allowed) -> std::io::Result<()> {
     fs.write(FILE, &all.iter().map(|a| format!("{}\t{}\t{}\t{}\n", a.agent, a.payee, a.each, a.day)).collect::<String>())
 }
 
+/// What's inside a value, without the names of the types around it.
+fn plainly(v: &Val) -> String {
+    match v {
+        Val::Record(_, f) if f.len() == 1 => plainly(&f[0].1),
+        Val::Record(_, f) => f.iter().map(|(k, v)| format!("{}: {}", k, plainly(v))).collect::<Vec<_>>().join(", "),
+        Val::List(l) => l.iter().map(plainly).collect::<Vec<_>>().join("\n"),
+        v => v.to_string(),
+    }
+}
+
 impl Act {
     /// How a receipt puts it.
     pub fn detail(&self) -> String {
@@ -59,6 +69,7 @@ impl Act {
             "calendar.remove" => format!("\"{}\", {}", a(0), a(1)),
             "web.read" => a(0),
             "mail.inbox" => String::new(),
+            _ if !self.names.is_empty() || self.args.is_empty() => self.names.iter().zip(&self.args).map(|(n, v)| format!("{} \"{}\"", n, short(&v.to_string()))).collect::<Vec<_>>().join(", "),
             _ => format!("\"{}\"", short(&a(0))),
         }
     }
@@ -75,7 +86,10 @@ impl Act {
             "files.write" => format!("Replace {} with: {}", a(0), a(1)),
             "files.delete" => format!("Delete {}", a(0)),
             "code.push" => format!("Push the code: {}", a(0)),
-            _ => self.detail(),
+            w => match (w.split_once('.'), self.names.is_empty()) {
+                (Some((app, op)), false) => format!("{}\n{}", explain::first_up(&explain::app_words(app, op)), self.names.iter().zip(&self.args).map(|(n, v)| format!("{}: {}", n, plainly(v))).collect::<Vec<_>>().join("\n")),
+                _ => self.detail(),
+            },
         }
     }
 }

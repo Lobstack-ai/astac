@@ -26,8 +26,17 @@ Goal: a bigger language, more agents, and agents that can build and improve agen
 - [x] Astac as an engine in the app
 - [x] The new cards in the LobstackOS prototype
 
-## Still not real (2026-12-26)
-- [ ] Start an agent when mail arrives
-- [ ] `calendar` in the app (Google hasn't admitted Lobstack yet)
-- [ ] `web.send` in the app
-- [ ] Try `mail` against a live Resend inbox
+# Astac 0.5: real work
+
+- [x] Long runs: 5,000 actions in a fifth of a second
+- [x] A run carries on after the app closes, and nothing permanent happens twice
+- [x] Connected apps, matched with the real app at install
+- [x] Start on mail, a new file, a new row, a changed page
+- [x] `web.send!` in the app
+- [x] Five agents for five apps
+- [x] Licence, contributing, security and trademark notes
+
+## Not tried for real yet
+- [ ] A Resend inbox with mail in it
+- [ ] Stripe's own server: `overdue.astc` is written from its documentation
+- [ ] `calendar` in the app

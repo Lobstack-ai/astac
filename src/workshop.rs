@@ -457,6 +457,15 @@ impl<'p> Runtime<'p> {
             "event" => self.fs.append("calendar.txt", &format!("{}\t{}\t{}\n", one_line(&text(1)), one_line(&text(2)), one_line(&text(0)))).expect(mem),
             "code" => self.fs.write(&format!("code/{}.txt", slug(&text(0))), &format!("{}\n{}", if args[1] == Val::Bool(true) { "ok" } else { "failed" }, text(2))).expect(mem),
             "model" => self.answers.push_back(text(0)),
+            // An answer that isn't for one of this program's apps would sit there unnoticed.
+            "app" => {
+                let known = text(0).split_once('.').is_some_and(|(a, o)| self.apps.get(a).is_some_and(|c| c.ops.iter().any(|x| x.name == o)));
+                if !known {
+                    return fail(format!("This program has no app action called \"{}\".", text(0)), span);
+                }
+                self.app_answers.entry(text(0)).or_default().push_back(text(1));
+            }
+            "data" => return Json::parse(&text(0)).map(Val::Data).ok_or(()).or_else(|_| fail("That isn't JSON.", span)),
             "yes" | "no" => {
                 if let Approver::Answers(v) = &mut self.approver {
                     v.push(op == "yes");
