@@ -908,7 +908,7 @@ impl<'a> Outside<'a> {
         let mut rt = Runtime::new(&u.prog, pick_agent(&u.prog, None).unwrap(), Approver::All(true), Fs::mem());
         rt.echo = false;
         rt.fixed_clock("2026-12-26", "09:00");
-        rt.live = Some(Live { journal: self.journal.iter().map(|j| Json::parse(j).unwrap_or_else(|| panic!("{}", j))).collect(), at: 0, want: None });
+        rt.live = Some(Live { journal: self.journal.iter().map(|j| Json::parse(j).unwrap_or_else(|| panic!("{}", j))).collect(), at: 0, ..Default::default() });
         let r = rt.run_main();
         match (r, rt.live.as_mut().unwrap().want.take()) {
             (Err(_), Some(Want::Do(a))) => {

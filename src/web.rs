@@ -59,7 +59,7 @@ fn go(mode: &str, src: &str, answers: &str, day: &str, time: &str, agent: &str, 
         return oops("This file has no agent and no fn main(), so there's nothing to run.");
     }
     let ans: Vec<bool> = answers.chars().filter(|c| *c == 'y' || *c == 'n').map(|c| c == 'y').collect();
-    let mut rt = Runtime::new(prog, target, Approver::Pause(ans), Fs::Mem(files.iter().cloned().collect()));
+    let mut rt = Runtime::new(prog, target, Approver::Pause(ans), Fs::Mem(files.iter().cloned().collect(), 0));
     rt.echo = false;
     rt.fixed_clock(day, time);
     let args = match rt.give(&give) {
@@ -80,11 +80,61 @@ fn go(mode: &str, src: &str, answers: &str, day: &str, time: &str, agent: &str, 
         agents, q(rt.agent.as_deref().unwrap_or("This program")), json::list(&rt.out), rs.join(","), gave, waiting, json::maybe(rt.waiting_who.as_deref()), json::list(&rt.waiting_acts.iter().map(|a| a.words()).collect::<Vec<_>>()), rt.waiting_all, json::maybe(rt.waiting_stops.as_deref()), json::list(&rt.waiting_allows), stopped, fs.join(","))
 }
 
-/// One step of a run whose outside is real. Takes JSON, because what comes back from the
-/// outside can hold any character at all.
-///   { source, agent, day, time, give: {name: words}, journal: […], files: [[path, text], …] }
-/// `files` is only what LobstackOS keeps for agents (.astac/…). Gives back `want`, or `done`, or `stopped`.
-fn step(input: &str) -> String {
+/// What a paused run is waiting for, as the outside reads it.
+fn wanted(rt: &Runtime, w: &interp::live::Want) -> String {
+    match w {
+        interp::live::Want::Do(a) => format!("\"state\":\"do\",\"want\":{},\"words\":{},\"permanent\":{},\"agent\":{}", interp::live::act_json(a), q(&a.words()),
+            a.what.split_once('.').is_some_and(|(c, o)| explain::permanent(c, o).is_some()), json::maybe(rt.agent.as_deref())),
+        interp::live::Want::Ask => format!("\"state\":\"ask\",\"ask\":{},\"agent\":{},\"allows\":{},\"acts\":[{}],\"all\":{},\"stops\":{}", q(rt.waiting.as_deref().unwrap_or("")),
+            json::maybe(rt.waiting_who.as_deref()), json::list(&rt.waiting_allows),
+            rt.waiting_acts.iter().map(|a| format!("{{\"act\":{},\"words\":{}}}", interp::live::act_json(a), q(&a.words()))).collect::<Vec<_>>().join(","), rt.waiting_all, json::maybe(rt.waiting_stops.as_deref())),
+    }
+}
+
+/// What a run has printed and done since the outside was last told, and its files when they changed.
+fn news(rt: &mut Runtime) -> String {
+    let (out, rec, files) = rt.live.as_ref().map(|l| l.told).unwrap_or_default();
+    let rs: Vec<String> = rt.receipts[rec..].iter().map(|r| format!("{{\"who\":{},\"action\":{},\"detail\":{},\"status\":{}}}", q(&r.who), q(&r.action), q(&r.detail), q(r.status.label()))).collect();
+    let mut s = format!("\"out\":{},\"receipts\":[{}]", json::list(&rt.out[out..]), rs.join(","));
+    let now = rt.fs.changes();
+    if files != Some(now) {
+        let fs: Vec<String> = rt.fs.dump().iter().map(|(p, s)| format!("[{},{}]", q(p), q(s))).collect();
+        s.push_str(&format!(",\"files\":[{}]", fs.join(",")));
+    }
+    let told = (rt.out.len(), rt.receipts.len(), Some(now));
+    if let Some(l) = rt.live.as_mut().filter(|l| l.host.is_some()) {
+        l.told = told;
+    }
+    s
+}
+
+#[cfg(feature = "host")]
+#[link(wasm_import_module = "astac")]
+unsafe extern "C" {
+    /// Given what's wanted, waits, and gives back where the answer is: its address and its length.
+    fn outside(p: *const u8, n: usize) -> u64;
+}
+
+#[cfg(feature = "host")]
+fn ask_outside(rt: &mut Runtime, w: &interp::live::Want) -> json::Json {
+    let s = format!("{{\"ok\":true,{},{}}}", wanted(rt, w), news(rt));
+    // The outside puts the answer in memory it got from lob_alloc, so it's ours to give back.
+    let text = unsafe {
+        let r = outside(s.as_ptr(), s.len());
+        let (p, n) = ((r >> 32) as usize as *mut u8, (r & 0xffff_ffff) as usize);
+        let t = String::from_utf8_lossy(std::slice::from_raw_parts(p, n)).into_owned();
+        lob_free(p, n);
+        t
+    };
+    json::Json::parse(&text).unwrap_or(json::Json::Null)
+}
+
+/// A run whose outside is real. Takes JSON, because what comes back from the outside can hold any character at all.
+///   { source, day, time, give: {name: words}, journal: […], files: [[path, text], …] }
+/// `files` is only what LobstackOS keeps for agents (.astac/…).
+/// As "step", it stops at the first thing it wants and has to be started over with the answer.
+/// As "live", it asks through `outside`, waits, and comes back only when it's finished.
+fn step(input: &str, host: Option<interp::live::Host>) -> String {
     let Some(i) = json::Json::parse(input) else { return oops("That isn't JSON.") };
     let s = |k: &str| i.get(k).str().unwrap_or("").to_string();
     let src = s("source");
@@ -97,11 +147,11 @@ fn step(input: &str) -> String {
         _ => return oops("Only a program with one agent to start from can run for real."),
     };
     let files = i.get("files").list().iter().filter_map(|f| Some((f.list().first()?.str()?.to_string(), f.list().get(1)?.str()?.to_string()))).collect();
-    let mut rt = Runtime::new(&u.prog, Some(target), Approver::All(false), Fs::Mem(files));
+    let mut rt = Runtime::new(&u.prog, Some(target), Approver::All(false), Fs::Mem(files, 0));
     rt.echo = false;
     rt.installed = true;
     rt.fixed_clock(&s("day"), &s("time"));
-    rt.live = Some(interp::live::Live { journal: i.get("journal").list().to_vec(), at: 0, want: None });
+    rt.live = Some(interp::live::Live { journal: i.get("journal").list().to_vec(), host, ..Default::default() });
     let give: Vec<(String, String)> = if let json::Json::Map(m) = i.get("give") { m.iter().filter_map(|(k, v)| Some((k.clone(), v.str()?.to_string()))).collect() } else { vec![] };
     let args = match rt.give(&give) {
         Ok(a) => a,
@@ -109,21 +159,13 @@ fn step(input: &str) -> String {
     };
     let result = rt.run_with(args);
     let want = rt.live.as_mut().and_then(|l| l.want.take());
-    let (state, extra) = match (&result, want) {
-        (Err(d), Some(w)) if d.msg == interp::WAITING => match w {
-            interp::live::Want::Do(a) => ("do", format!("\"want\":{},\"words\":{},\"permanent\":{},\"agent\":{}", interp::live::act_json(&a), q(&a.words()),
-                a.what.split_once('.').is_some_and(|(c, o)| explain::permanent(c, o).is_some()), json::maybe(rt.agent.as_deref()))),
-            interp::live::Want::Ask => ("ask", format!("\"ask\":{},\"agent\":{},\"allows\":{},\"acts\":[{}],\"all\":{},\"stops\":{}", q(rt.waiting.as_deref().unwrap_or("")),
-                json::maybe(rt.waiting_who.as_deref()), json::list(&rt.waiting_allows),
-                rt.waiting_acts.iter().map(|a| format!("{{\"act\":{},\"words\":{}}}", interp::live::act_json(a), q(&a.words()))).collect::<Vec<_>>().join(","), rt.waiting_all, json::maybe(rt.waiting_stops.as_deref()))),
-        },
-        (Ok(interp::Val::Nothing), _) => ("done", "\"gave\":null".into()),
-        (Ok(v), _) => ("done", format!("\"gave\":{}", q(&v.to_string()))),
-        (Err(d), _) => ("stopped", format!("\"problem\":{}", d.json_as(&u.sources, "stopped"))),
+    let state = match (&result, want) {
+        (Err(d), Some(w)) if d.msg == interp::WAITING => wanted(&rt, &w),
+        (Ok(interp::Val::Nothing), _) => "\"state\":\"done\",\"gave\":null".into(),
+        (Ok(v), _) => format!("\"state\":\"done\",\"gave\":{}", q(&v.to_string())),
+        (Err(d), _) => format!("\"state\":\"stopped\",\"problem\":{}", d.json_as(&u.sources, "stopped")),
     };
-    let rs: Vec<String> = rt.receipts.iter().map(|r| format!("{{\"who\":{},\"action\":{},\"detail\":{},\"status\":{}}}", q(&r.who), q(&r.action), q(&r.detail), q(r.status.label()))).collect();
-    let fs: Vec<String> = rt.fs.dump().iter().map(|(p, s)| format!("[{},{}]", q(p), q(s))).collect();
-    format!("{{\"ok\":true,\"state\":{},{},\"out\":{},\"receipts\":[{}],\"files\":[{}]}}", q(state), extra, json::list(&rt.out), rs.join(","), fs.join(","))
+    format!("{{\"ok\":true,{},{}}}", state, news(&mut rt))
 }
 
 /// Looks at a program somebody wants to install, by the same rules as `astac install`.
@@ -131,7 +173,7 @@ fn step(input: &str) -> String {
 fn install(input: &str) -> String {
     let Some(i) = json::Json::parse(input) else { return oops("That isn't JSON.") };
     let s = |k: &str| i.get(k).str().unwrap_or("").to_string();
-    let mut fs = Fs::Mem(i.get("files").list().iter().filter_map(|f| Some((f.list().first()?.str()?.to_string(), f.list().get(1)?.str()?.to_string()))).collect());
+    let mut fs = Fs::Mem(i.get("files").list().iter().filter_map(|f| Some((f.list().first()?.str()?.to_string(), f.list().get(1)?.str()?.to_string()))).collect(), 0);
     let c = match interp::workshop::consider(&fs, &s("source"), 0) {
         Ok(c) => c,
         Err(m) => return oops(&m),
@@ -169,7 +211,9 @@ pub extern "C" fn lob_call(p: *const u8, n: usize) -> *const u8 {
     let g = |i: usize| f.get(i).copied().unwrap_or("");
     let files: Vec<(String, String)> = f.iter().skip(6).filter_map(|x| x.split_once('\x02')).map(|(a, b)| (a.to_string(), b.to_string())).collect();
     let r = std::panic::catch_unwind(|| match g(0) {
-        "step" => step(&input[5..]),
+        "step" => step(&input[5..], None),
+        #[cfg(feature = "host")]
+        "live" => step(&input[5..], Some(ask_outside)),
         "install" => install(&input[8..]),
         _ => go(g(0), g(1), g(2), g(3), g(4), g(5), &files),
     })

@@ -37,10 +37,20 @@ pub struct Live {
     pub journal: Vec<Json>,
     pub at: usize,
     pub want: Option<Want>,
+    /// Asks the outside and waits for its answer, when the run can keep its place while it waits.
+    /// Without it the run stops at the first thing it wants, and starts over with the answer.
+    pub host: Option<Host>,
+    /// How much of the output and the receipts the outside has been told about.
+    pub told: (usize, usize, Option<u64>),
 }
 
-/// More than this and starting over each time gets slow. It also stops a runaway program.
+/// Hands over what's wanted and gives back what came of it.
+pub type Host = for<'p> fn(&mut Runtime<'p>, &Want) -> Json;
+
+/// More than this and starting over each time gets slow.
 pub const MAX_JOURNAL: usize = 2000;
+/// A run that keeps its place can go on much longer. This only stops a runaway program.
+pub const MAX_RUN: usize = 100_000;
 
 pub fn val_json(v: &Val) -> String {
     match v {
@@ -106,13 +116,25 @@ const CHANGED: &str = "This program isn't doing what it did before it stopped to
 impl<'p> Runtime<'p> {
     /// The next answer from the journal, or stop and say what's wanted.
     fn next(&mut self, want: Want, span: Span) -> R<Json> {
+        // What a yes would do is worked out before anything after it has happened. A journal can
+        // hold what came later, so it isn't looked at, or a run started over could decide differently.
+        if self.ahead.is_some() {
+            return Err(Ctrl::Fail(Diag::new(WAITING, span)));
+        }
         let l = self.live.as_mut().expect("live");
         if l.at < l.journal.len() {
             l.at += 1;
-            return Ok(l.journal[l.at - 1].clone());
+            // Used once, so a long run doesn't hold everything it ever read.
+            return Ok(if l.host.is_some() { std::mem::replace(&mut l.journal[l.at - 1], Json::Null) } else { l.journal[l.at - 1].clone() });
         }
-        if l.at >= MAX_JOURNAL {
-            return fail(format!("This run did {} things, so Astac stopped it.", MAX_JOURNAL), span);
+        let most = if l.host.is_some() { MAX_RUN } else { MAX_JOURNAL };
+        if l.at >= most {
+            return fail(format!("This run did {} things, so Astac stopped it.", most), span);
+        }
+        if let Some(host) = l.host {
+            l.at += 1;
+            l.journal.push(Json::Null);
+            return Ok(host(self, &want));
         }
         l.want = Some(want);
         Err(Ctrl::Fail(Diag::new(WAITING, span)))
