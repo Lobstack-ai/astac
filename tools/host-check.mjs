@@ -115,3 +115,21 @@ assert.deepEqual(saw[1].allows, ["create in Linear"])
 assert.ok(saw[1].all && saw[1].acts.length === 1)
 
 console.log(`The build that runs for real works. 5,000 actions: ${ms} ms, ${Math.round(r.mb)} MB.`)
+
+// Trying a new version on kept runs, with the one question the record can't answer asked for real.
+{
+  const old = `agent R {\n  uses mail, model\n  fn main() { ask "Send?" { mail.send!("a@b.co", "Hi", model.answer("Say hi", "")) } }\n}`
+  const entries = []
+  live({ source: old }, (w) => { const a = w.state === "ask" ? { ask: w.ask, yes: true } : { ...w.want, ok: true, value: w.want.do === "model.answer" ? "Hello" : null }; entries.push(a); return a })
+  const run = { source: old, day: "2026-12-26", time: "09:00", give: {}, files: [], journal: entries }
+  let x, asked = []
+  const put = (s) => { const b = new TextEncoder().encode(s), p = x.lob_alloc(b.length); new Uint8Array(x.memory.buffer, p, b.length).set(b); return [p, b.length] }
+  const get = (p, n) => JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, p, n)))
+  x = new WebAssembly.Instance(module, { astac: { outside: (p, n) => { asked.push(get(p, n)); const [q, m] = put(JSON.stringify("Hello")); return (BigInt(q) << 32n) | BigInt(m) } } }).exports
+  const go = (source, ask) => { const [p, n] = put(`rehearse\x01${JSON.stringify({ source, runs: [run], ask })}`); return get(x.lob_call(p, n), x.lob_out_len()) }
+  assert.equal(go(old, false).same, 1)
+  assert.equal(go(old.replace("Say hi", "Greet them"), false).unknown, 1)
+  const r = go(old.replace("Say hi", "Greet them"), true)
+  assert.equal(r.same, 1, JSON.stringify(r))
+  assert.deepEqual(asked.map((a) => [a.state, a.question]), [["model", "Greet them"]])
+}

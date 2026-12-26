@@ -289,6 +289,12 @@ impl<'p> Runtime<'p> {
                 self.receipt(&action, format!("{} ({} receipt{})", n, rs.len(), if rs.len() == 1 { "" } else { "s" }), status);
                 Val::List(rs)
             }
+            ("workshop", "rehearse") => {
+                self.known(&text(1)).ok_or_else(|| miss(format!("There's no installed agent called {}.", short(&text(1)))))?;
+                let v = self.rehearsals.pop_front().ok_or_else(|| miss("There are no kept runs here to try it on.".into()))?;
+                self.receipt(&action, text(1), status);
+                v
+            }
             ("workshop", "propose") => {
                 if text(0).len() > MAX_PROGRAM {
                     return fail("This program is too long.", span);
@@ -464,6 +470,11 @@ impl<'p> Runtime<'p> {
                     return fail(format!("This program has no app action called \"{}\".", text(0)), span);
                 }
                 self.app_answers.entry(text(0)).or_default().push_back(text(1));
+            }
+            "rehearsal" => {
+                let (Val::Int(b), Val::Int(w)) = (&args[0], &args[1]) else { unreachable!("checked") };
+                let n = |k: &'static str, x: i64| (k, Val::Int(x));
+                self.rehearsals.push_back(record("Rehearsal", vec![n("runs", b + w), n("same", 0), n("better", *b), n("worse", *w), n("different", 0), n("unknown", 0), ("text", t(text(2)))]));
             }
             "data" => return Json::parse(&text(0)).map(Val::Data).ok_or(()).or_else(|_| fail("That isn't JSON.", span)),
             "yes" | "no" => {

@@ -19,6 +19,8 @@ use crate::vfs::Fs;
 pub mod workshop;
 #[path = "live.rs"]
 pub mod live;
+#[path = "rehearse.rs"]
+pub mod rehearse;
 // Payments a person has allowed ahead of time.
 #[path = "allow.rs"]
 pub mod allow;
@@ -268,12 +270,16 @@ pub struct Runtime<'p> {
     permitted: Option<Vec<live::Act>>,
     /// Started from what's installed, not from a file.
     pub installed: bool,
+    /// Its steps are counted against a budget, as a test's are.
+    pub counted: bool,
     /// A command that answers for the model: the question goes in, the answer comes out.
     pub model_command: Option<String>,
     /// What each ask in the program allows, worked out once.
     allows: HashMap<*const Block, Vec<String>>,
     trial: bool,
     answers: std::collections::VecDeque<String>,
+    /// What workshop.rehearse gives back in a test.
+    rehearsals: std::collections::VecDeque<Val>,
     app_answers: HashMap<String, std::collections::VecDeque<String>>,
     nest: usize,
     depth: usize,
@@ -398,9 +404,11 @@ impl<'p> Runtime<'p> {
             waiting: None,
             waiting_allows: vec![],
             installed: false,
+            counted: false,
             model_command: None,
             trial: false,
             answers: Default::default(),
+            rehearsals: Default::default(),
             app_answers: HashMap::new(),
             nest: 0,
             depth: 0,
@@ -525,11 +533,11 @@ impl<'p> Runtime<'p> {
     }
 
     fn charge(&mut self, n: usize, span: Span) -> R<()> {
-        if self.trial && BURNT.with(|b| {
+        if (self.trial || self.counted) && BURNT.with(|b| {
             b.set(b.get() + 1 + n as u64 / 64);
             b.get() > TEST_STEPS
         }) {
-            return fail("This test ran for too long, so Astac stopped it.", span);
+            return fail(if self.trial { "This test ran for too long, so Astac stopped it." } else { "It ran for too long, so Astac stopped it." }, span);
         }
         Ok(())
     }
@@ -1307,7 +1315,7 @@ impl<'p> Runtime<'p> {
                 status = Status::YourPermission;
             }
         }
-        if self.live.is_some() && (app.is_some() || live::outside(cap)) {
+        if self.live.is_some() && (app.is_some() || live::outside(cap) || (cap, op) == ("workshop", "rehearse")) {
             if cap == "model" {
                 self.may_ask_model(span)?;
             }

@@ -44,6 +44,8 @@ pub struct Live {
     pub host: Option<Host>,
     /// How much of the output and the receipts the outside has been told about.
     pub told: (usize, usize, Option<u64>),
+    /// For going through a kept run again (rehearse.rs).
+    pub past: super::rehearse::Past,
 }
 
 /// Hands over what's wanted and gives back what came of it.
@@ -76,7 +78,7 @@ pub fn act_json(a: &Act) -> String {
     format!("{{\"do\":{},\"args\":[{}]{}}}", json::q(&a.what), a.args.iter().map(val_json).collect::<Vec<_>>().join(","), with)
 }
 
-fn same(a: &Json, v: &[Val]) -> bool {
+pub(super) fn same(a: &Json, v: &[Val]) -> bool {
     a.list().len() == v.len() && a.list().iter().zip(v).all(|(j, v)| Json::parse(&val_json(v)).as_ref() == Some(j))
 }
 
@@ -94,6 +96,15 @@ fn read_value(what: &str, j: &Json) -> Option<Val> {
         "files.list" => list(&|x| Some(Val::Text(x.str()?.to_string()))),
         "files.read" | "web.read" | "model.answer" => Some(Val::Text(j.str()?.to_string())),
         "files.exists" => if let Json::Bool(b) = j { Some(Val::Bool(*b)) } else { None },
+        "workshop.rehearse" => {
+            let n = |k: &str| if let Json::Num(x) = j.get(k) { Some(Val::Int(*x as i64)) } else { None };
+            let mut f: Vec<(String, Val)> = vec![];
+            for k in ["runs", "same", "better", "worse", "different", "unknown"] {
+                f.push((k.into(), n(k)?));
+            }
+            f.push(("text".into(), Val::Text(j.get("text").str()?.to_string())));
+            Some(Val::Record("Rehearsal".into(), f))
+        }
         "code.run" => match j.get("ok") {
             Json::Bool(b) => Some(Val::Record("Outcome".into(), vec![("ok".into(), Val::Bool(*b)), ("text".into(), Val::Text(j.get("text").str()?.to_string()))])),
             _ => None,

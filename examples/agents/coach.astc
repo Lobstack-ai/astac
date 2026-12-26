@@ -1,5 +1,6 @@
 // Coach looks at how the other agents are doing and improves the one that
-// needs it most. It sees that a run was blocked or declined, never what was in it.
+// needs it most, but only with a version that would have done better on work
+// already done. It sees that a run was blocked or declined, never what was in it.
 import "astac/build"
 
 type Score {
@@ -33,27 +34,49 @@ agent Coach {
     if worst.trouble < 3 {
       return
     }
-    let program = workshop.program(worst.who) else ""
-    let draft = improve_agent(program, "It was blocked or turned down a lot.", 3)
+    let draft = improve_on_past(worst.who, "People turned down what it asked for, or it was stopped by a rule. Ask for less of what they don't want.", 3)
     if not draft.ok {
-      notify.tell("{worst.who} is having trouble, and I couldn't fix it")
+      notify.tell("{worst.who} is having trouble, and I couldn't make a version that does better")
       return
     }
     ask "Improve {worst.who}?" {
-      workshop.install!(draft.program, "It was blocked or turned down {worst.trouble} times")
+      workshop.install!(draft.program, "On its past runs this version would have done better, and worse on none")
     }
   }
 }
 
-test "improves the agent with the most trouble" {
-  trial.installed("agent Greeter \{\n  uses notify\n  fn main() \{ notify.tell(\"hi\") \}\n\}\ntest \"greets\" \{\n  Greeter.run()\n  expect trial.did(\"notify.tell\")\n\}")
+fn greeter(says: Text) -> Text {
+  "agent Greeter \{\n  uses notify\n  fn main() \{ notify.tell(\"{says}\") \}\n\}\ntest \"greets\" \{\n  Greeter.run()\n  expect trial.did(\"notify.tell\")\n\}"
+}
+
+fn trouble() uses trial {
+  trial.installed(greeter("hi"))
   trial.past("Greeter", "pay.send", "secret", "Blocked")
   trial.past("Greeter", "ask", "secret", "Declined")
-  trial.model("agent Greeter \{\n  uses notify\n  fn main() \{ notify.tell(\"Hello there\") \}\n\}\ntest \"greets\" \{\n  Greeter.run()\n  expect trial.did(\"notify.tell\")\n\}")
+}
+
+test "installs a version that did better on past runs" {
+  trouble()
+  trial.model(greeter("Hello there"))
+  trial.rehearsal(4, 0, "4 would go better.")
   trial.yes()
   trial.yes()
   Coach.run()
   expect trial.did("workshop.install Greeter version 2")
+}
+
+test "tries again when the first one is no better, and gives up in the end" {
+  trouble()
+  trial.model(greeter("Hello"))
+  trial.rehearsal(0, 0, "All of them would go the same way.")
+  trial.model(greeter("Good day"))
+  trial.rehearsal(3, 1, "1 would go worse.")
+  trial.model(greeter("Hey"))
+  trial.rehearsal(0, 0, "All of them would go the same way.")
+  trial.yes()
+  Coach.run()
+  expect not trial.did("workshop.install")
+  expect trial.did("notify.tell Greeter is having trouble")
 }
 
 test "a version that breaks an old test is never installed" {
@@ -62,6 +85,7 @@ test "a version that breaks an old test is never installed" {
   trial.past("Greeter", "ask", "x", "Blocked")
   // It passes its own new test, which checks nothing.
   trial.model("agent Greeter \{\n  uses notify\n  fn main() \{ \}\n\}\ntest \"easy\" \{ Greeter.run() \}")
+  trial.rehearsal(4, 0, "4 would go better.")
   trial.yes()
   trial.yes()
   expect stop "fails a test the installed one passes" {
