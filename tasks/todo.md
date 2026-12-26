@@ -40,3 +40,10 @@ Goal: a bigger language, more agents, and agents that can build and improve agen
 - [ ] A Resend inbox with mail in it
 - [ ] Stripe's own server: `overdue.astc` is written from its documentation
 - [ ] `calendar` in the app
+
+# Astac 0.6: agents that prove they got better
+
+- [x] Try a new version on runs that already happened
+- [x] Coach offers a version only if it did better, and worse on none
+- [ ] Coach improves three real agents, each better on runs it never saw
+- [ ] 60 jobs with hidden tests, to see which model writes the best Astac

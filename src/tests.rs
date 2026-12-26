@@ -1244,3 +1244,109 @@ fn an_apps_powers_are_shown_and_gaining_one_is_noticed() {
     let j = Json::parse(&more.json()).unwrap();
     assert_eq!(j.get("apps").list()[0].get("actions").list()[1].get("permanent"), &Json::Bool(true));
 }
+
+// ---- 0.6: trying a new version on old work ----
+
+/// A run of `src` as it would have been kept: what it wanted, answered by `reply`.
+fn kept(src: &str, give: &str, reply: &dyn Fn(&str, &str) -> String) -> Json {
+    let mut journal: Vec<String> = vec![];
+    loop {
+        let u = load("t", src).unwrap_or_else(|e| panic!("{}", e));
+        let mut rt = Runtime::new(&u.prog, Some(&u.prog.agents[0]), Approver::All(false), Fs::mem());
+        rt.echo = false;
+        rt.installed = true;
+        rt.fixed_clock("2026-12-20", "09:00");
+        rt.live = Some(crate::interp::live::Live { journal: journal.iter().map(|j| Json::parse(j).unwrap()).collect(), ..Default::default() });
+        let g: Vec<(String, String)> = if give.is_empty() { vec![] } else { vec![("x".into(), give.into())] };
+        let _ = rt.run_with(rt.give(&g).unwrap());
+        match rt.live.as_mut().unwrap().want.take() {
+            None => break,
+            Some(crate::interp::live::Want::Ask) => {
+                let q = rt.waiting.clone().unwrap();
+                journal.push(format!("{{\"ask\":{},\"yes\":{}}}", crate::json::q(&q), reply("ask", &q)));
+            }
+            Some(crate::interp::live::Want::Do(a)) => {
+                let j = crate::interp::live::act_json(&a);
+                journal.push(format!("{},{}}}", &j[..j.len() - 1], reply(&a.what, &a.args.first().map(|v| v.to_string()).unwrap_or_default())));
+            }
+        }
+    }
+    Json::parse(&format!("{{\"source\":{},\"day\":\"2026-12-20\",\"time\":\"09:00\",\"give\":{{{}}},\"files\":[],\"journal\":[{}]}}", crate::json::q(src),
+        if give.is_empty() { String::new() } else { format!("\"x\":{}", crate::json::q(give)) }, journal.join(","))).unwrap()
+}
+
+const REPLIES: &str = r#"agent Replies {
+  uses mail, notify
+  fn main() {
+    for e in mail.inbox() {
+      ask "Reply to {e.from}?" { mail.send!(e.from, "Re: {e.subject}", "Thanks!") }
+    }
+  }
+}"#;
+
+fn replies(what: &str, about: &str) -> String {
+    match what {
+        "ask" => (!about.contains("news@")).to_string(),
+        "mail.inbox" => r#""ok":true,"value":[{"from":"dana@b.co","subject":"Hi","body":"Lunch?"},{"from":"news@x.com","subject":"Sale","body":"Buy"}]"#.into(),
+        _ => r#""ok":true,"value":null"#.into(),
+    }
+}
+
+#[test]
+fn a_new_version_is_compared_on_work_already_done() {
+    use crate::interp::rehearse::{compare, Verdict};
+    let run = kept(REPLIES, "", &replies);
+    let go = |new: &str| compare(new, &run, None);
+    assert_eq!(go(REPLIES).verdict, Verdict::Same);
+
+    // It learned not to ask about what was turned down.
+    let better = go(&REPLIES.replace("      ask \"Reply", "      if e.from.starts_with(\"news\") { continue }\n      ask \"Reply"));
+    assert_eq!(better.verdict, Verdict::Better, "{:?}", better.lines);
+    assert!(better.lines[0].contains("you had said no") && better.lines[0].contains("news@x.com"));
+    assert!(!better.kinds.join("").contains("news@"), "no details for other agents");
+
+    // It stopped doing something that was wanted.
+    let worse = go(&REPLIES.replace("      ask \"Reply", "      if e.from.starts_with(\"dana\") { continue }\n      ask \"Reply"));
+    assert_eq!(worse.verdict, Verdict::Worse);
+    // Doing nothing at all spares the no, but loses the yes. That's worse.
+    assert_eq!(go("agent Replies {\n  uses mail\n  fn main() { }\n}").verdict, Verdict::Worse);
+
+    // The same reply in other words is a change for a person to look at, and so is something nobody ever answered.
+    let other = go(&REPLIES.replace("Thanks!", "Thank you."));
+    assert_eq!(other.verdict, Verdict::Different, "{:?}", other.lines);
+    let more = go(&REPLIES.replace("\"Thanks!\") }", "\"Thanks!\")\n mail.send!(\"boss@b.co\", \"FYI\", \"x\") }"));
+    assert_eq!(more.verdict, Verdict::Different, "{:?}", more.lines);
+    assert!(more.lines.iter().any(|l| l.contains("Would do now") && l.contains("boss@b.co")));
+    assert_eq!(go(&REPLIES.replace("    for e", "    notify.tell(\"Looking\")\n    for e")).verdict, Verdict::Different);
+
+    // What the record can't answer isn't guessed, whatever the program does about it.
+    let asks = go(&REPLIES.replace("uses mail, notify", "uses mail, notify, model").replace("    for e", "    let m = model.answer(\"x\", \"\") else \"\"\n    for e"));
+    assert_eq!(asks.verdict, Verdict::Unknown);
+    let helped = compare(&REPLIES.replace("uses mail, notify", "uses mail, notify, model").replace("    for e", "    if model.answer(\"x\", \"\") == \"stop\" { return }\n    for e"), &run, Some(|_, _| Some("go on".into())));
+    assert_eq!(helped.verdict, Verdict::Same);
+
+    // A program that never ends is a stop, not a wait.
+    let t = std::time::Instant::now();
+    let r = crate::interp::rehearse::rehearse("agent Replies {\n  uses mail\n  fn main() { while true { } }\n}", &vec![run.clone(); 5], None);
+    assert_eq!(r.count(Verdict::Worse), 5);
+    assert!(t.elapsed().as_secs() < 60);
+    assert_eq!(r.text(), "Tried on its last 5 runs: all of them would go worse.");
+}
+
+#[test]
+fn a_run_that_stopped_is_better_when_it_finishes() {
+    use crate::interp::rehearse::{compare, Verdict};
+    let src = "agent A {\n  uses web\n  sites \"a.com\"\n  fn main(x: Text) -> Text { web.read(\"https://a.com/{x}\") }\n}";
+    let run = kept(src, "p", &|_, _| r#""ok":false,"error":"It didn't answer.""#.into());
+    let now = src.replace("{x}\") }", "{x}\") else \"nothing\" }").replace("x: Text", "page: Text").replace("{x}", "{page}");
+    let r = compare(&now, &run, None);
+    assert_eq!(r.verdict, Verdict::Better, "{:?}", r.lines);
+    assert_eq!(compare(src, &kept(&now.replace("page", "x"), "p", &|_, _| r#""ok":false,"error":"no""#.into()), None).verdict, Verdict::Worse);
+    // A record that doesn't hold together says nothing about anybody.
+    let mut torn = run.clone();
+    if let Json::Map(m) = &mut torn {
+        m.iter_mut().find(|f| f.0 == "journal").unwrap().1 = Json::List(vec![]);
+    }
+    assert_eq!(compare(&now, &torn, None).verdict, Verdict::Unknown);
+    assert_eq!(compare(&now, &Json::Null, None).verdict, Verdict::Unknown);
+}

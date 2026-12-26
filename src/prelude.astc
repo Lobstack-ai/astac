@@ -117,6 +117,18 @@ type Tested {
 // Where agents build and improve agents. Checking and testing never touch
 // anything real. Installing waits for a yes, and LobstackOS adds its own
 // words about what the new agent could do.
+// How a program would have done on work an agent has already done.
+type Rehearsal {
+  runs: Int
+  same: Int
+  better: Int
+  worse: Int
+  different: Int
+  unknown: Int
+  // What was different, without anybody's details.
+  text: Text
+}
+
 capability workshop {
   // A short guide to Astac, written for a model to read.
   fn guide() -> Text
@@ -127,6 +139,9 @@ capability workshop {
   fn program(who: Text) -> Text
   // What an agent did before. For any agent but itself, without the details.
   fn past(who: Text) -> List[PastAction]
+  // Tries a program on the runs an agent has already done. Nothing real happens.
+  // The newest runs are held back, and only the person is shown how it did on those.
+  fn rehearse(program: Text, who: Text) -> Rehearsal
   // Leaves a program for a person to look at. Nothing is installed.
   fn propose(program: Text, why: Text)
   // Gives back true once it's installed, and false if the person said no.
@@ -146,6 +161,8 @@ capability trial {
   fn data(json: Text) -> Data
   // The model's next answer. Call it again for the one after that.
   fn model(answer: Text)
+  // What the next workshop.rehearse gives back.
+  fn rehearsal(better: Int, worse: Int, text: Text)
   // The person's next answer to an ask. With none left, the answer is no.
   fn yes()
   fn no()

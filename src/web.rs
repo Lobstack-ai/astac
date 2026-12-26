@@ -118,6 +118,11 @@ unsafe extern "C" {
 #[cfg(feature = "host")]
 fn ask_outside(rt: &mut Runtime, w: &interp::live::Want) -> json::Json {
     let s = format!("{{\"ok\":true,{},{}}}", wanted(rt, w), news(rt));
+    to_outside(&s)
+}
+
+#[cfg(feature = "host")]
+fn to_outside(s: &str) -> json::Json {
     // The outside puts the answer in memory it got from lob_alloc, so it's ours to give back.
     let text = unsafe {
         let r = outside(s.as_ptr(), s.len());
@@ -188,6 +193,28 @@ fn install(input: &str) -> String {
     format!("{{\"ok\":true,\"agent\":{},\"more\":{},\"new\":{},\"question\":{},\"files\":[{}]}}", c.now.json(), json::list(&c.more), c.old.is_none(), q(&ask), files.join(","))
 }
 
+/// Tries a program on kept runs, newest first, and says how it would have gone.
+///   { source, runs: [{ source, day, time, give, files, journal }, …], ask }
+/// With `ask`, a question for the model that the record can't answer goes to the outside.
+fn rehearse(input: &str) -> String {
+    let Some(i) = json::Json::parse(input) else { return oops("That isn't JSON.") };
+    let src = i.get("source").str().unwrap_or("");
+    if let Err(r) = program::load("program.astc", src, &program::no_files) {
+        return format!("{{\"ok\":false,\"problems\":[{}]}}", r.problems.iter().map(|d| d.json(&r.sources)).collect::<Vec<_>>().join(","));
+    }
+    #[cfg(feature = "host")]
+    let model = (*i.get("ask") == json::Json::Bool(true)).then_some(ask_model as fn(&str, &str) -> Option<String>);
+    #[cfg(not(feature = "host"))]
+    let model = None;
+    interp::rehearse::rehearse(src, i.get("runs").list(), model).json()
+}
+
+#[cfg(feature = "host")]
+fn ask_model(question: &str, about: &str) -> Option<String> {
+    let j = to_outside(&format!("{{\"ok\":true,\"state\":\"model\",\"question\":{},\"about\":{}}}", q(question), q(about)));
+    j.str().map(|s| s.to_string())
+}
+
 static mut OUT: Vec<u8> = Vec::new();
 
 #[unsafe(no_mangle)]
@@ -215,6 +242,7 @@ pub extern "C" fn lob_call(p: *const u8, n: usize) -> *const u8 {
         #[cfg(feature = "host")]
         "live" => step(&input[5..], Some(ask_outside)),
         "install" => install(&input[8..]),
+        "rehearse" => rehearse(&input[9..]),
         _ => go(g(0), g(1), g(2), g(3), g(4), g(5), &files),
     })
         .unwrap_or_else(|_| oops("Astac hit a problem inside itself. Nothing was changed."));

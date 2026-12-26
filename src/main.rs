@@ -95,6 +95,8 @@ Write
   astac new <Name>               Start a new agent, with a test
   astac check <file>             Check it without running it
   astac test <file>…             Run its tests, on made-up files
+  astac rehearse <file> <runs>   Try it on kept runs: a file with one run as JSON on
+                                 each line, newest first. Nothing real happens
   astac explain <file>           Say in plain words what it can do
   astac guide                    The whole language on one page, for a person or a model
 
@@ -203,6 +205,7 @@ fn go() -> ExitCode {
         "check" => check_cmd(&o),
         "test" => test(&o),
         "explain" => explain_cmd(&o),
+        "rehearse" => rehearse_cmd(&o),
         "run" => run(&o),
         "start" => start(&o),
         "install" => install(&o),
@@ -473,4 +476,26 @@ fn render_runtime(s: &Sources, d: &Diag) -> String {
     } else {
         s.render(d, "stopped")
     }
+}
+
+fn rehearse_cmd(o: &Opts) -> Result<(), (u8, String)> {
+    let (Some(file), Some(runs)) = (o.words.first(), o.words.get(1)) else {
+        return Err((2, "Say which program, and the file its runs are in: astac rehearse agent.astc runs.jsonl".into()));
+    };
+    let read = |p: &String| std::fs::read_to_string(p).map_err(|e| (2, format!("Couldn't read {}: {}.", p, e)));
+    let src = read(file)?;
+    program::load(file, &src, &program::no_files).map_err(|r| (1, r.text()))?;
+    let runs: Vec<json::Json> = read(runs)?.lines().filter(|l| !l.trim().is_empty()).enumerate()
+        .map(|(i, l)| json::Json::parse(l).ok_or((2, format!("Line {} of the runs isn't JSON.", i + 1)))).collect::<Result<_, _>>()?;
+    let r = interp::rehearse::rehearse(&src, &runs, None);
+    if o.json {
+        println!("{}", r.json());
+        return Ok(());
+    }
+    println!("{}", r.text());
+    for (i, x) in r.runs.iter().enumerate().filter(|x| x.1.verdict != interp::rehearse::Verdict::Same) {
+        println!("\nRun {}: {}", i + 1, x.verdict.word());
+        x.lines.iter().for_each(|l| println!("  {}", l.replace('\n', "\n    ")));
+    }
+    Ok(())
 }

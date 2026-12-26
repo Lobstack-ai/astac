@@ -97,13 +97,13 @@ app slack {
 }
 ```
   The names and what each one takes have to be the app's own, so look them up first (`describe_app` in Lobstack). Anything that isn't only reading needs `!`. Everything an action takes has to be given, so leave out what's optional when you declare it. A reading action gives back `Data`.
-- `workshop`: `guide() check(program) test(program) agents() program(name) past(name) propose(program, why) install!(program, why)`. `check` gives `ok`, `problems`, `summary`, `needs`, `permanent`. `test` gives `ok`, `passed`, `failed`, `text`. `install!` gives true or false.
+- `workshop`: `guide() check(program) test(program) agents() program(name) past(name) rehearse(program, name) propose(program, why) install!(program, why)`. `check` gives `ok`, `problems`, `summary`, `needs`, `permanent`. `test` gives `ok`, `passed`, `failed`, `text`. `rehearse` tries a program on runs that agent already did, with nothing real happening, and gives `runs`, `same`, `better`, `worse`, `different`, `unknown`, `text`. It doesn't work out when no runs are kept. `install!` gives true or false.
 
 ## Tests
 A test runs in a made-up world. Nothing in it is real, an `ask` with no answer set up is a no, and a `model.answer` with no answer set up doesn't work out.
 - Set up: `trial.file(path, text) trial.mail(from, subject, body) trial.page(address, text) trial.event(title, day, time) trial.code(command, ok, text) trial.model(answer) trial.app(action, answer) trial.yes() trial.no() trial.today(day) trial.remember(agent, name, text)`
 - What an app sends back is JSON in raw text: `trial.app("slack.list_channels", """{"channels": []}""")`. `trial.data(json)` makes Data to start an agent with a row. What was done reads like `trial.did("slack.post_message channel_id C1, text Hello")`.
-- For agents that build agents: `trial.installed(program) trial.past(agent, action, detail, status)`
+- For agents that build agents: `trial.installed(program) trial.past(agent, action, detail, status) trial.rehearsal(better, worse, text)`
 - Run the agent: `Ledger.run()`, with whatever its `main` takes. It gives back what `main` gives back.
 - Look: `expect a == b`, `expect trial.did("mail.send to ana@a.com")`, `expect not trial.did("pay.send")`, `expect trial.did("notify.tell \"Lunch at 12\"")`, `expect trial.read(path) == "…"`, `expect trial.printed("…")`, `trial.receipts()`, `expect stop "over this agent's limit" { Ledger.run() }`
 
@@ -111,7 +111,7 @@ A test runs in a made-up world. Nothing in it is real, an `ask` with no answer s
 `import "shared/invoices.astc"` reads a file beside this one. These come with Astac:
 - `import "astac/text"`: `field(text, "Total")` gives what follows `Total:` on its line, or `""`. Also `between(text, start, end) code_in(answer) real_lines(text)`
 - `import "astac/judge"`: `mark(work, goal) best_of(options, goal)`
-- `import "astac/build"`: `write_agent(job, may_use, tries) improve_agent(program, wish, tries)`, both giving a `Draft` (`ok`, `program`, `problems`, `tries`)
+- `import "astac/build"`: `write_agent(job, may_use, tries) improve_agent(program, wish, tries) improve_on_past(name, wish, tries)`, each giving a `Draft` (`ok`, `program`, `problems`, `tries`)
 
 ## Common mistakes
 - Calling a `!` action outside `ask`. The checker refuses the program.

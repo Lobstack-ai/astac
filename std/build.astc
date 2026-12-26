@@ -21,6 +21,26 @@ fn improve_agent(program: Text, wish: Text, tries: Int) -> Draft uses model, wor
   work_on("Improve this Astac program. Keep its name, its tests, and its uses, sites, limit, builds and runs lines exactly as they are. Answer with the whole program only.", "What to improve: {wish}\n\nThe program:\n{program}", tries)
 }
 
+// Rewrites an installed agent, and keeps at it until the new version would have
+// done better on work it has already done, and worse on none of it. Its past runs
+// answer that, so a nicer-sounding rewrite that changes nothing isn't good enough.
+fn improve_on_past(who: Text, wish: Text, tries: Int) -> Draft uses model, workshop {
+  let program = workshop.program(who)
+  var asked = wish
+  var n = 0
+  var last = Draft { ok: false, program: program, problems: "Nothing was tried.", tries: 0 }
+  while n < tries {
+    n += 1
+    let draft = improve_agent(program, asked, 3)
+    if not draft.ok { return draft }
+    let r = workshop.rehearse(draft.program, who)
+    if r.better > 0 and r.worse == 0 { return Draft { ok: true, program: draft.program, problems: "", tries: n } }
+    last = Draft { ok: false, program: draft.program, problems: r.text, tries: n }
+    asked = "{wish}\n\nA version you wrote before was tried on its past runs, and wasn't better: {r.text}"
+  }
+  last
+}
+
 fn work_on(task: Text, about: Text, tries: Int) -> Draft uses model, workshop {
   let guide = workshop.guide()
   var program = ""
