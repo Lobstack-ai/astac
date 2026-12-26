@@ -1,7 +1,7 @@
 // astac: the Astac language for LobstackOS.
 //
-//   astac run  program.astac   check it, then run it
-//   astac check program.astac  only check it
+//   astac run  program.astc   check it, then run it
+//   astac check program.astc  only check it
 
 mod ast;
 mod check;
@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use diag::{Diag, Sources};
-use interp::{run_tests, workshop, Approver, Receipt, Runtime};
+use interp::{allow, run_tests, workshop, Approver, Receipt, Runtime};
 use program::Unit;
 use vfs::Fs;
 
@@ -108,6 +108,14 @@ Install
   astac history <Name>           Every version, who made it and why
   astac restore <Name> <n>       Go back to version n
 
+Payments without asking
+  astac allow                    What you've allowed
+  astac allow <Name> <payee> --each $50 --day $100
+                                 Let an installed agent pay someone you know, up
+                                 to an amount each time and each day. Someone new,
+                                 or anything over, still asks
+  astac disallow <Name> <payee>  Take it back
+
 Options
   --folder <dir>        The only folder the program may touch (default: here)
   --agent <Name>        Which agent to start, if the file has more than one
@@ -130,10 +138,12 @@ struct Opts {
     receipts: Option<String>,
     why: Option<String>,
     json: bool,
+    each: Option<String>,
+    day: Option<String>,
 }
 
 fn options(args: &[String]) -> Result<Opts, String> {
-    let mut o = Opts { words: vec![], agent: None, folder: PathBuf::from("."), give: vec![], model: None, answer: None, receipts: None, why: None, json: false };
+    let mut o = Opts { words: vec![], agent: None, folder: PathBuf::from("."), give: vec![], model: None, answer: None, receipts: None, why: None, json: false, each: None, day: None };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or(format!("{} needs something after it.", a));
@@ -143,6 +153,8 @@ fn options(args: &[String]) -> Result<Opts, String> {
             "--receipts" => o.receipts = Some(val()?),
             "--model" => o.model = Some(val()?),
             "--why" => o.why = Some(val()?),
+            "--each" => o.each = Some(val()?),
+            "--day" => o.day = Some(val()?),
             "--give" => {
                 let v = val()?;
                 let (k, x) = v.split_once('=').ok_or("--give looks like this: --give question=\"What changed?\"")?;
@@ -207,6 +219,8 @@ fn go() -> ExitCode {
         }
         "history" => history(&o),
         "restore" => restore(&o),
+        "allow" => allow_cmd(&o),
+        "disallow" => disallow(&o),
         other => Err((2, format!("astac doesn't know the command '{}'.\n\n{}", other, HELP))),
     };
     match r {
@@ -225,7 +239,7 @@ fn read(file: &str) -> Result<String, (u8, String)> {
 }
 
 fn the_file(o: &Opts, cmd: &str) -> Result<(String, String), (u8, String)> {
-    let f = o.words.first().ok_or((2, format!("Which file? For example: astac {} hello.astac", cmd)))?;
+    let f = o.words.first().ok_or((2, format!("Which file? For example: astac {} hello.astc", cmd)))?;
     Ok((f.clone(), read(f)?))
 }
 
@@ -252,7 +266,7 @@ fn check_cmd(o: &Opts) -> Out {
 
 fn test(o: &Opts) -> Out {
     if o.words.is_empty() {
-        return Err((2, "Which file? For example: astac test ledger.astac".into()));
+        return Err((2, "Which file? For example: astac test ledger.astc".into()));
     }
     let (mut passed, mut failed, mut items) = (0, 0, vec![]);
     for file in &o.words {
@@ -298,11 +312,11 @@ fn new(o: &Opts) -> Out {
     if !name.starts_with(|c: char| c.is_uppercase()) || !name.chars().all(|c| c.is_alphanumeric()) {
         return Err((2, "An agent's name is one word that starts with a capital letter, like Digest.".into()));
     }
-    let file = format!("{}.astac", name.to_lowercase());
+    let file = format!("{}.astc", name.to_lowercase());
     if Path::new(&file).exists() {
         return Err((1, format!("{} already exists, so nothing was changed.", file)));
     }
-    std::fs::write(&file, include_str!("new.astac").replace("NewAgent", name)).map_err(|e| (1, format!("Couldn't make {}: {}.", file, e)))?;
+    std::fs::write(&file, include_str!("new.astc").replace("NewAgent", name)).map_err(|e| (1, format!("Couldn't make {}: {}.", file, e)))?;
     println!("Made {}. Try: astac test {}", file, file);
     Ok(())
 }
@@ -409,6 +423,48 @@ fn restore(o: &Opts) -> Out {
     let v: usize = o.words.get(1).and_then(|s| s.trim_start_matches('v').parse().ok()).ok_or((2, format!("Which version? See: astac history {}", name)))?;
     let src = workshop::program_of(&Fs::Disk(o.folder.clone()), &name, v).ok_or((1, format!("{} has no version {}.", name, v)))?;
     put_in(o, &src, &format!("Went back to version {}", v))
+}
+
+fn allow_cmd(o: &Opts) -> Out {
+    let mut fs = Fs::Disk(o.folder.clone());
+    if o.words.is_empty() {
+        let all = allow::list(&fs);
+        if all.is_empty() {
+            println!("Nothing. Every payment asks you first.");
+        }
+        all.iter().for_each(|a| println!("{}.", a.words()));
+        return Ok(());
+    }
+    let agent = the_name(o, "allow")?;
+    let payee = o.words.get(1).ok_or((2, "Who may it pay? For example: astac allow Ledger Fly.io --each $50 --day $100".to_string()))?;
+    let amount = |v: &Option<String>, what: &str| v.as_deref().and_then(interp::parse_money).filter(|c| *c > 0).ok_or((2, format!("{} needs an amount, like {} $50. In a shell, put it in single quotes: '$50'.", what, what)));
+    let (each, day) = (amount(&o.each, "--each")?, amount(&o.day, "--day")?);
+    if day < each {
+        return Err((2, "The amount for a day can't be less than the amount each time.".into()));
+    }
+    if payee.trim() != payee || payee.is_empty() || payee.chars().any(|c| c.is_control()) {
+        return Err((2, "Write the payee exactly as the agent's payments name them.".into()));
+    }
+    let a = allow::Allowed { agent, payee: payee.clone(), each, day };
+    if !yes(o, &format!("{}. Is that right?", a.words())) {
+        println!("Nothing changed.");
+        return Ok(());
+    }
+    println!("Done. Take it back with: astac disallow {} {}", a.agent, a.payee);
+    allow::set(&mut fs, a).map_err(|e| (1, format!("Couldn't save it: {}.", e)))
+}
+
+fn disallow(o: &Opts) -> Out {
+    let (Some(agent), Some(payee)) = (o.words.first(), o.words.get(1)) else {
+        return Err((2, "Which agent and who? For example: astac disallow Ledger Fly.io".into()));
+    };
+    let mut fs = Fs::Disk(o.folder.clone());
+    if !allow::list(&fs).iter().any(|a| a.agent == *agent && a.payee == *payee) {
+        return Err((1, format!("{} wasn't allowed to pay {} without asking.", agent, payee)));
+    }
+    allow::set(&mut fs, allow::Allowed { agent: agent.clone(), payee: payee.clone(), each: 0, day: 0 }).map_err(|e| (1, format!("Couldn't save it: {}.", e)))?;
+    println!("{} asks before paying {} again.", agent, payee);
+    Ok(())
 }
 
 fn render_runtime(s: &Sources, d: &Diag) -> String {

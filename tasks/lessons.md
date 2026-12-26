@@ -10,3 +10,4 @@
 - **The checker and the runtime must look names up the same way.** Where they could differ, refuse the program.
 - **One door to the disk.** Only `files` checked for links, so `mail` walked past it. Now every read and write goes through the same check.
 - **Have someone else attack it.** The author's own tests passed while 14 holes were open.
+- **Brandon, Dec 26: files end in `.astc`, not `.astac`.** The language is still Astac. `.astac/` is only the hidden folder where agents and notes are kept.

@@ -93,7 +93,7 @@ pub fn version(fs: &Fs, name: &str) -> usize {
 }
 
 pub fn program_of(fs: &Fs, name: &str, v: usize) -> Option<String> {
-    fs.read(&format!("{}/v{}.astac", dir(name), v)).ok()
+    fs.read(&format!("{}/v{}.astc", dir(name), v)).ok()
 }
 
 pub fn history(fs: &Fs, name: &str) -> Vec<Vec<String>> {
@@ -101,12 +101,12 @@ pub fn history(fs: &Fs, name: &str) -> Vec<Vec<String>> {
 }
 
 /// Keeps a program as the newest version. Everything that decides whether it may has already happened.
-fn keep(fs: &mut Fs, name: &str, source: &str, day: &str, by: &str, why: &str) -> std::io::Result<usize> {
+pub fn keep(fs: &mut Fs, name: &str, source: &str, day: &str, by: &str, why: &str) -> std::io::Result<usize> {
     let mut n = version(fs, name) + 1;
-    while fs.exists(&format!("{}/v{}.astac", dir(name), n)) {
+    while fs.exists(&format!("{}/v{}.astc", dir(name), n)) {
         n += 1;
     }
-    fs.write(&format!("{}/v{}.astac", dir(name), n), source)?;
+    fs.write(&format!("{}/v{}.astc", dir(name), n), source)?;
     fs.append(&format!("{}/history.txt", dir(name)), &format!("v{}\t{}\t{}\t{}\n", n, day, one_line(by), one_line(why)))?;
     // Written last, so a version only counts once all of it is there.
     fs.write(&format!("{}/current.txt", dir(name)), &n.to_string())?;
@@ -132,7 +132,7 @@ pub fn consider(fs: &Fs, source: &str, nest: usize) -> Result<Candidate, String>
     if source.len() > MAX_PROGRAM {
         return Err("This program is too long to install.".into());
     }
-    let unit = load("program.astac", source, &no_files).map_err(|r| format!("It doesn't pass the checker.\n{}", r.text()))?;
+    let unit = load("program.astc", source, &no_files).map_err(|r| format!("It doesn't pass the checker.\n{}", r.text()))?;
     let Some(a) = lead(&unit.prog).map_err(|l| format!("It has more than one agent to start from: {}. Put the others on a team, or install them one at a time.", l))? else {
         return Err("There's no agent in this program.".into());
     };
@@ -147,7 +147,7 @@ pub fn consider(fs: &Fs, source: &str, nest: usize) -> Result<Candidate, String>
     let v = version(fs, &now.name);
     let old = if v == 0 { None } else {
         let src = program_of(fs, &now.name, v).ok_or("The installed version can't be read.")?;
-        let u = load("installed.astac", &src, &no_files).map_err(|r| format!("The installed version doesn't pass this checker.\n{}", r.text()))?;
+        let u = load("installed.astc", &src, &no_files).map_err(|r| format!("The installed version doesn't pass this checker.\n{}", r.text()))?;
         let a = u.prog.agents.iter().find(|a| a.name == now.name).ok_or("The installed version can't be read.")?;
         Some((v, powers(&u.prog, a), src))
     };
@@ -189,7 +189,7 @@ impl<'p> Runtime<'p> {
         self.fs.write(&f, &s).map_err(|e| Ctrl::Miss(Diag::new(format!("Couldn't save the note: {}.", e), span)))
     }
 
-    pub(super) fn ask_model(&mut self, q: &str, about: &str, span: Span) -> R<String> {
+    pub(super) fn may_ask_model(&mut self, span: Span) -> R<()> {
         // Like payments, a question counts for everyone up the line.
         let over = self.frames.iter().filter(|f| !(self.trial && f.name.is_empty())).find(|f| self.asked.get(&f.name).copied().unwrap_or(0) >= f.model_limit);
         if let Some(limit) = over.map(|f| f.model_limit) {
@@ -199,6 +199,11 @@ impl<'p> Runtime<'p> {
         for f in &self.frames {
             *self.asked.entry(f.name.clone()).or_insert(0) += 1;
         }
+        Ok(())
+    }
+
+    pub(super) fn ask_model(&mut self, q: &str, about: &str, span: Span) -> R<String> {
+        self.may_ask_model(span)?;
         let none = |m: String| Ctrl::Miss(Diag::new(m, span));
         if self.trial {
             return self.answers.pop_front().ok_or_else(|| none("There's no model here to ask. In a test, say what it answers with trial.model(…).".into()));
@@ -289,12 +294,12 @@ impl<'p> Runtime<'p> {
                     return fail("This program is too long.", span);
                 }
                 let mut i = 1;
-                while self.fs.exists(&format!("proposals/{:03}.astac", i)) {
+                while self.fs.exists(&format!("proposals/{:03}.astc", i)) {
                     i += 1;
                 }
                 let why: String = text(1).lines().map(|l| format!("// {}\n", one_line(l))).collect();
-                self.fs.write(&format!("proposals/{:03}.astac", i), &format!("{}\n{}", why, text(0))).map_err(io)?;
-                self.receipt(&action, format!("proposals/{:03}.astac", i), status);
+                self.fs.write(&format!("proposals/{:03}.astc", i), &format!("{}\n{}", why, text(0))).map_err(io)?;
+                self.receipt(&action, format!("proposals/{:03}.astc", i), status);
                 Val::Nothing
             }
             ("workshop", "install") => Val::Bool(self.install(&text(0), &text(1), span)?),
@@ -319,7 +324,7 @@ impl<'p> Runtime<'p> {
         if src.len() > MAX_PROGRAM {
             return made(false, "This program is too long.".into(), None);
         }
-        match load("program.astac", src, &no_files) {
+        match load("program.astc", src, &no_files) {
             Err(r) => made(false, r.text(), None),
             Ok(u) => match lead(&u.prog) {
                 Err(l) => made(false, format!("It has more than one agent to start from: {}. Put the others on a team.", l), None),
@@ -333,7 +338,7 @@ impl<'p> Runtime<'p> {
         if src.len() > MAX_PROGRAM {
             return (false, 0, 0, "This program is too long.".into());
         }
-        let u = match load("program.astac", src, &no_files) {
+        let u = match load("program.astc", src, &no_files) {
             Ok(u) => u,
             Err(r) => return (false, 0, 0, r.text()),
         };
@@ -403,7 +408,19 @@ impl<'p> Runtime<'p> {
         if !changed.is_empty() {
             q.push_str(&format!("\nIts tests rely on parts that changed too: {}. Look at those before you say yes.", changed.join(", ")));
         }
-        if !self.put("LobstackOS", &q, vec![]) {
+        let yes = if self.live.is_some() {
+            self.waiting = Some(q.clone());
+            self.waiting_allows = vec!["install or change an agent".into()];
+            self.waiting_who = Some("LobstackOS".into());
+            self.waiting_acts = vec![];
+            self.waiting_all = true;
+            let y = self.ask_live(&q, span)?;
+            self.waiting = None;
+            y
+        } else {
+            self.put("LobstackOS", &q, vec![])
+        };
+        if !yes {
             if self.waiting.is_some() {
                 return Err(Ctrl::Fail(Diag::new(WAITING, span)));
             }
@@ -464,8 +481,10 @@ impl<'p> Runtime<'p> {
                 self.fs.append(&format!("{}/receipts.txt", dir(&slug_name(&text(0)))), &line).expect(mem);
             }
             "did" => {
-                let want = text(0);
-                return Ok(Val::Bool(self.receipts.iter().any(|r| matches!(r.status, Status::Allowed | Status::YouApproved) && format!("{} {}", r.action, r.detail).starts_with(&want))));
+                // Quotes are only how a receipt is written, so they don't decide whether it happened.
+                let bare = |s: String| s.replace('"', "");
+                let want = bare(text(0));
+                return Ok(Val::Bool(self.receipts.iter().any(|r| matches!(r.status, Status::Allowed | Status::YouApproved | Status::YourPermission) && bare(format!("{} {}", r.action, r.detail)).starts_with(&want))));
             }
             "receipts" => {
                 let day = (self.clock)().0;

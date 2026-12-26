@@ -12,5 +12,22 @@ Goal: a bigger language, more agents, and agents that can build and improve agen
 - [x] Browser build checked in Node, with the same input format as before
 - [x] A small model writes Astac from the guide alone
 - [x] Outside review of the safety rules
-- [ ] LobstackOS prototype shows `allows` and `asker` on the approval card
-- [ ] Real connectors
+- [x] LobstackOS prototype shows `allows` and `asker` on the approval card
+- [x] Real connectors
+
+# Astac 0.4: real
+
+- [x] Files end in `.astc`
+- [x] A run whose outside is real: say what's wanted, get the result, carry on (`step`)
+- [x] Cards show exactly what a yes does
+- [x] Payments a person allows ahead of time
+- [x] `runs` lines become schedules (`cron`)
+- [x] Builder with a live model: 5 of 5 programs right the first time
+- [x] Astac as an engine in the app
+- [x] The new cards in the LobstackOS prototype
+
+## Still not real (2026-12-26)
+- [ ] Start an agent when mail arrives
+- [ ] `calendar` in the app (Google hasn't admitted Lobstack yet)
+- [ ] `web.send` in the app
+- [ ] Try `mail` against a live Resend inbox

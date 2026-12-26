@@ -15,6 +15,11 @@ use crate::vfs::Fs;
 // Memory, the workshop and test worlds. Inside this one so they can reach the runtime.
 #[path = "workshop.rs"]
 pub mod workshop;
+#[path = "live.rs"]
+pub mod live;
+// Payments a person has allowed ahead of time.
+#[path = "allow.rs"]
+pub mod allow;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Key {
@@ -138,6 +143,8 @@ fn quoted(v: &Val) -> String {
 pub enum Status {
     Allowed,
     YouApproved,
+    /// A person allowed this kind of payment ahead of time.
+    YourPermission,
     Declined,
     Blocked,
 }
@@ -147,6 +154,7 @@ impl Status {
         match self {
             Status::Allowed => "Allowed",
             Status::YouApproved => "You approved",
+            Status::YourPermission => "Your permission",
             Status::Declined => "Declined",
             Status::Blocked => "Blocked",
         }
@@ -234,6 +242,17 @@ pub struct Runtime<'p> {
     pub waiting_allows: Vec<String>,
     /// Who is asking: an agent, or LobstackOS itself.
     pub waiting_who: Option<String>,
+    /// Exactly what a yes would do, as far as can be known, and whether that's all of it.
+    pub waiting_acts: Vec<live::Act>,
+    pub waiting_all: bool,
+    /// The limit that would stop it after a yes, if one would.
+    pub waiting_stops: Option<String>,
+    /// Set when the outside is real. See live.rs.
+    pub live: Option<live::Live>,
+    /// Set while working out what a yes would do. Nothing really happens then.
+    ahead: Option<Vec<live::Act>>,
+    /// The payments left that a standing permission covers, inside an ask nobody had to answer.
+    permitted: Option<Vec<live::Act>>,
     /// Started from what's installed, not from a file.
     pub installed: bool,
     /// A command that answers for the model: the question goes in, the answer comes out.
@@ -368,6 +387,12 @@ impl<'p> Runtime<'p> {
             nest: 0,
             depth: 0,
             waiting_who: None,
+            waiting_acts: vec![],
+            waiting_all: false,
+            waiting_stops: None,
+            live: None,
+            ahead: None,
+            permitted: None,
             allows: HashMap::new(),
         }
     }
@@ -795,7 +820,32 @@ impl<'p> Runtime<'p> {
                         a
                     }
                 };
-                let yes = self.decide(&q, allows);
+                // Another ask inside this one is its own question, so what it does isn't known yet.
+                if self.ahead.is_some() {
+                    return fail(live::AHEAD, *span);
+                }
+                let (acts, all, stops) = if self.trial { (vec![], false, None) } else { self.look_ahead(then, env) };
+                if all && stops.is_none() && self.may_pay(&acts) {
+                    self.permitted = Some(acts);
+                    self.approved += 1;
+                    let r = self.block(then, env);
+                    self.approved -= 1;
+                    self.permitted = None;
+                    return r;
+                }
+                self.waiting_acts = acts;
+                self.waiting_all = all;
+                self.waiting_stops = stops;
+                let yes = if self.live.is_some() {
+                    self.waiting = Some(q.clone());
+                    self.waiting_allows = allows;
+                    self.waiting_who = self.agent.clone();
+                    let y = self.ask_live(&q, *span)?;
+                    self.waiting = None;
+                    y
+                } else {
+                    self.decide(&q, allows)
+                };
                 if self.waiting.is_some() {
                     return Err(Ctrl::Fail(Diag::new(WAITING, *span)));
                 }
@@ -873,7 +923,18 @@ impl<'p> Runtime<'p> {
                 // Nothing in the question can draw over the card.
                 let q = calm(q);
                 let q = q.lines().collect::<Vec<_>>().join("\n  │ ");
-                let a = if who == "LobstackOS" { String::new() } else if allows.is_empty() { "\n  ├ A yes allows nothing permanent".to_string() } else { format!("\n  ├ A yes allows it to: {}", allows.join("; ")) };
+                let mut a = if who == "LobstackOS" { String::new() } else if allows.is_empty() { "\n  ├ A yes allows nothing permanent".to_string() } else { format!("\n  ├ A yes allows it to: {}", allows.join("; ")) };
+                if who != "LobstackOS" {
+                    for act in self.waiting_acts.iter().take(20) {
+                        a.push_str(&format!("\n  │   · {}", calm(&act.words()).replace('\n', "\n  │     ")));
+                    }
+                    if let Some(w) = &self.waiting_stops {
+                        a.push_str(&format!("\n  │   · then it would be stopped: {}", calm(w)));
+                    }
+                    if !self.waiting_all && !allows.is_empty() {
+                        a.push_str("\n  │   · possibly more, depending on what happens");
+                    }
+                }
                 print!("\u{1b}[0m\n  ┌ {} is waiting for your yes\n  │ {}{}\n  └ Approve? [y/N] ", who, q, a);
                 let _ = std::io::stdout().flush();
                 let mut line = String::new();
@@ -1072,6 +1133,34 @@ impl<'p> Runtime<'p> {
         page_file(url).ok_or_else(|| Ctrl::Fail(Diag::new(format!("\"{}\" isn't an address Astac can open.", url), span)))
     }
 
+    /// The limits on a payment. They hold even after a yes.
+    fn may_spend(&mut self, action: &str, args: &[Val], span: Span) -> R<()> {
+        let Val::Money(amt) = args[1] else { unreachable!() };
+        if amt <= 0 {
+            return fail(format!("A payment has to be more than $0.00, but this is {}.", money(amt)), span);
+        }
+        for f in &self.frames {
+            let Some(limit) = f.spend_limit else { continue };
+            let sent = self.spent.get(&f.name).copied().unwrap_or(0);
+            // An amount too big to add up is over any limit.
+            if sent.checked_add(amt).is_none_or(|t| t > limit) {
+                let name = f.name.clone();
+                self.receipt(action, format!("{} to {} (over the {} limit)", money(amt), args[0].to_string(), money(limit)), Status::Blocked);
+                return fail(format!("Paying {} to {} would go over {} limit of {} per run ({} already sent).",
+                    money(amt), args[0].to_string(), if Some(&name) == self.agent.as_ref() { "this agent's".into() } else { format!("{}'s", name) }, money(limit), money(sent)), span);
+            }
+        }
+        Ok(())
+    }
+
+    fn spent_more(&mut self, args: &[Val]) {
+        let Some(Val::Money(amt)) = args.get(1) else { return };
+        for f in &self.frames {
+            let s = self.spent.entry(f.name.clone()).or_insert(0);
+            *s = s.saturating_add(*amt);
+        }
+    }
+
     fn capability(&mut self, cap: &str, op: &str, args: Vec<Val>, span: Span) -> R<Val> {
         let action = format!("{}.{}", cap, op);
         // Second lock on what it was given. The checker has already looked.
@@ -1085,12 +1174,60 @@ impl<'p> Runtime<'p> {
             self.receipt(&action, "no one approved it".into(), Status::Blocked);
             return fail(format!("{} was stopped because no one approved it.", action), span);
         }
-        let status = if irreversible { Status::YouApproved } else { Status::Allowed };
+        if self.ahead.is_some() && !irreversible && !live::only_reads(cap, op) {
+            return fail(live::AHEAD, span);
+        }
+        let mut status = if irreversible { Status::YouApproved } else { Status::Allowed };
         let text = |i: usize| match &args[i] {
             Val::Text(t) => t.clone(),
             other => other.to_string(),
         };
         let io = |e: std::io::Error, what: String| Ctrl::Miss(Diag::new(format!("Couldn't {}: {}.", what, e.to_string().to_lowercase()), span));
+        // The rules come first, whoever does the work.
+        match (cap, op) {
+            ("files", _) => {
+                self.path(&text(0), span)?;
+            }
+            ("web", _) => {
+                self.site(&action, &text(0), span)?;
+            }
+            ("pay", "send") => self.may_spend(&action, &args, span)?,
+            _ => {}
+        }
+        if irreversible {
+            let act = live::Act { what: action.clone(), args: args.clone() };
+            if let Some(a) = &mut self.ahead {
+                if a.len() >= 100 || cap == "workshop" {
+                    return fail(live::AHEAD, span);
+                }
+                a.push(act);
+                self.spent_more(&args);
+                return Ok(Val::Nothing);
+            }
+            if let Some(p) = &mut self.permitted {
+                // A standing permission covers the payments that were looked at, and nothing else.
+                let Some(i) = p.iter().position(|x| *x == act) else {
+                    self.receipt(&action, "your permission doesn't cover it".into(), Status::Blocked);
+                    return fail(format!("{} was stopped, because your permission doesn't cover it.", action), span);
+                };
+                p.remove(i);
+                status = Status::YourPermission;
+            }
+        }
+        if self.live.is_some() && live::outside(cap) {
+            if cap == "model" {
+                self.may_ask_model(span)?;
+            }
+            let v = self.do_live(&action, &args, span)?;
+            if (cap, op) == ("pay", "send") {
+                self.spent_more(&args);
+                self.note_paid(&args);
+            }
+            if op != "exists" {
+                self.receipt(&action, live::Act { what: action.clone(), args: args.clone() }.detail(), status);
+            }
+            return Ok(v);
+        }
         let result = match (cap, op) {
             ("files", "list") => {
                 let dir = self.path(&text(0), span)?;
@@ -1160,24 +1297,8 @@ impl<'p> Runtime<'p> {
             }
             ("pay", "send") => {
                 let Val::Money(amt) = args[1] else { unreachable!() };
-                if amt <= 0 {
-                    return fail(format!("A payment has to be more than $0.00, but this is {}.", money(amt)), span);
-                }
-                for f in &self.frames {
-                    let Some(limit) = f.spend_limit else { continue };
-                    let sent = self.spent.get(&f.name).copied().unwrap_or(0);
-                    // An amount too big to add up is over any limit.
-                    if sent.checked_add(amt).is_none_or(|t| t > limit) {
-                        let name = f.name.clone();
-                        self.receipt(&action, format!("{} to {} (over the {} limit)", money(amt), text(0), money(limit)), Status::Blocked);
-                        return fail(format!("Paying {} to {} would go over {} limit of {} per run ({} already sent).",
-                            money(amt), text(0), if Some(&name) == self.agent.as_ref() { "this agent's".into() } else { format!("{}'s", name) }, money(limit), money(sent)), span);
-                    }
-                }
-                for f in &self.frames {
-                    let s = self.spent.entry(f.name.clone()).or_insert(0);
-                    *s = s.saturating_add(amt);
-                }
+                self.spent_more(&args);
+                self.note_paid(&args);
                 let line = format!("{}\t{}\t{}\t{}\n", (self.clock)().0, text(0), money(amt), text(2));
                 self.fs.append("payments.txt", &line).map_err(|e| io(e, "record the payment".into()))?;
                 self.receipt(&action, format!("{} to {}", money(amt), text(0)), status);

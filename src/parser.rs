@@ -135,7 +135,7 @@ impl Parser {
                 Tok::Ident(w) if w == "enum" => p.enums.push(self.enum_decl()?),
                 Tok::Ident(w) if w == "import" => {
                     self.bump();
-                    p.imports.push(self.plain_text("a file in quotes, like \"shared/invoices.astac\" or \"astac/text\"")?);
+                    p.imports.push(self.plain_text("a file in quotes, like \"shared/invoices.astc\" or \"astac/text\"")?);
                 }
                 Tok::Ident(w) if w == "test" => {
                     let s = self.bump().span;
