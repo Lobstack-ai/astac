@@ -23,7 +23,7 @@ agent StoreReview {
           report += "\nNot ready. {tested.text}\n"
         }
       }
-      let out = "reviews/{f.replace(".astac", "")}.txt"
+      let out = "reviews/{f.replace(".astc", "")}.txt"
       if not files.exists(out) {
         files.save(out, report)
       }
@@ -34,8 +34,8 @@ agent StoreReview {
 }
 
 test "refuses one that sends without asking, and passes one that's fine" {
-  trial.file("submitted/bad.astac", "agent Bad \{\n  uses mail\n  fn main() \{ mail.send!(\"a\", \"b\", \"c\") \}\n\}")
-  trial.file("submitted/good.astac", "agent Good \{\n  uses clock\n  fn main() -> Text \{ clock.today() \}\n\}\ntest \"knows the day\" \{ expect Good.run() == \"2026-01-05\" \}")
+  trial.file("submitted/bad.astc", "agent Bad \{\n  uses mail\n  fn main() \{ mail.send!(\"a\", \"b\", \"c\") \}\n\}")
+  trial.file("submitted/good.astc", "agent Good \{\n  uses clock\n  fn main() -> Text \{ clock.today() \}\n\}\ntest \"knows the day\" \{ expect Good.run() == \"2026-01-05\" \}")
   expect StoreReview.run() == 1
   expect trial.read("reviews/bad.txt").contains("a person has to say yes first")
   expect trial.read("reviews/good.txt").contains("All 1 tests pass")

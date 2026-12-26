@@ -8,11 +8,11 @@ import "astac/build"
 
 agent Builder {
   uses model, workshop
-  builds with files, clock, notify, memory, mail
+  builds with files, clock, notify, memory, mail, model
   limit model 10 per run
 
   fn main(job: Text) -> Text {
-    let draft = write_agent(job, 5)
+    let draft = write_agent(job, "files, clock, notify, memory, mail, model", 5)
     if not draft.ok {
       workshop.propose(draft.program, "Not finished after {draft.tries} tries. {job}")
       return "I couldn't get it working, so I left it in proposals. {draft.problems}"

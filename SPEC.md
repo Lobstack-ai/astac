@@ -1,6 +1,6 @@
-# Astac 0.3: the language of LobstackOS
+# Astac 0.4: the language of LobstackOS
 
-Astac was called Lob until December 24, 2026.
+Astac was called Lob until December 24, 2026. Files end in `.astc`.
 
 Astac is the language for writing agents and system services on LobstackOS. Most languages trust whatever the program does. Astac is built around one rule: a program can't do anything that can't be undone until a person says yes. Every action it takes also leaves a receipt.
 
@@ -35,9 +35,13 @@ On top of the three rules, an agent can declare `limit spend $500 per run` and `
 
 **What a yes covers** (new in 0.3). The question is the program's own words, so the card also says what a yes really allows, worked out from the code: `A yes allows it to: send email, possibly more than once`. The browser build gives the same list as `allows`.
 
+**Exactly what will happen** (new in 0.4). Before it asks, Astac works out what a yes would do, without doing it, and the card shows it in full: the email's text, the amount and who gets it. If part of it depends on something that hasn't happened yet, the card says there may be more.
+
+**Payments you allow ahead of time** (new in 0.4). Off until a person turns it on, for one installed agent and one payee, up to an amount each time and an amount each day: `astac allow Ledger Fly.io --each '$50' --day '$100'`. Someone new always asks, and so does anything over either amount. It applies only when payments are all a yes would do. Sending, deleting and everything else permanent asks every time. No program can see or change these, and the receipt says **Your permission**. In the Lobstack app, the agent's own wallet rules decide instead.
+
 ## 2. Receipts
 
-Every capability action is recorded: when it happened, which agent did it, what it did, and whether it was **Allowed** (nothing permanent), **You approved**, **Declined** or **Blocked**. `astac run` prints the receipts at the end, and `--receipts file.json` saves them. These are the same receipts the Lobstack app shows.
+Every capability action is recorded: when it happened, which agent did it, what it did, and whether it was **Allowed** (nothing permanent), **You approved**, **Your permission**, **Declined** or **Blocked**. `astac run` prints the receipts at the end, and `--receipts file.json` saves them. These are the same receipts the Lobstack app shows.
 
 ## 3. The language
 
@@ -81,7 +85,7 @@ match state {
 }
 ```
 
-**Imports** (new in 0.3). `import "shared/invoices.astac"` reads a file beside this one, never above it. `astac/text`, `astac/judge` and `astac/build` come with Astac and are written in it.
+**Imports** (new in 0.3). `import "shared/invoices.astc"` reads a file beside this one, never above it. `astac/text`, `astac/judge` and `astac/build` come with Astac and are written in it.
 
 **Lines, not semicolons.** Each statement goes on its own line. Inside `( )` and `[ ]` a statement can span several lines.
 
@@ -162,19 +166,31 @@ Agents, their notes and their receipts are kept in `.astac` inside the folder. T
 
 A program can only reach files inside the folder it was given (`--folder`). Paths like `../` and `/etc` are refused, and so is a link inside the folder that leads out of it.
 
-For now, every capability runs against that folder: the inbox is read from `mail/inbox/`, sent mail is written to `mail/sent/`, and payments are logged to `payments.txt`. Websites, events, code results and model answers are read from sample files in the same way. That makes every effect visible and safe to try. The one real connection is the model: `--model "<command>"` sends each question to a command and uses what it prints. The real connectors plug in behind the same names later, and programs won't change.
+### Pretend and real
+
+From the command line, and in every test, the outside is pretend: mail, payments, websites, the calendar and code are files in that folder, so every effect is visible and safe to try. The model can be real there too: `--model "<command>"` sends each question to a command and uses what it prints.
+
+**For real, something else does the work** (new in 0.4). A program never reaches the outside itself. It says what it wants next, whoever is running it does that, and the result goes into a journal. To go on, the program starts over with the journal: what's done is answered from it, and the first thing that isn't there is what's wanted next. So:
+
+- Nothing happens twice, even after a crash or a restart.
+- A run can wait days for a yes and carry on where it was.
+- The limits, the sites and the folder are checked before anything is asked of the outside.
+- If the program or the answers changed in between, the run stops instead of guessing.
+
+The browser build has this as `step`. `today()` and `time()` stay as they were when the run started.
 
 ## 6. Tools
 
 ```
 astac new Digest                            start a new agent, with a test
-astac check digest.astac                    check without running
-astac test digest.astac                     run its tests
-astac explain digest.astac                  what it can do, in plain words
-astac run digest.astac --folder ./northwind run it, asking on the terminal
-astac install digest.astac --folder ./desk  install it, or a new version of it
+astac check digest.astc                    check without running
+astac test digest.astc                     run its tests
+astac explain digest.astc                  what it can do, in plain words
+astac run digest.astc --folder ./northwind run it, asking on the terminal
+astac install digest.astc --folder ./desk  install it, or a new version of it
 astac start Digest --folder ./desk          run an installed agent
 astac agents, history and restore           see versions and go back
+astac allow and disallow                    payments that don't need to ask
 astac guide                                 the language on one page, for people and models
 ```
 
@@ -184,7 +200,7 @@ Error messages say what's wrong in plain words, point at the exact spot, and sug
 
 ```
 error: Sending money can't be undone, so a person has to say yes first.
-  --> no-ask.astac:5:5
+  --> no-ask.astc:5:5
   |
 5 |     pay.send!("Fly.io", $240, "Invoice 4021")
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -197,10 +213,9 @@ LobstackOS runs on a Linux kernel. The kernel and drivers stay in C and Rust, as
 
 ## 8. What's next
 
-1. **Real connectors** behind the same names: Gmail, Slack, Stripe, GitHub.
-2. **LobstackOS runs installed agents** on their `runs` line and shows the new cards.
-3. **Asks that show the exact email or payment.** Approving "this kind, up to $50, for a week" needs a decision first: the app promises that payments are never approved ahead, and the December 25 plan allows small ones.
-4. **Outside agents** (Claude, Codex, Copilot) as team members under the same rules.
-5. **The Store takes Astac programs**, with signed versions.
-6. **Compile to WebAssembly components**, so a capability an agent wasn't given isn't there at all.
-7. **A formatter and a language server.**
+1. **More real actions in the app.** Gmail and Google Calendar wait for Google to admit Lobstack.
+2. **Starting when mail arrives.** The words are understood, but nothing listens yet.
+3. **Outside agents** (Claude, Codex, Copilot) as team members under the same rules.
+4. **The Store takes Astac programs**, with signed versions.
+5. **Compile to WebAssembly components**, so a capability an agent wasn't given isn't there at all.
+6. **A formatter and a language server.**

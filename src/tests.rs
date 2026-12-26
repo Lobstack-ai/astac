@@ -11,7 +11,7 @@ fn temp(name: &str) -> PathBuf {
 }
 
 fn errors(src: &str) -> String {
-    match load("test.astac", src) {
+    match load("test.astc", src) {
         Ok(_) => panic!("expected the checker to refuse this:\n{}", src),
         Err(e) => e,
     }
@@ -24,7 +24,7 @@ struct Ran {
 }
 
 fn run(src: &str, folder: &PathBuf, answers: Vec<bool>) -> Ran {
-    let l = load("test.astac", src).unwrap_or_else(|e| panic!("{}", e));
+    let l = load("test.astc", src).unwrap_or_else(|e| panic!("{}", e));
     let agent = pick_agent(&l.prog, None).unwrap();
     let mut rt = Runtime::new(&l.prog, agent, Approver::Answers(answers), folder.clone());
     rt.echo = false;
@@ -44,8 +44,8 @@ fn example(name: &str) -> String {
 #[test]
 fn hello_and_basics() {
     let d = temp("basics");
-    assert_eq!(run(&example("hello.astac"), &d, vec![]).out, vec!["Hello, Dana. Astac is running."]);
-    let r = run(&example("basics.astac"), &d, vec![]);
+    assert_eq!(run(&example("hello.astc"), &d, vec![]).out, vec!["Hello, Dana. Astac is running."]);
+    let r = run(&example("basics.astc"), &d, vec![]);
     assert_eq!(r.out[0], "3 items, $628.00 in all");
     assert_eq!(r.out[1], "Over $100: Cedar boards");
     assert_eq!(r.out[2], "Counted to 3");
@@ -65,7 +65,7 @@ fn northwind(name: &str) -> PathBuf {
 #[test]
 fn ledger_pays_only_what_was_approved() {
     let d = northwind("ledger-1");
-    let r = run(&example("ledger.astac"), &d, vec![true, false]);
+    let r = run(&example("ledger.astc"), &d, vec![true, false]);
     // third invoice: no more answers, so the default is no
     assert_eq!(r.err, None);
     assert!(r.out.contains(&"Paid Figma".to_string()));
@@ -80,7 +80,7 @@ fn ledger_pays_only_what_was_approved() {
 #[test]
 fn spend_limit_holds_even_after_a_yes() {
     let d = northwind("ledger-2");
-    let r = run(&example("ledger.astac"), &d, vec![true, true, true]);
+    let r = run(&example("ledger.astc"), &d, vec![true, true, true]);
     assert!(r.err.unwrap().contains("would go over this agent's limit of $500.00"));
     assert!(r.receipts.iter().any(|(t, s)| t.starts_with("pay.send $4,860.00") && *s == Status::Blocked));
     let pays = std::fs::read_to_string(d.join("payments.txt")).unwrap();
@@ -93,12 +93,12 @@ fn inbox_sends_only_after_yes() {
     std::fs::create_dir_all(d.join("mail/inbox")).unwrap();
     std::fs::write(d.join("mail/inbox/01.txt"), "From: priya@acme.com\nSubject: Urgent: agenda\n\nToday please.\n").unwrap();
     std::fs::write(d.join("mail/inbox/02.txt"), "From: news@x.com\nSubject: Weekly\n\nHello\n").unwrap();
-    let r = run(&example("inbox.astac"), &d, vec![false]);
+    let r = run(&example("inbox.astc"), &d, vec![false]);
     assert_eq!(r.out[0], "2 emails, 1 urgent");
     assert!(d.join("drafts/2026-12-20-priya@acme.com.txt").exists());
     assert!(!d.join("mail/sent").exists());
     std::fs::remove_dir_all(d.join("drafts")).unwrap();
-    let r = run(&example("inbox.astac"), &d, vec![true]);
+    let r = run(&example("inbox.astc"), &d, vec![true]);
     assert_eq!(r.err, None);
     let sent = std::fs::read_to_string(d.join("mail/sent/001.txt")).unwrap();
     assert!(sent.starts_with("To: priya@acme.com\nSubject: Re: Urgent: agenda"));
@@ -106,14 +106,14 @@ fn inbox_sends_only_after_yes() {
 
 #[test]
 fn refused_programs() {
-    let e = errors(&example("refused/no-ask.astac"));
+    let e = errors(&example("refused/no-ask.astc"));
     assert!(e.contains("Sending money can't be undone, so a person has to say yes first."), "{}", e);
     assert!(!e.contains("mark main"), "{}", e);
-    let e = errors(&example("refused/not-given.astac"));
+    let e = errors(&example("refused/not-given.astc"));
     assert!(e.contains("Ledger can't use mail. It was only given: files."), "{}", e);
-    let e = errors(&example("refused/hidden-bang.astac"));
+    let e = errors(&example("refused/hidden-bang.astc"));
     assert!(e.contains("write files.delete!(…)"), "{}", e);
-    let e = errors(&example("refused/sneaky-helper.astac"));
+    let e = errors(&example("refused/sneaky-helper.astc"));
     assert!(e.contains("files.read uses files, but peek doesn't say so."), "{}", e);
     assert!(e.contains("Did you mean secret?"), "{}", e);
     assert!(e.contains("2 problems found. Nothing ran."), "{}", e);
@@ -122,7 +122,7 @@ fn refused_programs() {
 #[test]
 fn pass_it_on() {
     let d = temp("rent");
-    let r = run(&example("pass-it-on.astac"), &d, vec![true]);
+    let r = run(&example("pass-it-on.astc"), &d, vec![true]);
     assert_eq!(r.err, None);
     assert!(r.receipts.contains(&("pay.send $1,800.00 to Landlord".into(), Status::YouApproved)));
     // a ! helper can't be called without ask
@@ -378,16 +378,16 @@ fn text_exactly_as_written() {
 fn imports_come_from_beside_the_file_only() {
     let d = temp("import");
     std::fs::create_dir_all(d.join("lib")).unwrap();
-    std::fs::write(d.join("lib/m.astac"), "import \"astac/text\"\nfn twice(n: Int) -> Int { n * 2 }\ntest \"never runs here\" { expect false }\n").unwrap();
-    let main = d.join("main.astac");
-    let src = "import \"lib/m.astac\"\nagent A {\n  uses notify\n  fn main() { notify.tell(\"{twice(4)} {field(\"X: y\", \"x\")}\") }\n}\n";
+    std::fs::write(d.join("lib/m.astc"), "import \"astac/text\"\nfn twice(n: Int) -> Int { n * 2 }\ntest \"never runs here\" { expect false }\n").unwrap();
+    let main = d.join("main.astc");
+    let src = "import \"lib/m.astc\"\nagent A {\n  uses notify\n  fn main() { notify.tell(\"{twice(4)} {field(\"X: y\", \"x\")}\") }\n}\n";
     let u = load(main.to_str().unwrap(), src).unwrap_or_else(|e| panic!("{}", e));
     assert_eq!(u.prog.tests.len(), 0);
     // Installing makes one file of it.
-    let one = crate::program::bundle("main.astac", src, &|_| std::fs::read_to_string(d.join("lib/m.astac")).map_err(|e| e.to_string())).unwrap_or_else(|e| panic!("{}", e.text()));
+    let one = crate::program::bundle("main.astc", src, &|_| std::fs::read_to_string(d.join("lib/m.astc")).map_err(|e| e.to_string())).unwrap_or_else(|e| panic!("{}", e.text()));
     assert!(one.starts_with("import \"astac/text\"\n") && one.contains("fn twice") && !one.contains("never runs") && !one.contains("lib/m"), "{}", one);
     assert!(crate::program::load("x", &one, &crate::program::no_files).is_ok());
-    for bad in ["../x.astac", "/etc/passwd", "lib/m.txt", "astac/nope", "lib//m.astac"] {
+    for bad in ["../x.astc", "/etc/passwd", "lib/m.txt", "astac/nope", "lib//m.astc"] {
         assert!(errors(&format!("import \"{}\"\nfn main() {{ }}", bad)).contains("problem"), "{}", bad);
     }
 }
@@ -413,7 +413,7 @@ fn links_cannot_lead_out_of_the_folder() {
     std::fs::create_dir_all(d.join(".astac/agents")).unwrap();
     std::os::unix::fs::symlink(d.join(".astac"), d.join("inside")).unwrap();
     for call in ["print(files.read(\"door/secret.txt\") else \"\")", "print(files.list(\"door\") else [])", "files.save(\"door/x.txt\", \"x\")", "files.save(\"dangling\", \"x\")",
-        "files.save(\"inside/agents/x\", \"x\")", "files.save(\".astac/agents/A/v1.astac\", \"x\")", "files.save(\".ASTAC/x\", \"x\")", "files.save(\"./.astac./x\", \"x\")"] {
+        "files.save(\"inside/agents/x\", \"x\")", "files.save(\".astac/agents/A/v1.astc\", \"x\")", "files.save(\".ASTAC/x\", \"x\")", "files.save(\"./.astac./x\", \"x\")"] {
         let r = run(&format!("agent A {{\n  uses files\n  fn main() {{ {} }}\n}}", call), &d, vec![]);
         assert!(r.err.is_some(), "{} was let through: {:?}", call, r.out);
     }
@@ -430,7 +430,7 @@ fn hostile_programs_stop_with_a_message() {
         assert!(ok("fn main() {\n  var s = \"aaaaaaaaaaaaaaaa\"\n  while true { s = \"{s}{s}\" }\n}").err.unwrap().contains("too big"));
         // In a test, everything has to finish.
         for body in ["while true { }", "var n = 0\n while true { n += 1 }", "for i in 0..9000000 { }", "var s = \"a\"\n while true { s = s + \"a\" }"] {
-            let u = load("t.astac", &format!("test \"x\" {{ {} }}", body)).unwrap_or_else(|e| panic!("{}", e));
+            let u = load("t.astc", &format!("test \"x\" {{ {} }}", body)).unwrap_or_else(|e| panic!("{}", e));
             assert!(crate::interp::run_tests(&u.prog, 0)[0].problem.is_some(), "{}", body);
         }
     }).unwrap().join().unwrap();
@@ -477,9 +477,9 @@ fn a_team_member_cannot_pass_its_bosses_limit() {
 
 #[test]
 fn teams_are_checked() {
-    assert!(errors(&example("refused/more-than-its-boss.astac")).contains("Clerk can't be on Boss's team"));
-    assert!(errors(&example("refused/copies-itself.astac")).contains("can't give workshop"));
-    assert!(errors(&example("refused/missed-a-case.astac")).contains("Late"));
+    assert!(errors(&example("refused/more-than-its-boss.astc")).contains("Clerk can't be on Boss's team"));
+    assert!(errors(&example("refused/copies-itself.astc")).contains("can't give workshop"));
+    assert!(errors(&example("refused/missed-a-case.astc")).contains("Late"));
     let two = |a: &str, b: &str| format!("agent A {{\n  {}\n  fn main() {{ }}\n}}\nagent B {{\n  {}\n  fn main() {{ }}\n}}", a, b);
     assert!(errors(&two("team B", "team A")).contains("go round forever"));
     assert!(errors(&two("uses web\n  sites \"a.com\"\n  team B", "uses web\n  sites \"b.com\"")).contains("opens b.com and A can't"));
@@ -551,7 +551,7 @@ fn builds_only_what_its_line_allows() {
         ("agent X {\n  uses notify\n  fn main() { }\n}".to_string(), "has no tests"),
         ("fn main() { }".to_string(), "no agent"),
         (agent_src("maker", "uses files", "print(1)", "maker.run()"), "too close to"),
-        ("import \"secret.astac\"\n".to_string() + &hello, "can only import parts"),
+        ("import \"secret.astc\"\n".to_string() + &hello, "can only import parts"),
     ];
     for (new, want) in cases {
         let (r, fs, _) = installs(MAKER, &[], &new, vec![true, true, true]);
@@ -671,7 +671,7 @@ fn every_example_and_the_guide_pass() {
     let root = env!("CARGO_MANIFEST_DIR");
     let mut n = 0;
     for dir in ["examples", "examples/agents", "std"] {
-        for f in std::fs::read_dir(format!("{}/{}", root, dir)).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "astac")) {
+        for f in std::fs::read_dir(format!("{}/{}", root, dir)).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "astc")) {
             let src = std::fs::read_to_string(&f).unwrap();
             let u = load(f.to_str().unwrap(), &src).unwrap_or_else(|e| panic!("{}", e));
             let rs = crate::interp::run_tests(&u.prog, 0);
@@ -683,7 +683,7 @@ fn every_example_and_the_guide_pass() {
         }
     }
     assert!(n > 20);
-    let new = include_str!("new.astac");
+    let new = include_str!("new.astc");
     for src in [new, crate::program::GUIDE.split("```astac\n").nth(1).unwrap().split("```").next().unwrap()] {
         let u = load("g", src).unwrap_or_else(|e| panic!("{}", e));
         assert!(crate::interp::run_tests(&u.prog, 0).iter().all(|r| r.problem.is_none()));
@@ -707,7 +707,7 @@ fn the_guide_names_every_action() {
 fn shuffled_programs_never_crash_it() {
     std::thread::Builder::new().stack_size(512 << 20).spawn(|| {
         let root = env!("CARGO_MANIFEST_DIR");
-        let mut srcs: Vec<String> = vec![example("basics.astac"), example("ledger.astac")];
+        let mut srcs: Vec<String> = vec![example("basics.astc"), example("ledger.astc")];
         for f in std::fs::read_dir(format!("{}/examples/agents", root)).unwrap() {
             srcs.push(std::fs::read_to_string(f.unwrap().path()).unwrap());
         }
@@ -876,4 +876,237 @@ fn a_teams_questions_count_for_the_lead() {
     let r = run("agent W {\n  uses model\n  limit model 3 per run\n  fn main() { print(model.answer(\"q\", \"\")) }\n}\nagent B {\n  uses model\n  limit model 1 per run\n  team W\n  fn main() {\n    W.run()\n    W.run()\n  }\n}", &d, vec![]);
     assert_eq!(r.out.len(), 1);
     assert!(r.err.is_some());
+}
+
+// ---- 0.4: doing things for real ----
+
+use crate::interp::live::{self, Live, Want};
+use crate::interp::allow;
+use crate::json::Json;
+
+/// Runs a program the way the app does: one step at a time, starting over each time.
+struct Outside<'a> {
+    src: &'a str,
+    journal: Vec<String>,
+    /// Everything asked for, in order.
+    log: Vec<String>,
+}
+
+enum Next {
+    Done(Runtime2),
+    Want(String, Vec<String>, bool),
+    Stopped(String),
+}
+type Runtime2 = Vec<(String, Status)>;
+
+impl<'a> Outside<'a> {
+    fn new(src: &'a str) -> Self {
+        Outside { src, journal: vec![], log: vec![] }
+    }
+    fn step(&mut self) -> Next {
+        let u = load("t", self.src).unwrap_or_else(|e| panic!("{}", e));
+        let mut rt = Runtime::new(&u.prog, pick_agent(&u.prog, None).unwrap(), Approver::All(true), Fs::mem());
+        rt.echo = false;
+        rt.fixed_clock("2026-12-26", "09:00");
+        rt.live = Some(Live { journal: self.journal.iter().map(|j| Json::parse(j).unwrap_or_else(|| panic!("{}", j))).collect(), at: 0, want: None });
+        let r = rt.run_main();
+        match (r, rt.live.as_mut().unwrap().want.take()) {
+            (Err(_), Some(Want::Do(a))) => {
+                self.log.push(live::act_json(&a));
+                Next::Want(live::act_json(&a), vec![], false)
+            }
+            (Err(_), Some(Want::Ask)) => {
+                self.log.push(format!("ask {}", rt.waiting.clone().unwrap()));
+                Next::Want(rt.waiting.clone().unwrap(), rt.waiting_acts.iter().map(|a| a.words()).collect(), rt.waiting_all)
+            }
+            (Err(d), None) => Next::Stopped(d.msg),
+            (Ok(()), _) => Next::Done(rt.receipts.iter().map(|r| (format!("{} {}", r.action, r.detail), r.status.clone())).collect()),
+        }
+    }
+    fn did(&mut self, value: &str) {
+        let w = self.log.last().unwrap().trim_end_matches('}').to_string();
+        self.journal.push(format!("{},\"ok\":true,\"value\":{}}}", w, value));
+    }
+    fn said(&mut self, yes: bool) {
+        let q = self.log.last().unwrap()[4..].to_string();
+        self.journal.push(format!("{{\"ask\":{},\"yes\":{}}}", crate::json::q(&q), yes));
+    }
+}
+
+const REPLIER: &str = "agent R {\n  uses mail\n  fn main() {\n    for e in mail.inbox() {\n      ask \"Reply to {e.from}?\" {\n        mail.send!(e.from, \"Re: {e.subject}\", \"Thanks\")\n        mail.send!(\"boss@x.com\", \"Copy\", e.body)\n      } else {\n        mail.send_nothing\n      }\n    }\n  }\n}";
+
+#[test]
+fn a_real_run_happens_once_and_waits() {
+    let src = REPLIER.replace("        mail.send_nothing\n", "        print(\"left\")\n");
+    let mut o = Outside::new(&src);
+    assert!(matches!(o.step(), Next::Want(w, _, _) if w == r#"{"do":"mail.inbox","args":[]}"#));
+    o.did(r#"[{"from":"a@a.com","subject":"Hi","body":"one\u0001two \"x\""},{"from":"b@b.com","subject":"Yo","body":"z"}]"#);
+    let Next::Want(q, acts, all) = o.step() else { panic!() };
+    assert_eq!(q, "Reply to a@a.com?");
+    assert_eq!(acts, vec!["Email a@a.com\nSubject: Re: Hi\nThanks", "Email boss@x.com\nSubject: Copy\none\u{1}two \"x\""]);
+    assert!(all);
+    // Asking again, days later, changes nothing.
+    assert!(matches!(o.step(), Next::Want(q, _, _) if q == "Reply to a@a.com?"));
+    o.log.pop();
+    o.said(true);
+    assert!(matches!(o.step(), Next::Want(w, _, _) if w.contains("a@a.com")));
+    o.did("null");
+    assert!(matches!(o.step(), Next::Want(w, _, _) if w.contains("boss@x.com")));
+    o.did("null");
+    assert!(matches!(o.step(), Next::Want(q, _, _) if q == "Reply to b@b.com?"));
+    o.said(false);
+    let Next::Done(rs) = o.step() else { panic!() };
+    assert_eq!(rs.iter().filter(|r| r.0.starts_with("mail.send") && r.1 == Status::YouApproved).count(), 2);
+    assert_eq!(o.log.iter().filter(|l| l.contains("mail.send")).count(), 2);
+}
+
+#[test]
+fn a_run_that_no_longer_matches_its_journal_stops() {
+    let src = REPLIER.replace("        mail.send_nothing\n", "");
+    for bad in [r#"{"do":"mail.inbox","args":["x"],"ok":true,"value":[]}"#, r#"{"do":"files.list","args":[],"ok":true,"value":[]}"#, r#"{"ask":"Reply?","yes":true}"#, "{}"] {
+        let mut o = Outside::new(&src);
+        o.journal.push(bad.into());
+        assert!(matches!(o.step(), Next::Stopped(m) if m.contains("isn't doing what it did")), "{}", bad);
+    }
+    // A yes to one question can't be used for another.
+    let mut o = Outside::new(&src);
+    o.step();
+    o.did(r#"[{"from":"a@a.com","subject":"Hi","body":"b"}]"#);
+    o.journal.push(r#"{"ask":"Reply to evil@x.com?","yes":true}"#.into());
+    assert!(matches!(o.step(), Next::Stopped(_)));
+}
+
+#[test]
+fn the_rules_come_before_the_outside() {
+    let stopped = |src: &str, js: &[&str]| {
+        let mut o = Outside::new(src);
+        o.journal = js.iter().map(|s| s.to_string()).collect();
+        match o.step() {
+            Next::Stopped(m) => m,
+            Next::Want(w, _, _) => panic!("asked the outside for {}", w),
+            Next::Done(_) => panic!("finished"),
+        }
+    };
+    assert!(stopped("agent A {\n  uses web\n  sites \"a.com\"\n  fn main() {\n    let h = \"evil.com\"\n    print(web.read(\"https://{h}/x\"))\n  }\n}", &[]).contains("isn't on this agent's list"));
+    assert!(stopped("agent A {\n  uses files\n  fn main() { print(files.read(\"../x\")) }\n}", &[]).contains("outside"));
+    assert!(stopped("agent A {\n  uses files\n  fn main() { print(files.read(\".astac/x\")) }\n}", &[]).contains("LobstackOS keeps"));
+    assert!(stopped("agent A {\n  uses pay\n  limit spend $5 per run\n  fn main() { ask \"?\" { pay.send!(\"a\", $6, \"b\") } }\n}", &[r#"{"ask":"?","yes":true}"#]).contains("limit of $5.00"));
+    assert!(stopped("agent A {\n  uses model\n  limit model 0 per run\n  fn main() { print(model.answer(\"q\", \"\")) }\n}", &[]).contains("which is its limit"));
+    // A no to the thing itself stops it, even after a yes to the question.
+    assert!(stopped("agent A {\n  uses mail\n  fn main() {\n    ask \"?\" {\n      mail.send!(\"a\", \"b\", \"c\")\n      mail.send!(\"d\", \"e\", \"f\")\n    }\n  }\n}", &[r#"{"ask":"?","yes":true}"#, r#"{"do":"mail.send","args":["a","b","c"],"denied":true}"#]).contains("You said no"));
+}
+
+#[test]
+fn what_comes_back_is_checked() {
+    let src = "agent A {\n  uses mail, code, web\n  sites \"a.com\"\n  fn main() {\n    print((mail.inbox() else []).len())\n    let r = code.run(\"x\") else Outcome { ok: false, text: \"none\" }\n    print(r.text)\n    print(web.read(\"https://a.com/\") else \"no page\")\n  }\n}";
+    let src = src.replace("(mail.inbox() else []).len()", "mail.inbox() else []");
+    for (a, b, c) in [("7", "{}", "null"), ("[{\"from\":1}]", "{\"ok\":\"yes\",\"text\":\"t\"}", "[]"), ("[[]]", "[]", "{}")] {
+        let mut o = Outside::new(&src);
+        for v in [a, b, c] {
+            assert!(matches!(o.step(), Next::Want(..)));
+            o.did(v);
+        }
+        assert!(matches!(o.step(), Next::Done(_)));
+    }
+}
+
+#[test]
+fn a_card_says_when_it_cannot_know_everything() {
+    let mut o = Outside::new("agent A {\n  uses mail, model\n  fn main() {\n    ask \"Go?\" {\n      mail.send!(\"a@a.com\", \"One\", \"x\")\n      let t = model.answer(\"q\", \"\") else \"\"\n      mail.send!(\"b@b.com\", \"Two\", t)\n    }\n  }\n}");
+    let Next::Want(_, acts, all) = o.step() else { panic!() };
+    assert_eq!((acts.len(), all), (1, false));
+}
+
+#[test]
+fn looking_ahead_does_nothing() {
+    let d = temp("ahead");
+    std::fs::write(d.join("a.txt"), "x").unwrap();
+    let src = "agent A {\n  uses files, pay, notify, memory\n  limit spend $10 per run\n  fn main() {\n    var n = 0\n    ask \"Go?\" {\n      n += 1\n      files.delete!(\"a.txt\")\n      pay.send!(\"x\", $8, \"y\")\n      notify.tell(\"done\")\n    }\n    print(n)\n  }\n}";
+    let r = run(src, &d, vec![false]);
+    assert_eq!((r.err, r.out.last().unwrap().as_str()), (None, "0"));
+    assert!(d.join("a.txt").exists() && !d.join("payments.txt").exists() && !d.join("notifications.txt").exists());
+    assert_eq!(r.receipts.len(), 1);
+    // And the look doesn't use up the limit.
+    let r = run(src, &d, vec![true]);
+    assert_eq!((r.err, r.out.last().unwrap().as_str()), (None, "1"));
+    assert!(!d.join("a.txt").exists());
+}
+
+// ---- 0.4: payments allowed ahead of time ----
+
+#[test]
+fn a_permission_covers_only_what_it_says() {
+    let ledger = |body: &str| format!("agent Ledger {{\n  uses pay, mail, files\n  limit spend $500 per run\n  fn main() {{ ask \"Pay?\" {{ {} }} }}\n}}", body);
+    let go = |src: &str, fs: Fs, installed: bool| {
+        let u = load("t", src).unwrap_or_else(|e| panic!("{}", e));
+        let mut rt = Runtime::new(&u.prog, Some(&u.prog.agents[0]), Approver::Answers(vec![]), fs);
+        rt.echo = false;
+        rt.installed = installed;
+        rt.fixed_clock("2026-12-26", "09:00");
+        let ok = rt.run_main().is_ok();
+        let paid = rt.receipts.iter().filter(|r| r.action == "pay.send" && r.status == Status::YourPermission).count();
+        (ok, paid, std::mem::replace(&mut rt.fs, Fs::mem()))
+    };
+    let world = || {
+        let mut fs = Fs::mem();
+        allow::set(&mut fs, allow::Allowed { agent: "Ledger".into(), payee: "Fly.io".into(), each: 5000, day: 9000 }).unwrap();
+        fs
+    };
+    let pay = "pay.send!(\"Fly.io\", $40, \"a\")";
+    assert_eq!(go(&ledger(pay), Fs::mem(), true).1, 0, "off until a person turns it on");
+    assert_eq!(go(&ledger(pay), world(), false).1, 0, "a file being tried out has no permissions");
+    let (ok, n, fs) = go(&ledger(pay), world(), true);
+    assert_eq!((ok, n), (true, 1));
+    // The day adds up across runs: $40 + $40 fits in $90, a third doesn't.
+    let (_, n, fs) = go(&ledger(pay), fs, true);
+    assert_eq!(n, 1);
+    assert_eq!(go(&ledger(pay), fs, true).1, 0);
+    for (why, body) in [
+        ("over each", "pay.send!(\"Fly.io\", $50.01, \"a\")".to_string()),
+        ("someone new", "pay.send!(\"Fly.io \", $1, \"a\")".to_string()),
+        ("two that add up over the day", format!("{}\n {}\n {}", pay, pay, pay)),
+        ("something else as well", format!("{}\n mail.send!(\"a\", \"b\", \"c\")", pay)),
+        ("one of two is new", format!("{}\n pay.send!(\"Mallory\", $1, \"b\")", pay)),
+        ("not known ahead", format!("files.save(\"x\", \"y\")\n {}", pay)),
+    ] {
+        assert_eq!(go(&ledger(&body), world(), true).1, 0, "{}", why);
+    }
+    // No program can write its own permission.
+    for call in ["files.save(\".astac/allowed.txt\", \"x\")", "print(files.read(\".astac/allowed.txt\"))"] {
+        let r = run(&format!("agent A {{\n  uses files\n  fn main() {{ {} }}\n}}", call), &temp("own"), vec![]);
+        assert!(r.err.is_some());
+    }
+}
+
+#[test]
+fn times_become_schedules() {
+    for (w, c) in [("every weekday at 8:00", "0 8 * * 1-5"), ("every Friday at 16:05", "5 16 * * 5"), ("every day at 7:30", "30 7 * * *"), ("every Sunday at 0:00", "0 0 * * 0"), ("every hour", "0 * * * *"), ("when mail arrives", "mail")] {
+        assert_eq!(crate::check::when(w).as_deref(), Some(c));
+    }
+    for bad in ["every day at 24:00", "every day at 8:5", "every  hour", "every day at 8:60", "daily"] {
+        assert_eq!(crate::check::when(bad), None);
+    }
+}
+
+#[test]
+fn json_is_read_carefully() {
+    let ok = r#" {"a":[1,-2.5e1,true,null,"\u00e9\ud83d\ude00\n\/"],"b":{}} "#;
+    assert_eq!(Json::parse(ok).unwrap().get("a").list()[4].str(), Some("é😀\n/"));
+    for bad in ["", "{", "[1,]", "\"", "\"\\", "\"\\u12", "{\"a\"}", "1 2", "nul", "[", &"[".repeat(500)] {
+        assert_eq!(Json::parse(bad), None, "{}", bad);
+    }
+    for i in 0..ok.len() {
+        if ok.is_char_boundary(i) {
+            let _ = Json::parse(&ok[..i]);
+        }
+    }
+}
+
+#[test]
+fn a_card_says_when_a_limit_would_stop_it() {
+    let u = load("t", "agent A {\n  uses pay\n  limit spend $5 per run\n  fn main() { ask \"Pay?\" { pay.send!(\"a\", $6, \"b\") } }\n}").unwrap_or_else(|e| panic!("{}", e));
+    let mut rt = Runtime::new(&u.prog, Some(&u.prog.agents[0]), Approver::Pause(vec![]), Fs::mem());
+    rt.echo = false;
+    assert!(rt.run_main().is_err());
+    assert!(rt.waiting_stops.unwrap().contains("limit of $5.00") && rt.waiting_all);
 }

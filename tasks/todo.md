@@ -14,3 +14,14 @@ Goal: a bigger language, more agents, and agents that can build and improve agen
 - [x] Outside review of the safety rules
 - [ ] LobstackOS prototype shows `allows` and `asker` on the approval card
 - [ ] Real connectors
+
+# Astac 0.4: real
+
+- [x] Files end in `.astc`
+- [x] A run whose outside is real: say what's wanted, get the result, carry on (`step`)
+- [x] Cards show exactly what a yes does
+- [x] Payments a person allows ahead of time
+- [x] `runs` lines become schedules (`cron`)
+- [x] Builder with a live model: 5 of 5 programs right the first time
+- [ ] Astac as an engine in the app
+- [ ] The new cards in the LobstackOS prototype

@@ -141,15 +141,24 @@ fn plain_action(cap: &str, op: &str) -> String {
     }
 }
 
-/// When an agent runs, if Astac understands it.
+/// When an agent runs, if Astac understands it: as five cron fields, or "mail" when mail starts it.
 pub fn when(s: &str) -> Option<String> {
-    let w: Vec<String> = s.to_lowercase().split_whitespace().map(|x| x.to_string()).collect();
-    let v: Vec<&str> = w.iter().map(|x| x.as_str()).collect();
-    let time = |t: &str| t.split_once(':').is_some_and(|(h, m)| m.len() == 2 && h.parse::<u32>().is_ok_and(|h| h < 24) && m.parse::<u32>().is_ok_and(|m| m < 60));
-    let days = ["day", "weekday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+    let s = s.to_lowercase();
+    let v: Vec<&str> = s.split(' ').collect();
+    let time = |t: &str| {
+        let (h, m) = t.split_once(':')?;
+        let (h, m) = (h.parse::<u32>().ok()?, if m.len() == 2 { m.parse::<u32>().ok()? } else { return None });
+        (h < 24 && m < 60).then_some((h, m))
+    };
+    let days = [("day", "*"), ("weekday", "1-5"), ("monday", "1"), ("tuesday", "2"), ("wednesday", "3"), ("thursday", "4"), ("friday", "5"), ("saturday", "6"), ("sunday", "0")];
     match v.as_slice() {
-        ["every", "hour"] | ["when", "mail", "arrives"] => Some(s.into()),
-        ["every", d, "at", t] if days.contains(d) && time(t) => Some(s.into()),
+        ["every", "hour"] => Some("0 * * * *".into()),
+        ["when", "mail", "arrives"] => Some("mail".into()),
+        ["every", d, "at", t] => {
+            let (h, m) = time(t)?;
+            let d = days.iter().find(|x| x.0 == *d)?.1;
+            Some(format!("{} {} * * {}", m, h, d))
+        }
         _ => None,
     }
 }
@@ -332,7 +341,7 @@ impl Checker {
             }
             self.agent_sites.insert(a.name.clone(), a.sites.iter().map(|(s, _)| s.clone()).collect());
             if let Some((r, sp)) = &a.runs {
-                if when(r).is_none() || r.chars().any(|c| c.is_control()) || r.contains("  ") {
+                if when(r).is_none() {
                     self.err(Diag::new(format!("Astac doesn't know when \"{}\" is.", r), *sp)
                         .help("Try \"every day at 8:00\", \"every weekday at 8:00\", \"every Friday at 16:00\", \"every hour\" or \"when mail arrives\"."));
                 }

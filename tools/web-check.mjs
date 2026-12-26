@@ -15,7 +15,16 @@ function astac(mode, src, answers = "", agent = "", files = {}) {
   lob_free(p, input.length)
   return JSON.parse(text)
 }
-const example = (n) => readFileSync(at(`examples/${n}.astac`), "utf8")
+function call(mode, obj) {
+  const input = new TextEncoder().encode(`${mode}\x01${JSON.stringify(obj)}`)
+  const p = lob_alloc(input.length)
+  new Uint8Array(memory.buffer, p, input.length).set(input)
+  const out = lob_call(p, input.length)
+  const text = new TextDecoder().decode(new Uint8Array(memory.buffer, out, lob_out_len()))
+  lob_free(p, input.length)
+  return JSON.parse(text)
+}
+const example = (n) => readFileSync(at(`examples/${n}.astc`), "utf8")
 
 const files = { "invoices/a.txt": "Figma\n$45.00", "invoices/b.txt": "Fly.io\n$240.00" }
 let r = astac("run", example("ledger"), "", "", files)
@@ -48,4 +57,38 @@ const inside = `${"if true { ".repeat(24)}g(n + 1)${" } else { 0 }".repeat(24)}`
 assert.match(astac("run", `fn g(n: Int) -> Int { ${inside} }\nfn main() { print(g(1)) }`).stopped.msg, /calls itself too many times/)
 assert.match(astac("check", `fn main() { print(${"(".repeat(9999)}1) }`).problems[0].msg, /nested too deeply/)
 assert.equal(astac("check", `fn main() { print(${"(".repeat(50)}1${"+1".repeat(390)}${")".repeat(50)}) }`).ok, true)
+
+// One step at a time, with a real outside.
+const source = `agent R {
+  uses mail
+  runs "every Friday at 16:00"
+  fn main(who: Text) {
+    for e in mail.inbox() {
+      ask "Reply to {e.from}?" { mail.send!(e.from, "Hi {who}", e.body) }
+    }
+  }
+}
+test "t" { R.run("x") }`
+const base = { source, day: "2026-12-26", time: "09:00", give: { who: "Ana" }, files: [] }
+let journal = []
+const next = () => call("step", { ...base, journal })
+let n = next()
+assert.deepEqual([n.state, n.want], ["do", { do: "mail.inbox", args: [] }])
+journal.push({ ...n.want, ok: true, value: [{ from: "a@a.com", subject: "s", body: "odd \x01\x02 \u{1F600} \"text\"" }] })
+n = next()
+assert.equal(n.state, "ask")
+assert.deepEqual(n.acts[0].act, { do: "mail.send", args: ["a@a.com", "Hi Ana", "odd \x01\x02 \u{1F600} \"text\""] })
+assert.equal(n.all, true)
+journal.push({ ask: n.ask, yes: true })
+n = next()
+assert.equal(n.permanent, true)
+journal.push({ ...n.want, ok: true, value: null })
+assert.equal(next().state, "done")
+let i = call("install", { source, files: [], by: "Builder", why: "Because", day: "2026-12-26" })
+assert.ok(i.new && /Install a new agent, R, built by Builder/.test(i.question))
+assert.equal(i.agent.cron, "0 16 * * 5")
+assert.equal(i.files.length, 0)
+i = call("install", { source, files: [], by: "You", why: "x", day: "2026-12-26", install: true })
+assert.ok(i.files.some(([p]) => p === ".astac/agents/R/v1.astc"))
+assert.equal(call("install", { source: source.replace("ask \"Reply to {e.from}?\" { mail", "if true { mail"), files: [] }).ok, false)
 console.log("The browser build works.")

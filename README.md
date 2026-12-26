@@ -4,9 +4,9 @@ The language of LobstackOS. An Astac program can't do anything that can't be und
 
 ```
 cargo build --release
-./target/release/astac run examples/ledger.astac --folder examples/northwind
-./target/release/astac test examples/agents/*.astac
-./target/release/astac explain examples/agents/learner.astac
+./target/release/astac run examples/ledger.astc --folder examples/northwind
+./target/release/astac test examples/agents/*.astc
+./target/release/astac explain examples/agents/learner.astc
 ./target/release/astac help
 cargo test
 ```
@@ -18,13 +18,13 @@ cargo test
   - Agents that work on agents: `builder` makes them, `learner` improves itself, `coach` improves the others, `store-review` checks what people want to publish.
 - `examples/refused/`: programs the checker refuses on purpose, to show the rules.
 - `std/`: the parts that come with Astac, written in Astac.
-- `src/prelude.astac`: the capabilities LobstackOS gives every program.
+- `src/prelude.astc`: the capabilities LobstackOS gives every program.
 
 ## Where it stands
 
-Version 0.3. The checker, the runtime, the receipts, the tests and the workshop all work, here and in the browser.
+Version 0.4. The checker, the runtime, the receipts, the tests and the workshop all work, here and in the browser.
 
-What it reaches is still pretend. Mail, payments, websites, the calendar and code all read and write files in the folder you give it, so every effect is safe to try. The model can be real: `--model "<command>"` sends questions to any command that reads standard input.
+From the command line, mail, payments, websites, the calendar and code are files in the folder you give it, so every effect is safe to try. The model can be real: `--model "<command>"`. For everything else to be real, the program runs inside the Lobstack app, which does each thing it asks for. See "Pretend and real" in `SPEC.md`.
 
 To build the version for the browser:
 
@@ -35,7 +35,7 @@ node tools/web-check.mjs
 
 ## Names
 
-- Files end in `.astac`. ArcGIS Pro uses the same ending for map connections, so the Windows installer must not take it over when ArcGIS already has it.
+- Files end in `.astc`. Compressed game textures (ASTC) use the same ending, so an installer must ask before taking it over on a computer that already opens those.
 - **Astac** is the language. **Astacor** is Lobstack's model. They are different things.
 
 Copyright Lobstack Inc. Not open source yet.

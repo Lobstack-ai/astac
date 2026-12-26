@@ -1,6 +1,6 @@
 # Astac in one page
 
-Astac is a small language for writing agents. Files end in `.astac`. Statements end at the line break, so there are no semicolons. Comments start with `//`.
+Astac is a small language for writing agents. Files end in `.astc`. Statements end at the line break, so there are no semicolons. Comments start with `//`.
 
 ## The rules that matter most
 1. An agent can only touch what its `uses` line lists.
@@ -98,10 +98,10 @@ A test runs in a made-up world. Nothing in it is real, an `ask` with no answer s
 - Look: `expect a == b`, `expect trial.did("mail.send to ana@a.com")`, `expect not trial.did("pay.send")`, `expect trial.did("notify.tell \"Lunch at 12\"")`, `expect trial.read(path) == "…"`, `expect trial.printed("…")`, `trial.receipts()`, `expect stop "over this agent's limit" { Ledger.run() }`
 
 ## Imports
-`import "shared/invoices.astac"` reads a file beside this one. These come with Astac:
+`import "shared/invoices.astc"` reads a file beside this one. These come with Astac:
 - `import "astac/text"`: `field(text, "Total")` gives what follows `Total:` on its line, or `""`. Also `between(text, start, end) code_in(answer) real_lines(text)`
 - `import "astac/judge"`: `mark(work, goal) best_of(options, goal)`
-- `import "astac/build"`: `write_agent(job, tries) improve_agent(program, wish, tries)`, both giving a `Draft` (`ok`, `program`, `problems`, `tries`)
+- `import "astac/build"`: `write_agent(job, may_use, tries) improve_agent(program, wish, tries)`, both giving a `Draft` (`ok`, `program`, `problems`, `tries`)
 
 ## Common mistakes
 - Calling a `!` action outside `ask`. The checker refuses the program.

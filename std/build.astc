@@ -10,9 +10,10 @@ type Draft {
   tries: Int
 }
 
-// Writes a new agent for a job.
-fn write_agent(job: Text, tries: Int) -> Draft uses model, workshop {
-  work_on("Write one Astac program with an agent that does this job, and at least two tests. Answer with the program only.", "The job: {job}", tries)
+// Writes a new agent for a job. Say which capabilities it may use, so the
+// model doesn't reach for one that would be refused.
+fn write_agent(job: Text, may_use: Text, tries: Int) -> Draft uses model, workshop {
+  work_on("Write one Astac program with an agent that does this job, and at least two tests. Answer with the program only.", "The job: {job}\n\nThe only capabilities it may use: {may_use}", tries)
 }
 
 // Rewrites a program to fix something, keeping everything it's allowed to do the same.

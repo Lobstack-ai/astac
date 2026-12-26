@@ -7,14 +7,14 @@ use crate::diag::{Diag, Sources};
 use crate::explain;
 use crate::parser;
 
-pub const PRELUDE: &str = include_str!("prelude.astac");
+pub const PRELUDE: &str = include_str!("prelude.astc");
 pub const GUIDE: &str = include_str!("guide.md");
 
 /// Parts that come with Astac: import "astac/text".
 pub const PARTS: &[(&str, &str)] = &[
-    ("astac/text", include_str!("../std/text.astac")),
-    ("astac/judge", include_str!("../std/judge.astac")),
-    ("astac/build", include_str!("../std/build.astac")),
+    ("astac/text", include_str!("../std/text.astc")),
+    ("astac/judge", include_str!("../std/judge.astc")),
+    ("astac/build", include_str!("../std/build.astc")),
 ];
 
 pub struct Unit {
@@ -64,8 +64,8 @@ fn read_all(name: &str, src: &str, find: Finder) -> Result<(Sources, Program), R
         let found = match part {
             Some(t) => Ok(t),
             None if path.starts_with("astac/") => Err(format!("Astac has no part called \"{}\". It has: {}.", path, PARTS.iter().map(|p| p.0).collect::<Vec<_>>().join(", "))),
-            None if path.split(['/', '\\']).any(|c| c == ".." || c.is_empty()) || !path.ends_with(".astac") => {
-                Err(format!("\"{}\" isn't a file Astac can import. Use a path beside this file, like \"shared/invoices.astac\".", path))
+            None if path.split(['/', '\\']).any(|c| c == ".." || c.is_empty()) || !path.ends_with(".astc") => {
+                Err(format!("\"{}\" isn't a file Astac can import. Use a path beside this file, like \"shared/invoices.astc\".", path))
             }
             None => find(&path),
         };
@@ -113,7 +113,7 @@ fn finish(sources: Sources, prog: Program) -> Result<Unit, Refused> {
 /// tests use come from the old program too, so a new version can't soften them.
 /// Also gives the functions both the tests and the agent rely on that changed.
 pub fn with_tests_of(new: &str, old: &str) -> Result<(Unit, Vec<String>), Refused> {
-    let (mut sources, mut prog) = read_all("new.astac", new, &no_files)?;
+    let (mut sources, mut prog) = read_all("new.astc", new, &no_files)?;
     let mut changed = Vec::new();
     let id = sources.files.len();
     sources.files.push(("the tests it already has".into(), old.into()));

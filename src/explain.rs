@@ -319,9 +319,9 @@ impl Powers {
 
     /// The same facts for the Store listing and the install screen.
     pub fn json(&self) -> String {
-        format!("{{\"name\":{},\"uses\":{},\"can\":{},\"asksFirst\":{},\"sites\":{},\"limit\":{},\"modelLimit\":{},\"team\":{},\"builds\":{},\"runs\":{},\"tests\":{}}}",
+        format!("{{\"name\":{},\"uses\":{},\"can\":{},\"asksFirst\":{},\"sites\":{},\"limit\":{},\"modelLimit\":{},\"team\":{},\"builds\":{},\"runs\":{},\"cron\":{},\"tests\":{}}}",
             json::q(&self.name), json::list(&self.uses), json::list(&self.can()), json::list(&self.permanent), json::list(&self.sites),
             json::maybe(self.spend.map(money).as_deref()), self.model, json::list(&self.team), json::list(&self.builds),
-            json::maybe(self.runs.as_deref()), self.tests)
+            json::maybe(self.runs.as_deref()), json::maybe(self.runs.as_deref().and_then(crate::check::when).as_deref()), self.tests)
     }
 }
