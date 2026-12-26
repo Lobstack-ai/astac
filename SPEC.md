@@ -1,4 +1,4 @@
-# Astac 0.4: the language of LobstackOS
+# Astac 0.5: the language of LobstackOS
 
 Astac was called Lob until December 24, 2026. Files end in `.astc`.
 
@@ -112,6 +112,17 @@ An agent is a named program with a `uses` line, an optional spend limit, and a `
 - `sites "ecb.europa.eu"` lists the only websites it can open. An agent that uses `web` must have this line, and any other site is refused before it starts.
 - `runs "every weekday at 8:00"` says when it runs by itself. A run on a timer still stops at every `ask`.
 
+**Starting when something happens** (new in 0.5). `runs` can also say what starts an agent. Its `main` can take what happened.
+
+| `runs` | `main` can take | Needs |
+|---|---|---|
+| `"when mail arrives"` | `email: Email` | `mail` |
+| `"when a file is added to invoices"` | `path: Text` | `files` |
+| `"when a row is added to Leads"` | `row: Data` | |
+| `"when https://ecb.europa.eu/rates changes"` | `page: Text` | `web`, and the website on its `sites` line |
+
+An agent can't start itself: saving into the folder it watches stops it.
+
 **When something doesn't work** (new in 0.2). Put `else` after a call to say what to use instead: `let page = web.read(address) else ""`. It covers ordinary misses, such as a website that doesn't answer. It never covers a broken rule: a refused site or a payment over the limit still stops the program.
 
 ### Teams (new in 0.3)
@@ -147,7 +158,25 @@ Agents, their notes and their receipts are kept in `.astac` inside the folder. T
 
 **What this doesn't promise.** Passing its tests doesn't mean an agent is good, only that it isn't worse at what the tests cover. A program could also work out that it's in a test. The three rules still hold either way, because they don't depend on the tests.
 
-## 5. What LobstackOS provides (0.3)
+### Connected apps (new in 0.5)
+
+A program declares the actions it uses from an app, and puts the app on its `uses` line:
+
+```astac
+app slack {
+  fn list_channels(limit: Int) -> Data
+  fn post_message!(channel_id: Text, text: Text)
+}
+```
+
+- The three rules hold as they do for everything else. An action that isn't marked `!` can only read.
+- `astac explain` and the install question name every action: "read from Slack (list channels)", and "post message in Slack" among what it asks first. Reading one more thing is a new power, so an agent changing itself can't add it.
+- What an action takes can be Text, Int, Float, Bool, `Data`, a type of your own made of those, or a List or Map of them.
+- What comes back is `Data`: `issue.text("user.login")`, `found.list("issues")`. A part that isn't there is an ordinary miss, so `else` covers it. `Text` as the answer gives all of it as it came.
+- Whoever runs the program matches the declarations with the real app before it's installed. A declaration is a claim, and the language can't know whether it's true.
+- From the command line an app is files in the folder, like everything else: `apps/slack.list_channels.json` is what it answers, and what's sent is added to `apps/slack.sent.txt`.
+
+## 5. What LobstackOS provides
 
 | Capability | Actions |
 |---|---|
@@ -170,16 +199,16 @@ A program can only reach files inside the folder it was given (`--folder`). Path
 
 From the command line, and in every test, the outside is pretend: mail, payments, websites, the calendar and code are files in that folder, so every effect is visible and safe to try. The model can be real there too: `--model "<command>"` sends each question to a command and uses what it prints.
 
-**For real, something else does the work** (new in 0.4). A program never reaches the outside itself. It says what it wants next, whoever is running it does that, and the result goes into a journal. To go on, the program starts over with the journal: what's done is answered from it, and the first thing that isn't there is what's wanted next. So:
+**For real, something else does the work** (new in 0.4). A program never reaches the outside itself. It says what it wants next, whoever is running it does that, and the result goes into a journal. While it runs, the program waits where it is for each answer, so a long run costs the same per step at the end as at the start (new in 0.5). If it was stopped, it starts over with the journal: what's done is answered from it, and the first thing that isn't there is what's wanted next. So:
 
 - Nothing happens twice, even after a crash or a restart.
 - A run can wait days for a yes and carry on where it was.
 - The limits, the sites and the folder are checked before anything is asked of the outside.
 - If the program or the answers changed in between, the run stops instead of guessing.
 
-**In the Lobstack app** the outside is the app's own tools, under the app's own approvals and rules. It differs from the above in three ways today. If the app restarts in the middle of a run, that run ends and the next one starts from the top, so anything permanent asks again. `code.run` runs in the agent's repository, and has the internet unless the repository's network limit is on. And payments that don't ask are set in the agent's wallet rules, not with `astac allow`. `calendar` and `web.send!` aren't connected yet, and say so when they're used.
+**In the Lobstack app** the outside is the app's own tools, under the app's own approvals and rules. If the app closes in the middle of a run, the run carries on when it opens again, and a question that was waiting is asked again. If it closed while something permanent was happening, nobody can know whether it went through, so it isn't done again and the program is told. It differs from the above in two ways today. `code.run` runs in the agent's repository, and has the internet unless the repository's network limit is on. And payments that don't ask are set in the agent's wallet rules, not with `astac allow`. `calendar` isn't connected yet, and says so when it's used.
 
-The browser build has this as `step`. `today()` and `time()` stay as they were when the run started.
+The browser build has the journal as `step`, and the app's build waits, as `live`. `today()` and `time()` stay as they were when the run started.
 
 ## 6. Tools
 
@@ -215,8 +244,8 @@ LobstackOS runs on a Linux kernel. The kernel and drivers stay in C and Rust, as
 
 ## 8. What's next
 
-1. **More real actions in the app.** Gmail and Google Calendar wait for Google to admit Lobstack.
-2. **Starting when mail arrives.** The words are understood, but nothing listens yet.
+1. **Mail and calendars from Google.**
+2. **Past runs you can look back at**, kept for as long as a person chooses, or not at all.
 3. **Outside agents** (Claude, Codex, Copilot) as team members under the same rules.
 4. **The Store takes Astac programs**, with signed versions.
 5. **Compile to WebAssembly components**, so a capability an agent wasn't given isn't there at all.

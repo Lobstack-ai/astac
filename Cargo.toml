@@ -3,6 +3,9 @@ name = "astac"
 description = "Astac, the language of LobstackOS"
 version = "0.5.0"
 edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+repository = "https://github.com/Lobstack-ai/astac"
 
 [features]
 # For whoever runs programs for real and can make one wait where it is: adds the
