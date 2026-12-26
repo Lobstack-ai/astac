@@ -1,0 +1,22 @@
+// import "astac/judge": having a model mark work, and picking the best.
+
+// A mark from 0 to 10. No mark, or one that makes no sense, counts as 0.
+fn mark(work: Text, goal: Text) -> Int uses model {
+  let answer = model.answer("Mark this from 0 to 10 for how well it meets the goal. Answer with the number only. Goal: {goal}", work) else "0"
+  let n = parse_int(answer) else 0
+  if n < 0 or n > 10 { 0 } else { n }
+}
+
+// Which of these meets the goal best. The first one wins a tie.
+fn best_of(options: List[Text], goal: Text) -> Text uses model {
+  var best = ""
+  var top = -1
+  for o in options {
+    let n = mark(o, goal)
+    if n > top {
+      best = o
+      top = n
+    }
+  }
+  best
+}

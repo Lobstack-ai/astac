@@ -1,4 +1,4 @@
-# Astac 0.2: the language of LobstackOS
+# Astac 0.3: the language of LobstackOS
 
 Astac was called Lob until December 24, 2026.
 
@@ -31,7 +31,9 @@ agent Ledger {
 
 **Rule 3: a `!` only runs after a yes.** A `!` call is only allowed inside `ask "question" { … }`. When the program reaches the ask, it stops and a person decides. If they say no, the block is skipped and the optional `else` runs. A function can be marked `!` too (`fn pay_rent!(…)`). It may then call `!` actions without asking itself, because whoever calls it has to ask. `main` can never be marked `!`.
 
-On top of the three rules, an agent can declare `limit spend $500 per run`. The runtime refuses any payment that would go over the limit, even one a person approved.
+On top of the three rules, an agent can declare `limit spend $500 per run` and `limit model 20 per run`. The runtime refuses anything that would go over, even something a person approved.
+
+**What a yes covers** (new in 0.3). The question is the program's own words, so the card also says what a yes really allows, worked out from the code: `A yes allows it to: send email, possibly more than once`. The browser build gives the same list as `allows`.
 
 ## 2. Receipts
 
@@ -49,6 +51,8 @@ Every capability action is recorded: when it happened, which agent did it, what 
 | `Text` | `"Hi {name}"` | Anything inside `{…}` is filled in. Escape with `\{`, `\n` and `\"`. |
 | `Bool` | `true`, `false` | Combine with `and`, `or` and `not`. |
 | `List[T]` | `[1, 2, 3]`, `0..10` | Every item has the same type. An empty list needs its type: `var xs: List[Text] = []`. |
+| `Map[Text, Money]` | `var owed = Map[Text, Money]` | Looks things up by Text or Int. `owed.get("Figma") else $0`. |
+| Enums | `State.Due($45)` | Declared with `enum State { Paid, Due(Money) }`. |
 | Records | `Invoice { vendor: "Figma", amount: $45 }` | Declared with `type Invoice { vendor: Text  amount: Money }`. |
 | `Nothing` | | What a function gives back when it gives back nothing. |
 
@@ -68,13 +72,25 @@ fn total(items: List[Item]) -> Money {
 
 **Control flow.** `if` and `else` work as expressions (`if n == 1 { "item" } else { "items" }`). There are `while` loops and `for x in list` loops. Comparisons don't chain: write `a < b and b < c`.
 
+**Match** (new in 0.3). It has to cover every choice, or end with `else`. The checker names the ones that are missing.
+
+```astac
+match state {
+  Paid { "Paid" }
+  Due(amount) { "{amount} to pay" }
+}
+```
+
+**Imports** (new in 0.3). `import "shared/invoices.astac"` reads a file beside this one, never above it. `astac/text`, `astac/judge` and `astac/build` come with Astac and are written in it.
+
 **Lines, not semicolons.** Each statement goes on its own line. Inside `( )` and `[ ]` a statement can span several lines.
 
 **Built-in actions on values**
 
-- On lists: `len`, `is_empty`, `contains`, `push`, `sum` and `join`.
-- On text: `len`, `is_empty`, `contains`, `starts_with`, `ends_with`, `upper`, `lower`, `trim`, `lines` and `split`.
-- Functions: `print(x)` and `parse_money(text)`.
+- On lists: `len`, `is_empty`, `contains`, `push`, `first`, `last`, `take`, `reverse`, `unique`, `sort`, `sort_by`, `sum` and `join`.
+- On maps: `get`, `set`, `has`, `remove`, `names`, `values`, `len` and `is_empty`.
+- On text: `len`, `is_empty`, `contains`, `starts_with`, `ends_with`, `upper`, `lower`, `trim`, `lines`, `split`, `replace` and `take`.
+- Functions: `print(x)`, `parse_money(text)`, `parse_int(text)`, `float(n)` and `round(x)`.
 
 ## 4. Agents
 
@@ -94,7 +110,40 @@ An agent is a named program with a `uses` line, an optional spend limit, and a `
 
 **When something doesn't work** (new in 0.2). Put `else` after a call to say what to use instead: `let page = web.read(address) else ""`. It covers ordinary misses, such as a website that doesn't answer. It never covers a broken rule: a refused site or a payment over the limit still stops the program.
 
-## 5. What LobstackOS provides (0.2)
+### Teams (new in 0.3)
+
+`team Reader, Writer` lets an agent hand work to others with `Reader.run("…")`. An agent's `main` can take values and give one back.
+
+- Nobody on a team can use a capability or open a website that the agent handing out the work can't. The checker refuses the program, and the runtime checks again.
+- A yes given to one agent never counts for another. Each asks for itself.
+- Payments count against the limits of everyone up the line, for the whole run.
+- Teams can't go round in a circle.
+
+### Tests (new in 0.3)
+
+`test "…" { … }` sits in the same file. It runs in a made-up world held in memory, so nothing in it can be real, and it always finishes. `trial.…` sets the world up and `expect` checks it. An `ask` with no answer set up is a no.
+
+### Agents that build agents, and improve themselves (new in 0.3)
+
+The `workshop` capability lets an agent read a guide to Astac, check and test programs, see how agents did before, leave a proposal, and install. The idea behind every rule is:
+
+> **An agent can improve how it works. It can never improve what it's allowed to touch.**
+
+1. A program that doesn't pass the checker is never installed, whoever wrote it.
+2. An agent changing itself can't gain a capability, a website, a kind of permanent action, a higher limit or a new start time. That holds if a teammate does it for them.
+3. An agent building others can give them only what its own `builds with files, notify` line says, and never `workshop`. People see that line before they install it. It can't loosen an agent that holds something outside that line.
+4. An agent installed by another agent needs tests, and a limit if it can pay.
+5. A new version has to pass the tests the installed one passes. Those tests belong to the person, so an agent can't pass by making them, or the helpers only they use, easier.
+6. `install!` needs a yes like every `!`. Then LobstackOS asks again in its own words, worked out from the code: what the agent could do, what's new, how much changed and who wrote it.
+7. Every version is kept, with who made it and why. A person can go back to any of them.
+
+Agents, their notes and their receipts are kept in `.astac` inside the folder. The `files` capability can't open it. `memory` is private to each agent. When an agent looks at another's receipts it sees what kind of action and whether it was approved, never the details.
+
+`astac/build` has the loop most builders need: ask a model, check, test, hand the problems back, try again.
+
+**What this doesn't promise.** Passing its tests doesn't mean an agent is good, only that it isn't worse at what the tests cover. A program could also work out that it's in a test. The three rules still hold either way, because they don't depend on the tests.
+
+## 5. What LobstackOS provides (0.3)
 
 | Capability | Actions |
 |---|---|
@@ -102,23 +151,34 @@ An agent is a named program with a `uses` line, an optional spend limit, and a `
 | `mail` | `inbox() -> List[Email]`, `send!(to, subject, body)` |
 | `pay` | `send!(to, amount, note)` |
 | `clock` | `today()`, `time()` |
+| `memory` (0.3) | `save(name, text)`, `read(name)`, `names()`, `forget(name)`. Kept between runs |
+| `notify` (0.3) | `tell(text)`. Doesn't wait for an answer |
+| `workshop` (0.3) | `guide()`, `check(program)`, `test(program)`, `agents()`, `program(who)`, `past(who)`, `propose(program, why)`, `install!(program, why)` |
+| `trial` (0.3) | Only in tests. See `astac guide` |
 | `web` (0.2) | `read(address)`, `send!(address, text)`. Only the sites on the `sites` line |
 | `calendar` (0.2) | `events(day)`, `add(title, day, time)`, `invite!(who, title, day, time)`, `remove!(title, day)` |
 | `code` (0.2) | `run(command) -> Outcome`, `push!(message)`. An `Outcome` has `ok` and `text`. Runs in a sandbox with no network |
 | `model` (0.2) | `answer(question, about)`. Asks the agent's model and gives back text. It can't take actions |
 
-A program can only reach files inside the folder it was given (`--folder`). Paths like `../` and `/etc` are refused.
+A program can only reach files inside the folder it was given (`--folder`). Paths like `../` and `/etc` are refused, and so is a link inside the folder that leads out of it.
 
-For now, every capability runs against that folder: the inbox is read from `mail/inbox/`, sent mail is written to `mail/sent/`, and payments are logged to `payments.txt`. Websites, events, code results and model answers are read from sample files in the same way. That makes every effect visible and safe to try. The real connectors plug in behind the same names later, and programs won't change.
+For now, every capability runs against that folder: the inbox is read from `mail/inbox/`, sent mail is written to `mail/sent/`, and payments are logged to `payments.txt`. Websites, events, code results and model answers are read from sample files in the same way. That makes every effect visible and safe to try. The one real connection is the model: `--model "<command>"` sends each question to a command and uses what it prints. The real connectors plug in behind the same names later, and programs won't change.
 
 ## 6. Tools
 
 ```
-astac check agent.astac                     check without running
-astac run agent.astac --folder ./northwind  run it, asking on the terminal
-astac run agent.astac --yes / --no          answer every ask, for scripted runs
-astac run agent.astac --receipts out.json   save the receipts
+astac new Digest                            start a new agent, with a test
+astac check digest.astac                    check without running
+astac test digest.astac                     run its tests
+astac explain digest.astac                  what it can do, in plain words
+astac run digest.astac --folder ./northwind run it, asking on the terminal
+astac install digest.astac --folder ./desk  install it, or a new version of it
+astac start Digest --folder ./desk          run an installed agent
+astac agents, history and restore           see versions and go back
+astac guide                                 the language on one page, for people and models
 ```
+
+`--json` on `check`, `test` and `explain` is for other tools, so Claude, Codex or Copilot can write Astac and fix their own mistakes. `explain --json` is also what a Store listing needs: what the agent can do, what it asks first, its limits and its tests, all worked out from the code.
 
 Error messages say what's wrong in plain words, point at the exact spot, and suggest the fix:
 
@@ -137,9 +197,10 @@ LobstackOS runs on a Linux kernel. The kernel and drivers stay in C and Rust, as
 
 ## 8. What's next
 
-Done since 0.1: it runs as WebAssembly in the Lobstack Code prototype, with syntax colouring, errors as you type and autocomplete. Web, calendar, code and model are in the language.
-
-1. **0.3: tests in the file**, and structured asks: show the exact email or payment, and approve "this kind, up to $50, for a week".
-2. **Real connectors** behind the same names: Gmail, Slack, Stripe, GitHub.
-3. **Running other agents**, so Claude, Codex and Copilot run inside the same three rules.
-4. **Packages and a formatter.**
+1. **Real connectors** behind the same names: Gmail, Slack, Stripe, GitHub.
+2. **LobstackOS runs installed agents** on their `runs` line and shows the new cards.
+3. **Asks that show the exact email or payment.** Approving "this kind, up to $50, for a week" needs a decision first: the app promises that payments are never approved ahead, and the December 25 plan allows small ones.
+4. **Outside agents** (Claude, Codex, Copilot) as team members under the same rules.
+5. **The Store takes Astac programs**, with signed versions.
+6. **Compile to WebAssembly components**, so a capability an agent wasn't given isn't there at all.
+7. **A formatter and a language server.**

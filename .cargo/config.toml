@@ -1,0 +1,4 @@
+# The browser gives a program 1 MB of stack unless it asks for more. Astac
+# walks the program as a tree, so it needs room for the depth it allows.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=-zstack-size=33554432"]

@@ -34,3 +34,21 @@ agent Ledger {
     }
   }
 }
+
+test "pays only what you said yes to" {
+  trial.file("invoices/a.txt", "Figma\n$45.00")
+  trial.file("invoices/b.txt", "Fly.io\n$240.00")
+  trial.yes()
+  trial.no()
+  Ledger.run()
+  expect trial.did("pay.send $45.00 to Figma")
+  expect not trial.did("pay.send $240.00 to Fly.io")
+}
+
+test "a yes can't take it over its limit" {
+  trial.file("invoices/a.txt", "Oakline Fencing\n$4,860.00")
+  trial.yes()
+  expect stop "over this agent's limit" {
+    Ledger.run()
+  }
+}

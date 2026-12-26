@@ -1,52 +1,132 @@
-// Where Astac's capabilities keep things. On a computer: the real folder the program was given.
-// In LobstackOS's browser preview (wasm): an in-memory folder that LobstackOS fills before a run.
+// The one folder a program can touch. On a computer it's a real folder. In
+// LobstackOS's browser preview, and in every test, it's held in memory, so
+// nothing real can change.
+use std::collections::BTreeMap;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-#[cfg(not(target_arch = "wasm32"))]
-mod imp {
-    use super::*;
-    use std::io::Write;
-    pub fn names(dir: &Path) -> io::Result<Vec<String>> {
-        Ok(std::fs::read_dir(dir)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect())
-    }
-    pub fn read(p: &Path) -> io::Result<String> { std::fs::read_to_string(p) }
-    pub fn exists(p: &Path) -> bool { p.exists() }
-    pub fn mkdirs(d: &Path) -> io::Result<()> { std::fs::create_dir_all(d) }
-    pub fn write(p: &Path, s: &str) -> io::Result<()> { std::fs::write(p, s) }
-    pub fn remove(p: &Path) -> io::Result<()> { std::fs::remove_file(p) }
-    pub fn append(p: &Path, s: &str) -> io::Result<()> { std::fs::OpenOptions::new().create(true).append(true).open(p)?.write_all(s.as_bytes()) }
-    #[allow(dead_code)]
-    pub fn reset() {}
-    #[allow(dead_code)]
-    pub fn dump() -> Vec<(PathBuf, String)> { vec![] }
+/// Paths are relative, use '/', and have already been checked by the runtime.
+pub enum Fs {
+    Disk(PathBuf),
+    Mem(BTreeMap<String, String>),
 }
 
-#[cfg(target_arch = "wasm32")]
-mod imp {
-    use super::*;
-    use std::cell::RefCell;
-    use std::collections::BTreeMap;
-    thread_local! { pub static FS: RefCell<BTreeMap<PathBuf, String>> = RefCell::new(BTreeMap::new()); }
-    fn nf() -> io::Error { io::Error::new(io::ErrorKind::NotFound, "No such file or directory") }
-    pub fn names(dir: &Path) -> io::Result<Vec<String>> {
-        FS.with(|f| {
-            let f = f.borrow();
-            let mut out: Vec<String> = f.keys().filter_map(|k| k.strip_prefix(dir).ok()).filter_map(|r| r.components().next()).map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
-            out.dedup();
-            if out.is_empty() && !f.keys().any(|k| k.starts_with(dir)) { Err(nf()) } else { Ok(out) }
-        })
+impl From<PathBuf> for Fs {
+    fn from(p: PathBuf) -> Fs {
+        Fs::Disk(p)
     }
-    pub fn read(p: &Path) -> io::Result<String> { FS.with(|f| f.borrow().get(p).cloned().ok_or_else(nf)) }
-    pub fn exists(p: &Path) -> bool { FS.with(|f| { let f = f.borrow(); f.contains_key(p) || f.keys().any(|k| k.starts_with(p)) }) }
-    pub fn mkdirs(_: &Path) -> io::Result<()> { Ok(()) }
-    pub fn write(p: &Path, s: &str) -> io::Result<()> { FS.with(|f| { f.borrow_mut().insert(p.to_path_buf(), s.to_string()); }); Ok(()) }
-    pub fn remove(p: &Path) -> io::Result<()> { FS.with(|f| f.borrow_mut().remove(p).map(|_| ()).ok_or_else(nf)) }
-    pub fn append(p: &Path, s: &str) -> io::Result<()> { FS.with(|f| { f.borrow_mut().entry(p.to_path_buf()).or_default().push_str(s); }); Ok(()) }
-    pub fn reset() { FS.with(|f| f.borrow_mut().clear()); }
-    pub fn dump() -> Vec<(PathBuf, String)> { FS.with(|f| f.borrow().iter().map(|(k, v)| (k.clone(), v.clone())).collect()) }
 }
 
-pub use imp::*;
-#[allow(dead_code)]
-pub fn paths(dir: &Path) -> Vec<PathBuf> { names(dir).unwrap_or_default().into_iter().map(|n| dir.join(n)).collect() }
+fn missing() -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, "No such file or directory")
+}
+
+impl Fs {
+    pub fn mem() -> Fs {
+        Fs::Mem(BTreeMap::new())
+    }
+
+    /// Where a path really leads once links are followed, relative to the
+    /// folder. None means it leads outside.
+    pub fn real(&self, p: &str) -> Option<String> {
+        let Fs::Disk(root) = self else { return Some(p.to_string()) };
+        let root = root.canonicalize().ok()?;
+        let mut at = root.join(p);
+        let mut rest: Vec<String> = Vec::new();
+        loop {
+            // symlink_metadata sees a link that points at nothing, which exists() doesn't.
+            if at.symlink_metadata().is_ok() {
+                let real = at.canonicalize().ok()?;
+                let mut out: Vec<String> = real.strip_prefix(&root).ok()?.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
+                out.extend(rest.into_iter().rev());
+                return Some(out.join("/"));
+            }
+            rest.push(at.file_name()?.to_string_lossy().to_string());
+            at = at.parent()?.to_path_buf();
+        }
+    }
+
+    /// The place on disk, unless a link takes it out of the folder. Everything goes through here.
+    fn at(&self, p: &str) -> io::Result<PathBuf> {
+        match self {
+            Fs::Disk(r) if self.real(p).is_some() => Ok(r.join(p)),
+            _ => Err(io::Error::new(io::ErrorKind::PermissionDenied, "it leads outside this folder")),
+        }
+    }
+
+    pub fn names(&self, dir: &str) -> io::Result<Vec<String>> {
+        match self {
+            Fs::Disk(_) => Ok(std::fs::read_dir(self.at(dir)?)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect()),
+            Fs::Mem(m) => {
+                let pre = if dir.is_empty() { String::new() } else { format!("{}/", dir) };
+                let mut out: Vec<String> = m.keys().filter_map(|k| k.strip_prefix(&pre)).map(|r| r.split('/').next().unwrap_or("").to_string()).collect();
+                out.dedup();
+                if out.is_empty() && !dir.is_empty() { Err(missing()) } else { Ok(out) }
+            }
+        }
+    }
+
+    pub fn read(&self, p: &str) -> io::Result<String> {
+        match self {
+            Fs::Disk(_) => std::fs::read_to_string(self.at(p)?),
+            Fs::Mem(m) => m.get(p).cloned().ok_or_else(missing),
+        }
+    }
+
+    pub fn exists(&self, p: &str) -> bool {
+        match self {
+            Fs::Disk(_) => self.at(p).is_ok_and(|a| a.exists()),
+            Fs::Mem(m) => m.contains_key(p) || m.keys().any(|k| k.starts_with(&format!("{}/", p))),
+        }
+    }
+
+    /// Writes a file, making its folder if it needs one.
+    pub fn write(&mut self, p: &str, s: &str) -> io::Result<()> {
+        match self {
+            Fs::Disk(_) => {
+                let at = self.at(p)?;
+                if let Some(d) = at.parent() {
+                    std::fs::create_dir_all(d)?;
+                }
+                std::fs::write(at, s)
+            }
+            Fs::Mem(m) => {
+                m.insert(p.to_string(), s.to_string());
+                Ok(())
+            }
+        }
+    }
+
+    pub fn append(&mut self, p: &str, s: &str) -> io::Result<()> {
+        match self {
+            Fs::Disk(_) => {
+                use std::io::Write;
+                let at = self.at(p)?;
+                if let Some(d) = at.parent() {
+                    std::fs::create_dir_all(d)?;
+                }
+                std::fs::OpenOptions::new().create(true).append(true).open(at)?.write_all(s.as_bytes())
+            }
+            Fs::Mem(m) => {
+                m.entry(p.to_string()).or_default().push_str(s);
+                Ok(())
+            }
+        }
+    }
+
+    pub fn remove(&mut self, p: &str) -> io::Result<()> {
+        match self {
+            Fs::Disk(_) => std::fs::remove_file(self.at(p)?),
+            Fs::Mem(m) => m.remove(p).map(|_| ()).ok_or_else(missing),
+        }
+    }
+
+    /// Everything in memory, for the browser preview to show.
+    #[allow(dead_code)]
+    pub fn dump(&self) -> Vec<(String, String)> {
+        match self {
+            Fs::Disk(_) => vec![],
+            Fs::Mem(m) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        }
+    }
+}

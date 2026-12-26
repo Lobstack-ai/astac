@@ -68,3 +68,92 @@ capability clock {
   fn today() -> Text
   fn time() -> Text
 }
+
+// ---- New in 0.3 ----
+
+// What this agent keeps between runs. Each agent has its own, and no other
+// agent can read it. Notes are only ever text: they can't change what an
+// agent is allowed to do.
+capability memory {
+  fn save(name: Text, text: Text)
+  fn read(name: Text) -> Text
+  fn names() -> List[Text]
+  fn forget(name: Text)
+}
+
+// Tells the person something, in Lobstack. It doesn't wait for an answer.
+capability notify {
+  fn tell(text: Text)
+}
+
+type PastAction {
+  day: Text
+  time: Text
+  who: Text
+  action: Text
+  detail: Text
+  // Allowed, You approved, Declined or Blocked
+  status: Text
+}
+
+// What the checker says about a program.
+type Checked {
+  ok: Bool
+  // The checker's messages, ready to hand back to a model.
+  problems: Text
+  // The program in plain words: what it can touch and what it asks first.
+  summary: Text
+  needs: List[Text]
+  permanent: List[Text]
+}
+
+type Tested {
+  ok: Bool
+  passed: Int
+  failed: Int
+  text: Text
+}
+
+// Where agents build and improve agents. Checking and testing never touch
+// anything real. Installing waits for a yes, and LobstackOS adds its own
+// words about what the new agent could do.
+capability workshop {
+  // A short guide to Astac, written for a model to read.
+  fn guide() -> Text
+  fn check(program: Text) -> Checked
+  fn test(program: Text) -> Tested
+  // The installed agents, and the program one of them runs.
+  fn agents() -> List[Text]
+  fn program(who: Text) -> Text
+  // What an agent did before. For any agent but itself, without the details.
+  fn past(who: Text) -> List[PastAction]
+  // Leaves a program for a person to look at. Nothing is installed.
+  fn propose(program: Text, why: Text)
+  // Gives back true once it's installed, and false if the person said no.
+  fn install!(program: Text, why: Text) -> Bool
+}
+
+// Only inside test "…" { }. Sets up a made-up world for the agent.
+capability trial {
+  fn file(path: Text, text: Text)
+  fn mail(from: Text, subject: Text, body: Text)
+  fn page(address: Text, text: Text)
+  fn event(title: Text, day: Text, time: Text)
+  fn code(command: Text, ok: Bool, text: Text)
+  // The model's next answer. Call it again for the one after that.
+  fn model(answer: Text)
+  // The person's next answer to an ask. With none left, the answer is no.
+  fn yes()
+  fn no()
+  fn today(day: Text)
+  fn remember(who: Text, name: Text, text: Text)
+  // An agent that's already installed.
+  fn installed(program: Text)
+  // Something it did on an earlier run, for workshop.past.
+  fn past(who: Text, action: Text, detail: Text, status: Text)
+  // What happened: "pay.send $45.00 to Figma"
+  fn did(what: Text) -> Bool
+  fn receipts() -> List[PastAction]
+  fn printed(text: Text) -> Bool
+  fn read(path: Text) -> Text
+}

@@ -1,17 +1,29 @@
-// The shape of a Astac program after parsing.
+// The shape of an Astac program after parsing.
+
+use std::cell::Cell;
 
 use crate::diag::Span;
+
+/// What an empty list adds up to. The checker knows the type; an empty list doesn't.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Zero {
+    #[default]
+    Int,
+    Float,
+    Money,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeExpr {
     Named(String, Span),
     List(Box<TypeExpr>, Span),
+    Map(Box<TypeExpr>, Box<TypeExpr>, Span),
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
-            TypeExpr::Named(_, s) | TypeExpr::List(_, s) => *s,
+            TypeExpr::Named(_, s) | TypeExpr::List(_, s) | TypeExpr::Map(_, _, s) => *s,
         }
     }
 }
@@ -43,6 +55,22 @@ pub struct TypeDecl {
     pub span: Span,
 }
 
+/// `enum Kind { Invoice(Money), Question }`: a value that is exactly one of these.
+#[derive(Debug, Clone)]
+pub struct EnumDecl {
+    pub name: String,
+    pub variants: Vec<(String, Vec<TypeExpr>, Span)>,
+    pub span: Span,
+}
+
+/// `test "pays only what was approved" { … }`: runs on made-up files, never the real ones.
+#[derive(Debug, Clone)]
+pub struct TestDecl {
+    pub name: String,
+    pub body: Block,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone)]
 pub struct OpSig {
     pub name: String,
@@ -65,6 +93,12 @@ pub struct AgentDecl {
     pub uses: Vec<(String, Span)>,
     /// Most money this agent may send in one run, in cents.
     pub spend_limit: Option<(i64, Span)>,
+    /// Most questions this agent may put to a model in one run.
+    pub model_limit: Option<(i64, Span)>,
+    /// Agents it can hand work to. None of them can touch more than it can.
+    pub team: Vec<(String, Span)>,
+    /// What it may give to agents it builds. It can never go past this.
+    pub builds: Vec<(String, Span)>,
     /// The only websites this agent may open or send to.
     pub sites: Vec<(String, Span)>,
     /// When LobstackOS starts it, in plain words: "every weekday at 8:00".
@@ -75,10 +109,13 @@ pub struct AgentDecl {
 
 #[derive(Debug, Clone, Default)]
 pub struct Program {
+    pub imports: Vec<(String, Span)>,
     pub types: Vec<TypeDecl>,
+    pub enums: Vec<EnumDecl>,
     pub caps: Vec<CapDecl>,
     pub fns: Vec<FnDecl>,
     pub agents: Vec<AgentDecl>,
+    pub tests: Vec<TestDecl>,
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +131,12 @@ pub enum Stmt {
     Return(Option<Expr>, Span),
     While { cond: Expr, body: Block, span: Span },
     For { var: String, iter: Expr, body: Block, span: Span },
+    Break(Span),
+    Continue(Span),
+    /// `expect a == b`, only in tests.
+    Expect(Expr, Span),
+    /// `expect stop "over the limit" { … }`: the block has to be stopped, for that reason.
+    ExpectStop { words: Expr, body: Block, span: Span },
     Expr(Expr),
 }
 
@@ -130,7 +173,7 @@ pub enum Expr {
     Field(Box<Expr>, String, Span),
     Index(Box<Expr>, Box<Expr>, Span),
     /// A call: `f(x)`, `list.push(x)` or `mail.send!(…)`.
-    Call { callee: Box<Expr>, bang: bool, args: Vec<Expr>, span: Span },
+    Call { callee: Box<Expr>, bang: bool, args: Vec<Expr>, span: Span, empty: Cell<Zero> },
     Bin(BinOp, Box<Expr>, Box<Expr>, Span),
     Un(UnOp, Box<Expr>, Span),
     Range(Box<Expr>, Box<Expr>, Span),
@@ -140,6 +183,25 @@ pub enum Expr {
     Ask { question: Box<Expr>, then: Block, els: Option<Block>, span: Span },
     /// `web.read(…) else ""`: what to use when an action doesn't work out.
     Or { try_: Box<Expr>, other: Box<Expr>, span: Span },
+    /// `match kind { Invoice(amount) { … } else { … } }`
+    Match { subject: Box<Expr>, arms: Vec<Arm>, els: Option<Block>, span: Span },
+    /// `Map[Text, Money]`: a new, empty map.
+    NewMap(TypeExpr, TypeExpr, Span),
+}
+
+#[derive(Debug, Clone)]
+pub struct Arm {
+    pub pat: Pat,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum Pat {
+    /// A variant's name, and a name for each value it carries.
+    Variant(String, Vec<String>),
+    /// A plain value: text, a number, an amount, true or false.
+    Is(Expr),
 }
 
 #[derive(Debug, Clone)]
@@ -153,8 +215,8 @@ impl Expr {
         match self {
             Expr::Int(_, s) | Expr::Float(_, s) | Expr::Money(_, s) | Expr::Bool(_, s)
             | Expr::Text(_, s) | Expr::List(_, s) | Expr::Ident(_, s) | Expr::Field(_, _, s)
-            | Expr::Index(_, _, s) | Expr::Bin(_, _, _, s) | Expr::Un(_, _, s) | Expr::Range(_, _, s) => *s,
-            Expr::Record { span, .. } | Expr::Call { span, .. } | Expr::If { span, .. } | Expr::Ask { span, .. } | Expr::Or { span, .. } => *span,
+            | Expr::Index(_, _, s) | Expr::Bin(_, _, _, s) | Expr::Un(_, _, s) | Expr::Range(_, _, s) | Expr::NewMap(_, _, s) => *s,
+            Expr::Record { span, .. } | Expr::Call { span, .. } | Expr::If { span, .. } | Expr::Ask { span, .. } | Expr::Or { span, .. } | Expr::Match { span, .. } => *span,
             Expr::Block(b) => b.span,
         }
     }
@@ -163,8 +225,8 @@ impl Expr {
 impl Stmt {
     pub fn span(&self) -> Span {
         match self {
-            Stmt::Let { span, .. } | Stmt::Assign { span, .. } | Stmt::While { span, .. } | Stmt::For { span, .. } => *span,
-            Stmt::Return(_, s) => *s,
+            Stmt::Let { span, .. } | Stmt::Assign { span, .. } | Stmt::While { span, .. } | Stmt::For { span, .. } | Stmt::ExpectStop { span, .. } => *span,
+            Stmt::Return(_, s) | Stmt::Break(s) | Stmt::Continue(s) | Stmt::Expect(_, s) => *s,
             Stmt::Expr(e) => e.span(),
         }
     }

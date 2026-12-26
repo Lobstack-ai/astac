@@ -10,13 +10,18 @@ pub struct Parser {
     pos: usize,
     depth: usize,
     file: usize,
+    /// How deeply things are nested, so a hostile file can't exhaust the stack.
+    nest: usize,
 }
+
+const MAX_NEST: usize = 60;
+const MAX_CHAIN: usize = 400;
 
 type R<T> = Result<T, Diag>;
 
 pub fn parse(src: &str, file: usize) -> R<Program> {
     let toks = lex(src, file, 0)?;
-    let mut p = Parser { toks, pos: 0, depth: 0, file };
+    let mut p = Parser { toks, pos: 0, depth: 0, file, nest: 0 };
     p.program()
 }
 
@@ -98,6 +103,26 @@ impl Parser {
         self.depth == 0 && self.cur().nl_before
     }
 
+    fn word(&self, w: &str) -> bool {
+        matches!(self.peek(), Tok::Ident(n) if n == w)
+    }
+    fn deeper<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if self.nest >= MAX_NEST {
+            return Err(Diag::new("This is nested too deeply for Astac to read.", self.span()).help("Move the inner part into its own function."));
+        }
+        self.nest += 1;
+        let r = f(self);
+        self.nest -= 1;
+        r
+    }
+    fn chain(&self, n: &mut usize) -> R<()> {
+        *n += 1;
+        if *n > MAX_CHAIN {
+            return Err(Diag::new("This expression is too long for Astac to read.", self.span()).help("Split it over a few let lines."));
+        }
+        Ok(())
+    }
+
     fn program(&mut self) -> R<Program> {
         let mut p = Program::default();
         loop {
@@ -107,9 +132,20 @@ impl Parser {
                 Tok::Type => p.types.push(self.type_decl()?),
                 Tok::Agent => p.agents.push(self.agent_decl()?),
                 Tok::Capability => p.caps.push(self.cap_decl()?),
+                Tok::Ident(w) if w == "enum" => p.enums.push(self.enum_decl()?),
+                Tok::Ident(w) if w == "import" => {
+                    self.bump();
+                    p.imports.push(self.plain_text("a file in quotes, like \"shared/invoices.astac\" or \"astac/text\"")?);
+                }
+                Tok::Ident(w) if w == "test" => {
+                    let s = self.bump().span;
+                    let (name, _) = self.plain_text("what the test shows, in quotes")?;
+                    let body = self.block()?;
+                    p.tests.push(TestDecl { name, span: s.to(body.span), body });
+                }
                 t => {
                     return Err(Diag::new(
-                        format!("Expected fn, type, agent or capability here, but found {}.", tok_name(t)),
+                        format!("Expected import, fn, type, enum, agent or test here, but found {}.", tok_name(t)),
                         self.span(),
                     )
                     .help("At the top of a file Astac only allows declarations. Put statements inside fn main() { … }."))
@@ -119,13 +155,59 @@ impl Parser {
         Ok(p)
     }
 
+    fn map_types(&mut self) -> R<(TypeExpr, TypeExpr, Span)> {
+        self.expect(&Tok::LBracket, "'[' after Map, like Map[Text, Money]")?;
+        let k = self.type_expr()?;
+        self.expect(&Tok::Comma, "',' and what each name leads to, like Map[Text, Money]")?;
+        let v = self.type_expr()?;
+        let e = self.expect(&Tok::RBracket, "']'")?;
+        Ok((k, v, e))
+    }
+
+    fn enum_decl(&mut self) -> R<EnumDecl> {
+        let start = self.bump().span;
+        let (name, _) = self.ident("a name for the enum")?;
+        if !name.starts_with(|c: char| c.is_uppercase()) {
+            return Err(Diag::new("Enum names start with a capital letter.", self.prev_span()).help(format!("Try {}.", capitalize(&name))));
+        }
+        self.expect(&Tok::LBrace, "'{'")?;
+        let mut variants = Vec::new();
+        while !self.at(&Tok::RBrace) {
+            let (v, s) = self.ident("one of its choices, like Paid or Due(Money)")?;
+            if !v.starts_with(|c: char| c.is_uppercase()) {
+                return Err(Diag::new("Choices in an enum start with a capital letter.", s).help(format!("Try {}.", capitalize(&v))));
+            }
+            let mut holds = Vec::new();
+            if self.eat(&Tok::LParen) {
+                while !self.at(&Tok::RParen) {
+                    holds.push(self.type_expr()?);
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                }
+                self.expect(&Tok::RParen, "')'")?;
+            }
+            variants.push((v, holds, s.to(self.prev_span())));
+            self.eat(&Tok::Comma);
+        }
+        let end = self.expect(&Tok::RBrace, "'}'")?;
+        Ok(EnumDecl { name, variants, span: start.to(end) })
+    }
+
     fn type_expr(&mut self) -> R<TypeExpr> {
+        self.deeper(|p| p.type_expr_in())
+    }
+    fn type_expr_in(&mut self) -> R<TypeExpr> {
         let (name, s) = self.ident("a type, like Int, Text or Money")?;
         if name == "List" {
             self.expect(&Tok::LBracket, "'[' after List, like List[Text]")?;
             let inner = self.type_expr()?;
             let e = self.expect(&Tok::RBracket, "']'")?;
             return Ok(TypeExpr::List(Box::new(inner), s.to(e)));
+        }
+        if name == "Map" {
+            let (k, v, e) = self.map_types()?;
+            return Ok(TypeExpr::Map(Box::new(k), Box::new(v), s.to(e)));
         }
         Ok(TypeExpr::Named(name, s))
     }
@@ -208,7 +290,7 @@ impl Parser {
         let start = self.expect(&Tok::Agent, "agent")?;
         let (name, _) = self.ident("an agent name")?;
         self.expect(&Tok::LBrace, "'{'")?;
-        let mut a = AgentDecl { name, uses: vec![], spend_limit: None, sites: vec![], runs: None, fns: vec![], span: start };
+        let mut a = AgentDecl { name, uses: vec![], spend_limit: None, model_limit: None, team: vec![], builds: vec![], sites: vec![], runs: None, fns: vec![], span: start };
         while !self.at(&Tok::RBrace) {
             match self.peek() {
                 Tok::Uses => {
@@ -217,7 +299,21 @@ impl Parser {
                 }
                 Tok::Limit => {
                     let s = self.bump().span;
-                    self.expect(&Tok::Spend, "spend, like: limit spend $500 per run")?;
+                    if self.word("model") {
+                        self.bump();
+                        let Tok::Int(n) = *self.peek() else {
+                            return Err(Diag::new("Expected how many questions, like: limit model 20 per run.", self.span()));
+                        };
+                        self.bump();
+                        self.expect(&Tok::Per, "per run")?;
+                        if !self.word("run") {
+                            return Err(Diag::new("Expected run, like: limit model 20 per run.", self.span()));
+                        }
+                        self.bump();
+                        a.model_limit = Some((n, s.to(self.prev_span())));
+                        continue;
+                    }
+                    self.expect(&Tok::Spend, "spend or model, like: limit spend $500 per run")?;
                     let amt = match self.peek().clone() {
                         Tok::Money(c) => {
                             self.bump();
@@ -242,13 +338,28 @@ impl Parser {
                         }
                     }
                 }
+                Tok::Ident(w) if w == "team" => {
+                    self.bump();
+                    a.team.push(self.ident("an agent's name")?);
+                    while self.eat(&Tok::Comma) {
+                        a.team.push(self.ident("an agent's name")?);
+                    }
+                }
+                Tok::Ident(w) if w == "builds" => {
+                    self.bump();
+                    if !self.word("with") {
+                        return Err(Diag::new("Expected with, like: builds with files, mail.", self.span()));
+                    }
+                    self.bump();
+                    a.builds.extend(self.uses_list()?);
+                }
                 Tok::Ident(w) if w == "runs" => {
                     self.bump();
                     a.runs = Some(self.plain_text("when it runs, in quotes, like \"every weekday at 8:00\"")?);
                 }
                 t => {
                     return Err(Diag::new(
-                        format!("Inside an agent, expected uses, sites, runs, limit or fn, but found {}.", tok_name(t)),
+                        format!("Inside an agent, expected uses, sites, runs, limit, team, builds or fn, but found {}.", tok_name(t)),
                         self.span(),
                     ))
                 }
@@ -273,6 +384,9 @@ impl Parser {
     }
 
     fn block(&mut self) -> R<Block> {
+        self.deeper(|p| p.block_in())
+    }
+    fn block_in(&mut self) -> R<Block> {
         let start = self.expect(&Tok::LBrace, "'{'")?;
         let saved = self.depth;
         self.depth = 0;
@@ -331,6 +445,23 @@ impl Parser {
                 let body = self.block()?;
                 Ok(Stmt::For { var, iter, span: s.to(body.span), body })
             }
+            Tok::Ident(w) if (w == "break" || w == "continue") && (self.toks[(self.pos + 1).min(self.toks.len() - 1)].nl_before || matches!(self.peek_at(1), Tok::RBrace)) => {
+                let stop = w == "break";
+                let s = self.bump().span;
+                Ok(if stop { Stmt::Break(s) } else { Stmt::Continue(s) })
+            }
+            Tok::Ident(w) if w == "expect" && !self.toks[(self.pos + 1).min(self.toks.len() - 1)].nl_before && !matches!(self.peek_at(1), Tok::Eq | Tok::PlusEq | Tok::MinusEq | Tok::Dot | Tok::LBracket) => {
+                let s = self.bump().span;
+                if self.word("stop") && matches!(self.peek_at(1), Tok::Text(_)) {
+                    self.bump();
+                    let words = self.primary(true)?;
+                    let body = self.block()?;
+                    return Ok(Stmt::ExpectStop { words, span: s.to(body.span), body });
+                }
+                let e = self.expr()?;
+                let span = s.to(e.span());
+                Ok(Stmt::Expect(e, span))
+            }
             _ => {
                 let e = self.expr()?;
                 let op = match self.peek() {
@@ -368,26 +499,32 @@ impl Parser {
 
     fn or(&mut self, nr: bool) -> R<Expr> {
         let mut l = self.and(nr)?;
+        let mut n = 0;
         while self.at(&Tok::Or) && !self.line_ends() {
+            self.chain(&mut n)?;
             self.bump();
             let r = self.and(nr)?;
-            l = Expr::Bin(BinOp::Or, Box::new(l.clone()), Box::new(r.clone()), l.span().to(r.span()));
+            let span = l.span().to(r.span());
+            l = Expr::Bin(BinOp::Or, Box::new(l), Box::new(r), span);
         }
         Ok(l)
     }
     fn and(&mut self, nr: bool) -> R<Expr> {
         let mut l = self.not(nr)?;
+        let mut n = 0;
         while self.at(&Tok::And) && !self.line_ends() {
+            self.chain(&mut n)?;
             self.bump();
             let r = self.not(nr)?;
-            l = Expr::Bin(BinOp::And, Box::new(l.clone()), Box::new(r.clone()), l.span().to(r.span()));
+            let span = l.span().to(r.span());
+            l = Expr::Bin(BinOp::And, Box::new(l), Box::new(r), span);
         }
         Ok(l)
     }
     fn not(&mut self, nr: bool) -> R<Expr> {
         if self.at(&Tok::Not) {
             let s = self.bump().span;
-            let e = self.not(nr)?;
+            let e = self.deeper(|p| p.not(nr))?;
             return Ok(Expr::Un(UnOp::Not, Box::new(e.clone()), s.to(e.span())));
         }
         self.cmp(nr)
@@ -425,6 +562,7 @@ impl Parser {
     }
     fn add(&mut self, nr: bool) -> R<Expr> {
         let mut l = self.mul(nr)?;
+        let mut n = 0;
         loop {
             let op = match self.peek() {
                 Tok::Plus => BinOp::Add,
@@ -434,14 +572,17 @@ impl Parser {
             if self.line_ends() {
                 break;
             }
+            self.chain(&mut n)?;
             self.bump();
             let r = self.mul(nr)?;
-            l = Expr::Bin(op, Box::new(l.clone()), Box::new(r.clone()), l.span().to(r.span()));
+            let span = l.span().to(r.span());
+            l = Expr::Bin(op, Box::new(l), Box::new(r), span);
         }
         Ok(l)
     }
     fn mul(&mut self, nr: bool) -> R<Expr> {
         let mut l = self.unary(nr)?;
+        let mut n = 0;
         loop {
             let op = match self.peek() {
                 Tok::Star => BinOp::Mul,
@@ -452,16 +593,18 @@ impl Parser {
             if self.line_ends() {
                 break;
             }
+            self.chain(&mut n)?;
             self.bump();
             let r = self.unary(nr)?;
-            l = Expr::Bin(op, Box::new(l.clone()), Box::new(r.clone()), l.span().to(r.span()));
+            let span = l.span().to(r.span());
+            l = Expr::Bin(op, Box::new(l), Box::new(r), span);
         }
         Ok(l)
     }
     fn unary(&mut self, nr: bool) -> R<Expr> {
         if self.at(&Tok::Minus) {
             let s = self.bump().span;
-            let e = self.unary(nr)?;
+            let e = self.deeper(|p| p.unary(nr))?;
             return Ok(Expr::Un(UnOp::Neg, Box::new(e.clone()), s.to(e.span())));
         }
         self.postfix(nr)
@@ -484,16 +627,18 @@ impl Parser {
 
     fn postfix(&mut self, nr: bool) -> R<Expr> {
         let mut e = self.primary(nr)?;
+        let mut n = 0;
         loop {
+            self.chain(&mut n)?;
             match self.peek() {
                 Tok::Bang if !self.cur().nl_before && matches!(self.peek_at(1), Tok::LParen) => {
                     self.bump();
                     let (args, end) = self.args()?;
-                    e = Expr::Call { span: e.span().to(end), callee: Box::new(e), bang: true, args };
+                    e = Expr::Call { span: e.span().to(end), callee: Box::new(e), bang: true, args, empty: Default::default() };
                 }
                 Tok::LParen if !self.line_ends() => {
                     let (args, end) = self.args()?;
-                    e = Expr::Call { span: e.span().to(end), callee: Box::new(e), bang: false, args };
+                    e = Expr::Call { span: e.span().to(end), callee: Box::new(e), bang: false, args, empty: Default::default() };
                 }
                 Tok::LBracket if !self.line_ends() => {
                     self.bump();
@@ -515,6 +660,9 @@ impl Parser {
     }
 
     fn primary(&mut self, nr: bool) -> R<Expr> {
+        self.deeper(|p| p.primary_in(nr))
+    }
+    fn primary_in(&mut self, nr: bool) -> R<Expr> {
         let t = self.cur().clone();
         match t.tok {
             Tok::Int(n) => {
@@ -541,7 +689,7 @@ impl Parser {
                         TextPart::Lit(s) => segs.push(TextSeg::Lit(s)),
                         TextPart::Expr(src, off) => {
                             let toks = lex(&src, self.file, off)?;
-                            let mut sub = Parser { toks, pos: 0, depth: 1, file: self.file };
+                            let mut sub = Parser { toks, pos: 0, depth: 1, file: self.file, nest: self.nest };
                             if sub.at(&Tok::Eof) {
                                 return Err(Diag::new("Empty {} in text. Put a name inside, like {name}.", t.span)
                                     .help("To write a literal brace, use \\{ and \\}."));
@@ -601,6 +749,52 @@ impl Parser {
                 let els = if self.eat(&Tok::Else) { Some(self.block()?) } else { None };
                 let end = els.as_ref().map(|b| b.span).unwrap_or(then.span);
                 Ok(Expr::Ask { question: Box::new(q), then, els, span: t.span.to(end) })
+            }
+            Tok::Match => {
+                self.bump();
+                let subject = self.expr_no_record()?;
+                self.expect(&Tok::LBrace, "'{'")?;
+                let saved = self.depth;
+                self.depth = 0;
+                let mut arms = Vec::new();
+                let mut els = None;
+                while !self.at(&Tok::RBrace) {
+                    let s = self.span();
+                    if self.eat(&Tok::Else) {
+                        els = Some(self.block()?);
+                        if !self.at(&Tok::RBrace) {
+                            return Err(Diag::new("else comes last in a match.", self.span()));
+                        }
+                        break;
+                    }
+                    let pat = match self.peek().clone() {
+                        Tok::Ident(v) => {
+                            self.bump();
+                            let mut names = Vec::new();
+                            if self.eat(&Tok::LParen) {
+                                while !self.at(&Tok::RParen) {
+                                    names.push(self.ident("a name for the value it holds")?.0);
+                                    if !self.eat(&Tok::Comma) {
+                                        break;
+                                    }
+                                }
+                                self.expect(&Tok::RParen, "')'")?;
+                            }
+                            Pat::Variant(v, names)
+                        }
+                        _ => Pat::Is(self.unary(true)?),
+                    };
+                    let body = self.block()?;
+                    arms.push(Arm { pat, span: s.to(body.span), body });
+                }
+                self.depth = saved;
+                let end = self.expect(&Tok::RBrace, "'}'")?;
+                Ok(Expr::Match { subject: Box::new(subject), arms, els, span: t.span.to(end) })
+            }
+            Tok::Ident(name) if name == "Map" && matches!(self.peek_at(1), Tok::LBracket) => {
+                self.bump();
+                let (k, v, e) = self.map_types()?;
+                Ok(Expr::NewMap(k, v, t.span.to(e)))
             }
             Tok::Ident(name) => {
                 self.bump();

@@ -1,0 +1,88 @@
+// Builder makes new agents from a sentence. A model writes the program, the
+// checker and the tests send it back until it's right, and LobstackOS shows
+// what the new agent could do before anything is installed.
+//
+// The builds line is the most any agent it makes can be given. Builder can't
+// make an agent that sends money, because pay isn't on it.
+import "astac/build"
+
+agent Builder {
+  uses model, workshop
+  builds with files, clock, notify, memory, mail
+  limit model 10 per run
+
+  fn main(job: Text) -> Text {
+    let draft = write_agent(job, 5)
+    if not draft.ok {
+      workshop.propose(draft.program, "Not finished after {draft.tries} tries. {job}")
+      return "I couldn't get it working, so I left it in proposals. {draft.problems}"
+    }
+    var installed = false
+    ask "Install the agent I wrote for: {job}?" {
+      installed = workshop.install!(draft.program, job)
+    }
+    if installed { "It's installed" } else { "Nothing was installed" }
+  }
+}
+
+test "fixes its own mistake, then installs" {
+  // The first try forgets to ask before sending. The checker sends it back.
+  trial.model("""
+    agent Hello {
+      uses mail
+      fn main() {
+        mail.send!("dana@northwind.co", "Hi", "Hello")
+      }
+    }
+  """)
+  trial.model("""
+    Here you go:
+    ```astac
+    agent Hello {
+      uses mail
+      fn main() {
+        ask "Say hello to Dana?" {
+          mail.send!("dana@northwind.co", "Hi", "Hello")
+        }
+      }
+    }
+    test "asks first" {
+      Hello.run()
+      expect not trial.did("mail.send")
+    }
+    ```
+  """)
+  trial.yes()
+  trial.yes()
+  expect Builder.run("Say hello to Dana") == "It's installed"
+  expect trial.did("workshop.check it has problems")
+  expect trial.did("workshop.install Hello version 1")
+}
+
+test "a yes to Builder isn't enough, LobstackOS asks too" {
+  trial.model("agent Hello \{\n  uses notify\n  fn main() \{ notify.tell(\"hi\") \}\n\}\ntest \"says hi\" \{\n  Hello.run()\n  expect trial.did(\"notify.tell\")\n\}")
+  trial.yes()
+  trial.no()
+  expect Builder.run("Say hi") == "Nothing was installed"
+}
+
+test "can't hand out what isn't on its builds line" {
+  trial.model("""
+    agent Payer {
+      uses pay
+      limit spend $5 per run
+      fn main() {
+        ask "Pay?" { pay.send!("x", $1, "y") }
+      }
+    }
+    test "asks" {
+      Payer.run()
+      expect not trial.did("pay.send")
+    }
+  """)
+  trial.yes()
+  trial.yes()
+  expect stop "Builder can't give pay to an agent" {
+    Builder.run("Pay someone")
+  }
+}

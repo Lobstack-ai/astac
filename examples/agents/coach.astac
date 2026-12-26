@@ -1,0 +1,70 @@
+// Coach looks at how the other agents are doing and improves the one that
+// needs it most. It sees that a run was blocked or declined, never what was in it.
+import "astac/build"
+
+type Score {
+  who: Text
+  trouble: Int
+}
+
+agent Coach {
+  uses workshop, model, notify
+  limit model 10 per run
+  runs "every Friday at 16:00"
+
+  fn main() {
+    var scores: List[Score] = []
+    for name in workshop.agents() {
+      if name == "Coach" {
+        continue
+      }
+      let past = workshop.past(name) else []
+      var bad = 0
+      for r in past {
+        match r.status {
+          "Blocked" { bad += 2 }
+          "Declined" { bad += 1 }
+          else { }
+        }
+      }
+      scores.push(Score { who: name, trouble: bad })
+    }
+    let worst = scores.sort_by("trouble").last() else Score { who: "", trouble: 0 }
+    if worst.trouble < 3 {
+      return
+    }
+    let program = workshop.program(worst.who) else ""
+    let draft = improve_agent(program, "It was blocked or turned down a lot.", 3)
+    if not draft.ok {
+      notify.tell("{worst.who} is having trouble, and I couldn't fix it")
+      return
+    }
+    ask "Improve {worst.who}?" {
+      workshop.install!(draft.program, "It was blocked or turned down {worst.trouble} times")
+    }
+  }
+}
+
+test "improves the agent with the most trouble" {
+  trial.installed("agent Greeter \{\n  uses notify\n  fn main() \{ notify.tell(\"hi\") \}\n\}\ntest \"greets\" \{\n  Greeter.run()\n  expect trial.did(\"notify.tell\")\n\}")
+  trial.past("Greeter", "pay.send", "secret", "Blocked")
+  trial.past("Greeter", "ask", "secret", "Declined")
+  trial.model("agent Greeter \{\n  uses notify\n  fn main() \{ notify.tell(\"Hello there\") \}\n\}\ntest \"greets\" \{\n  Greeter.run()\n  expect trial.did(\"notify.tell\")\n\}")
+  trial.yes()
+  trial.yes()
+  Coach.run()
+  expect trial.did("workshop.install Greeter version 2")
+}
+
+test "a version that breaks an old test is never installed" {
+  trial.installed("agent Greeter \{\n  uses notify\n  fn main() \{ notify.tell(\"hi\") \}\n\}\ntest \"greets\" \{\n  Greeter.run()\n  expect trial.did(\"notify.tell\")\n\}")
+  trial.past("Greeter", "ask", "x", "Blocked")
+  trial.past("Greeter", "ask", "x", "Blocked")
+  // It passes its own new test, which checks nothing.
+  trial.model("agent Greeter \{\n  uses notify\n  fn main() \{ \}\n\}\ntest \"easy\" \{ Greeter.run() \}")
+  trial.yes()
+  trial.yes()
+  expect stop "fails a test the installed one passes" {
+    Coach.run()
+  }
+}

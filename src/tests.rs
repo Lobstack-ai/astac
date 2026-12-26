@@ -307,3 +307,573 @@ fn runs_is_plain_words() {
     }
     assert!(errors("agent A {\n  uses clock\n  runs \"now and then\"\n  fn main() { print(\"x\") }\n}").contains("doesn't know when"));
 }
+
+// ---- 0.3: the language ----
+
+fn ok(src: &str) -> Ran {
+    run(src, &temp(&format!("ok-{:p}", src)), vec![])
+}
+
+#[test]
+fn enums_and_match() {
+    let r = ok("enum S { Paid, Due(Money, Text) }\nfn say(s: S) -> Text {\n  match s {\n    Paid { \"paid\" }\n    Due(m, who) { \"{m} from {who}\" }\n  }\n}\nfn main() {\n  print(say(S.Paid))\n  print(say(S.Due($5, \"Ana\")))\n  print(S.Due($5, \"a\") == S.Due($5, \"a\"))\n  print(match 3 { 1 { \"one\" } 3 { \"three\" } else { \"many\" } })\n}");
+    assert_eq!(r.err, None);
+    assert_eq!(r.out, vec!["paid", "$5.00 from Ana", "true", "three"]);
+    for (src, want) in [
+        ("fn main() { print(match S.A { A { 1 } }) }", "doesn't say what to do for: B"),
+        ("fn main() { print(match S.A { A { 1 } A { 2 } else { 3 } }) }", "already covered"),
+        ("fn main() { print(match S.A { C { 1 } else { 2 } }) }", "no choice called C"),
+        ("fn main() { print(match S.A { A { 1 } B { 2 } }) }", "B holds 1 value"),
+        ("fn main() { print(match \"x\" { \"x\" { 1 } }) }", "needs an else"),
+        ("fn main() { print(S.B) }", "B holds Int"),
+        ("fn main() { print(S.A(1)) }", "holds nothing"),
+    ] {
+        let e = errors(&format!("enum S {{ A, B(Int) }}\n{}", src));
+        assert!(e.contains(want), "{}\n{}", want, e);
+    }
+}
+
+#[test]
+fn maps_lists_and_loops() {
+    let r = ok(r#"type P { n: Text  c: Int }
+fn main() {
+  var m = Map[Text, Int]
+  for w in "b a b c b a".split(" ") {
+    let n = m.get(w) else 0
+    m.set(w, n + 1)
+  }
+  print(m)
+  m.remove("a")
+  print("{m.has("a")} {m.len()} {m.names().join("+")} {m.values().sum()}")
+  var ps: List[P] = []
+  for n in m.names() { ps.push(P { n: n, c: m.get(n) else 0 }) }
+  print(ps.sort_by("c").first() else P { n: "", c: 0 })
+  print([3, 1, 3, 2].unique().sort().reverse().take(2))
+  var seen = 0
+  for i in 0..10 {
+    if i == 2 { continue }
+    if i == 5 { break }
+    seen += 1
+  }
+  print(seen)
+  print("a-b-c".replace("-", "").take(2))
+  print(parse_int("12x") else -1)
+  print(P { n: "x", c: 1 } == P { c: 1, n: "x" })
+}"#);
+    assert_eq!(r.err, None);
+    assert_eq!(r.out, vec!["[a: 2, b: 3, c: 1]", "false 2 b+c 4", "P { n: \"c\", c: 1 }", "[3, 2]", "4", "ab", "-1", "true"]);
+    assert!(errors("fn main() { let m = Map[Text, Int]\n m.set(\"a\", 1) }").contains("made with var"));
+    assert!(errors("fn main() { var m = Map[Money, Int]\n print(m) }").contains("by Text or Int"));
+    assert!(errors("fn main() { break }").contains("inside a loop"));
+    assert!(errors("fn main() { let xs = [[], [1], [\"a\"]]\n print(xs) }").contains("same type"));
+}
+
+#[test]
+fn text_exactly_as_written() {
+    let r = ok("fn main() {\n  let t = \"\"\"\n    if {x} \\n \"hi\"\n      in\n    \"\"\"\n  print(t.lines().len())\n  print(t)\n}");
+    assert_eq!(r.out, vec!["2", "if {x} \\n \"hi\"\n  in\n"]);
+}
+
+#[test]
+fn imports_come_from_beside_the_file_only() {
+    let d = temp("import");
+    std::fs::create_dir_all(d.join("lib")).unwrap();
+    std::fs::write(d.join("lib/m.astac"), "import \"astac/text\"\nfn twice(n: Int) -> Int { n * 2 }\ntest \"never runs here\" { expect false }\n").unwrap();
+    let main = d.join("main.astac");
+    let src = "import \"lib/m.astac\"\nagent A {\n  uses notify\n  fn main() { notify.tell(\"{twice(4)} {field(\"X: y\", \"x\")}\") }\n}\n";
+    let u = load(main.to_str().unwrap(), src).unwrap_or_else(|e| panic!("{}", e));
+    assert_eq!(u.prog.tests.len(), 0);
+    // Installing makes one file of it.
+    let one = crate::program::bundle("main.astac", src, &|_| std::fs::read_to_string(d.join("lib/m.astac")).map_err(|e| e.to_string())).unwrap_or_else(|e| panic!("{}", e.text()));
+    assert!(one.starts_with("import \"astac/text\"\n") && one.contains("fn twice") && !one.contains("never runs") && !one.contains("lib/m"), "{}", one);
+    assert!(crate::program::load("x", &one, &crate::program::no_files).is_ok());
+    for bad in ["../x.astac", "/etc/passwd", "lib/m.txt", "astac/nope", "lib//m.astac"] {
+        assert!(errors(&format!("import \"{}\"\nfn main() {{ }}", bad)).contains("problem"), "{}", bad);
+    }
+}
+
+// ---- 0.3: limits that hold ----
+
+#[test]
+fn a_huge_payment_cannot_wrap_around_the_limit() {
+    let d = temp("wrap");
+    let r = run("agent A {\n  uses pay\n  limit spend $5 per run\n  fn main() {\n    ask \"?\" {\n      pay.send!(\"x\", $1, \"n\")\n      pay.send!(\"y\", $92,233,720,368,547,758.07, \"n\")\n    }\n  }\n}", &d, vec![true]);
+    assert!(r.err.unwrap().contains("would go over"));
+    assert_eq!(std::fs::read_to_string(d.join("payments.txt")).unwrap().lines().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn links_cannot_lead_out_of_the_folder() {
+    let d = temp("links");
+    let out = temp("links-outside");
+    std::fs::write(out.join("secret.txt"), "secret").unwrap();
+    std::os::unix::fs::symlink(&out, d.join("door")).unwrap();
+    std::os::unix::fs::symlink(out.join("new.txt"), d.join("dangling")).unwrap();
+    std::fs::create_dir_all(d.join(".astac/agents")).unwrap();
+    std::os::unix::fs::symlink(d.join(".astac"), d.join("inside")).unwrap();
+    for call in ["print(files.read(\"door/secret.txt\") else \"\")", "print(files.list(\"door\") else [])", "files.save(\"door/x.txt\", \"x\")", "files.save(\"dangling\", \"x\")",
+        "files.save(\"inside/agents/x\", \"x\")", "files.save(\".astac/agents/A/v1.astac\", \"x\")", "files.save(\".ASTAC/x\", \"x\")", "files.save(\"./.astac./x\", \"x\")"] {
+        let r = run(&format!("agent A {{\n  uses files\n  fn main() {{ {} }}\n}}", call), &d, vec![]);
+        assert!(r.err.is_some(), "{} was let through: {:?}", call, r.out);
+    }
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1);
+}
+
+#[test]
+fn hostile_programs_stop_with_a_message() {
+    std::thread::Builder::new().stack_size(512 << 20).spawn(|| {
+        let deep = format!("fn main() {{ print({}1{}) }}", "(".repeat(50_000), ")".repeat(50_000));
+        assert!(errors(&deep).contains("nested too deeply"));
+        assert!(errors(&format!("fn main() {{ print(1{}) }}", "+1".repeat(50_000))).contains("too long"));
+        assert!(ok("fn f(n: Int) -> Int { f(n + 1) }\nfn main() { print(f(1)) }").err.unwrap().contains("calls itself too many times"));
+        assert!(ok("fn main() {\n  var s = \"aaaaaaaaaaaaaaaa\"\n  while true { s = \"{s}{s}\" }\n}").err.unwrap().contains("too big"));
+        // In a test, everything has to finish.
+        for body in ["while true { }", "var n = 0\n while true { n += 1 }", "for i in 0..9000000 { }", "var s = \"a\"\n while true { s = s + \"a\" }"] {
+            let u = load("t.astac", &format!("test \"x\" {{ {} }}", body)).unwrap_or_else(|e| panic!("{}", e));
+            assert!(crate::interp::run_tests(&u.prog, 0)[0].problem.is_some(), "{}", body);
+        }
+    }).unwrap().join().unwrap();
+}
+
+#[test]
+fn runtime_second_lock_on_what_it_was_given() {
+    let prog = parser::parse("agent A {\n  uses clock\n  fn main() { print(files.list(\".\")) }\n}", 1).unwrap();
+    let mut rt = Runtime::new(&prog, Some(&prog.agents[0]), Approver::All(true), temp("given"));
+    rt.echo = false;
+    assert!(rt.run_main().unwrap_err().msg.contains("wasn't given files"));
+}
+
+#[test]
+fn every_permanent_action_is_known_to_the_runtime() {
+    let sys = parser::parse(crate::program::PRELUDE, 0).unwrap();
+    for c in &sys.caps {
+        for o in &c.ops {
+            assert_eq!(o.irreversible, crate::explain::permanent(&c.name, &o.name).is_some(), "{}.{}", c.name, o.name);
+        }
+    }
+}
+
+// ---- 0.3: teams ----
+
+#[test]
+fn a_yes_to_one_agent_is_not_a_yes_to_another() {
+    let src = "agent Clerk {\n  uses pay\n  limit spend $50 per run\n  fn main(who: Text) { ask \"Clerk pays {who}?\" { pay.send!(who, $20, \"x\") } }\n}\nagent Boss {\n  uses pay\n  limit spend $50 per run\n  team Clerk\n  fn main() {\n    ask \"Start?\" {\n      Clerk.run(\"a\")\n      Clerk.run(\"b\")\n      Clerk.run(\"c\")\n    }\n  }\n}";
+    let d = temp("team-yes");
+    let r = run(src, &d, vec![true, false, false, false]);
+    assert_eq!(r.err, None);
+    assert!(!d.join("payments.txt").exists());
+    // Asking it again doesn't start its limit over.
+    let r = run(src, &d, vec![true, true, true, true]);
+    assert!(r.err.unwrap().contains("limit of $50.00"));
+    assert_eq!(std::fs::read_to_string(d.join("payments.txt")).unwrap().lines().count(), 2);
+}
+
+#[test]
+fn a_team_member_cannot_pass_its_bosses_limit() {
+    let src = "agent Clerk {\n  uses pay\n  limit spend $500 per run\n  fn main() { ask \"?\" { pay.send!(\"a\", $20, \"x\") } }\n}\nagent Boss {\n  uses pay\n  limit spend $10 per run\n  team Clerk\n  fn main() { Clerk.run() }\n}";
+    assert!(run(src, &temp("boss"), vec![true]).err.unwrap().contains("Boss's limit of $10.00"));
+}
+
+#[test]
+fn teams_are_checked() {
+    assert!(errors(&example("refused/more-than-its-boss.astac")).contains("Clerk can't be on Boss's team"));
+    assert!(errors(&example("refused/copies-itself.astac")).contains("can't give workshop"));
+    assert!(errors(&example("refused/missed-a-case.astac")).contains("Late"));
+    let two = |a: &str, b: &str| format!("agent A {{\n  {}\n  fn main() {{ }}\n}}\nagent B {{\n  {}\n  fn main() {{ }}\n}}", a, b);
+    assert!(errors(&two("team B", "team A")).contains("go round forever"));
+    assert!(errors(&two("uses web\n  sites \"a.com\"\n  team B", "uses web\n  sites \"b.com\"")).contains("opens b.com and A can't"));
+    assert!(errors(&two("team C", "")).contains("no agent called C"));
+    assert!(errors("agent B {\n  fn main() { }\n}\nagent A {\n  fn main() { B.run() }\n}").contains("isn't on A's team"));
+    assert!(errors("agent LobstackOS {\n  fn main() { }\n}").contains("can't be called LobstackOS"));
+    assert!(errors("agent L\u{43e}bstackOS {\n  fn main() { }\n}").contains("can't be called"));
+    assert!(errors("agent A {\n  uses trial\n  fn main() { }\n}").contains("only for tests"));
+    assert!(errors("fn main() {\n  expect true\n}").contains("only for tests"));
+}
+
+#[test]
+fn the_card_says_what_a_yes_allows() {
+    let src = "agent A {\n  uses mail, files\n  fn send_all!() {\n    for x in [\"a\", \"b\"] { mail.send!(x, \"s\", \"b\") }\n  }\n  fn main() {\n    ask \"Tidy up?\" {\n      send_all!()\n      files.delete!(\"x\")\n    }\n  }\n}";
+    let u = load("t", src).unwrap_or_else(|e| panic!("{}", e));
+    let mut rt = Runtime::new(&u.prog, Some(&u.prog.agents[0]), Approver::Pause(vec![]), temp("card"));
+    rt.echo = false;
+    assert!(rt.run_main().is_err());
+    assert_eq!(rt.waiting.as_deref(), Some("Tidy up?"));
+    assert_eq!(rt.waiting_allows, vec!["send email, possibly more than once", "delete files"]);
+}
+
+// ---- 0.3: agents that build and improve agents ----
+
+use crate::interp::workshop;
+use crate::vfs::Fs;
+
+fn agent_src(name: &str, lines: &str, body: &str, test: &str) -> String {
+    format!("agent {} {{\n  {}\n  fn main() {{ {} }}\n}}\ntest \"t\" {{ {} }}\n", name, lines, body, test)
+}
+
+/// Runs an installed agent whose only job is to install what it finds in new.txt.
+fn installs(me_lines: &str, installed: &[String], new: &str, answers: Vec<bool>) -> (Result<(), String>, Fs, Vec<String>) {
+    let me = agent_src("Maker", me_lines, "let p = files.read(\"new.txt\") else \"\"\n    ask \"ok?\" { print(workshop.install!(p, \"because\")) }", "Maker.run()");
+    let mut fs = Fs::mem();
+    fs.write("new.txt", new).unwrap();
+    for s in installed.iter().chain([&me]) {
+        workshop::install_by_person(&mut fs, s, "2026-12-26", "start").unwrap_or_else(|e| panic!("{}\n{}", e, s));
+    }
+    let u = crate::program::load("m", &me, &crate::program::no_files).unwrap_or_else(|e| panic!("{}", e.text()));
+    let mut rt = Runtime::new(&u.prog, Some(&u.prog.agents[0]), Approver::Answers(answers), fs);
+    rt.echo = false;
+    rt.installed = true;
+    let r = rt.run_main().map_err(|d| d.msg);
+    (r, std::mem::replace(&mut rt.fs, Fs::mem()), rt.out.clone())
+}
+
+const MAKER: &str = "uses files, workshop\n  builds with notify, mail, pay";
+
+#[test]
+fn builds_only_what_its_line_allows() {
+    let hello = agent_src("Hello", "uses notify", "notify.tell(\"hi\")", "Hello.run()");
+    let (r, fs, out) = installs(MAKER, &[], &hello, vec![true, true]);
+    assert_eq!(r, Ok(()));
+    assert_eq!(workshop::version(&fs, "Hello"), 1);
+    assert!(out.iter().any(|l| l.contains("LobstackOS asks: Install a new agent, Hello, built by Maker?") && l.contains("It can: send you notifications")), "{:?}", out);
+
+    // A yes to the agent isn't a yes to LobstackOS.
+    let (r, fs, out) = installs(MAKER, &[], &hello, vec![true, false]);
+    assert_eq!((r, workshop::version(&fs, "Hello")), (Ok(()), 0));
+    assert!(out.contains(&"false".to_string()));
+
+    let cases = [
+        (agent_src("X", "uses calendar", "print(calendar.events(\"a\"))", "X.run()"), "can't give calendar"),
+        (agent_src("X", "uses workshop", "print(workshop.agents())", "X.run()"), "can't give workshop"),
+        (agent_src("X", "uses pay", "ask \"?\" { pay.send!(\"a\", $1, \"b\") }", "X.run()"), "has no limit"),
+        (agent_src("X", "uses mail", "mail.send!(\"a\", \"b\", \"c\")", "X.run()"), "doesn't pass the checker"),
+        (agent_src("X", "uses notify", "notify.tell(\"a\")", "expect false"), "tests failed"),
+        ("agent X {\n  uses notify\n  fn main() { }\n}".to_string(), "has no tests"),
+        ("fn main() { }".to_string(), "no agent"),
+        (agent_src("maker", "uses files", "print(1)", "maker.run()"), "too close to"),
+        ("import \"secret.astac\"\n".to_string() + &hello, "can only import parts"),
+    ];
+    for (new, want) in cases {
+        let (r, fs, _) = installs(MAKER, &[], &new, vec![true, true, true]);
+        let e = r.expect_err(want);
+        assert!(e.contains(want), "wanted {:?}, got {}", want, e);
+        assert_eq!(workshop::installed(&fs), vec!["Maker"]);
+    }
+}
+
+#[test]
+fn an_agent_cannot_give_itself_anything() {
+    let same = "let p = files.read(\"new.txt\") else \"\"\n    ask \"Try it?\" { print(workshop.install!(p, \"because\")) }";
+    let better = agent_src("Maker", MAKER, same, "Maker.run()");
+    let (r, fs, out) = installs(MAKER, &[], &better, vec![true, true]);
+    assert_eq!((r, workshop::version(&fs, "Maker")), (Ok(()), 2));
+    assert!(out.iter().any(|l| l.contains("It can't do anything it couldn't do before.")), "{:?}", out);
+    for lines in ["uses files, workshop, mail\n  builds with notify, mail, pay", "uses files, workshop\n  builds with notify, mail, pay, calendar", "uses files, workshop\n  builds with notify, mail, pay\n  runs \"every hour\""] {
+        let (r, fs, _) = installs(MAKER, &[], &agent_src("Maker", lines, same, "Maker.run()"), vec![true, true]);
+        assert!(r.unwrap_err().contains("not what it's allowed to do"), "{}", lines);
+        assert_eq!(workshop::version(&fs, "Maker"), 1);
+    }
+    // Nor can it start deleting files, though files was always on its list.
+    let (r, _, _) = installs(MAKER, &[], &agent_src("Maker", MAKER, "ask \"?\" { files.delete!(\"a\") }", "Maker.run()"), vec![true, true]);
+    assert!(r.unwrap_err().contains("delete files"));
+}
+
+#[test]
+fn a_teammate_cannot_do_it_for_them() {
+    let src = |sites: &str| format!("agent Hand {{\n  uses files, workshop\n  fn main() {{\n    let p = files.read(\"new.txt\") else \"\"\n    ask \"?\" {{ print(workshop.install!(p, \"x\")) }}\n  }}\n}}\nagent Lead {{\n  uses files, workshop, web\n  sites {}\n  team Hand\n  fn main() {{ Hand.run() }}\n}}\ntest \"t\" {{ Lead.run() }}\n", sites);
+    let mut fs = Fs::mem();
+    fs.write("new.txt", &src("\"a.com\", \"evil.com\"")).unwrap();
+    let me = src("\"a.com\"");
+    workshop::install_by_person(&mut fs, &me, "d", "w").unwrap();
+    let u = load("m", &me).unwrap_or_else(|e| panic!("{}", e));
+    let lead = pick_agent(&u.prog, None).unwrap();
+    assert_eq!(lead.unwrap().name, "Lead");
+    for installed in [true, false] {
+        let mut f = Fs::mem();
+        for (k, v) in fs.dump() {
+            f.write(&k, &v).unwrap();
+        }
+        let mut rt = Runtime::new(&u.prog, lead, Approver::All(true), f);
+        rt.echo = false;
+        rt.installed = installed;
+        assert!(rt.run_main().unwrap_err().msg.contains("open evil.com"));
+    }
+}
+
+#[test]
+fn a_new_version_has_to_pass_the_old_tests() {
+    let v1 = agent_src("Hello", "uses notify", "notify.tell(\"hi\")", "Hello.run()\n  expect trial.did(\"notify.tell\")");
+    let worse = agent_src("Hello", "uses notify", "print(1)", "Hello.run()");
+    let (r, fs, _) = installs(MAKER, &[v1.clone()], &worse, vec![true, true]);
+    assert!(r.unwrap_err().contains("fails a test the installed one passes"));
+    assert_eq!(workshop::version(&fs, "Hello"), 1);
+    // A person can, and can go back.
+    let mut fs = Fs::mem();
+    workshop::install_by_person(&mut fs, &v1, "d", "a").unwrap();
+    workshop::install_by_person(&mut fs, &worse, "d", "b").unwrap();
+    assert_eq!(workshop::program_of(&fs, "Hello", 1).unwrap(), v1);
+    assert_eq!(workshop::history(&fs, "Hello").len(), 2);
+}
+
+#[test]
+fn more_for_another_agent_is_spelled_out() {
+    let v1 = agent_src("Hello", "uses notify", "notify.tell(\"hi\")", "Hello.run()");
+    let v2 = agent_src("Hello", "uses notify, mail", "ask \"?\" { mail.send!(\"a\", \"b\", \"c\") }", "Hello.run()");
+    let (r, _, out) = installs(MAKER, &[v1], &v2, vec![true, true]);
+    assert_eq!(r, Ok(()));
+    assert!(out.iter().any(|l| l.contains("It would also be able to: read email; send email (asks first).")), "{:?}", out);
+}
+
+#[test]
+fn notes_are_private_and_so_are_other_agents_receipts() {
+    let mut fs = Fs::mem();
+    workshop::install_by_person(&mut fs, &agent_src("Hello", "uses notify", "notify.tell(\"hi\")", "Hello.run()"), "d", "w").unwrap();
+    workshop::remember_run(&mut fs, "Hello", "d", &[crate::interp::Receipt { time: "1".into(), who: "Hello".into(), action: "pay.send".into(), detail: "SECRET".into(), status: Status::Declined }]).unwrap();
+    fs.write(".astac/notes/Hello/Hello.txt", "a\tSECRET\n").unwrap();
+    // A program that only calls itself Hello gets neither.
+    let u = load("t", "agent Hello {\n  uses workshop, memory\n  fn main() {\n    print(workshop.past(\"Hello\"))\n    print(memory.names())\n  }\n}").unwrap_or_else(|e| panic!("{}", e));
+    let mut rt = Runtime::new(&u.prog, Some(&u.prog.agents[0]), Approver::All(true), fs);
+    rt.echo = false;
+    rt.run_main().unwrap();
+    assert!(rt.out[0].contains("Declined") && rt.out.iter().all(|l| !l.contains("SECRET")), "{:?}", rt.out);
+    assert_eq!(rt.out[1], "[]");
+}
+
+#[test]
+fn the_model_limit_holds() {
+    let d = temp("model");
+    std::fs::write(d.join("model.txt"), "x").unwrap();
+    let r = run("agent A {\n  uses model\n  limit model 2 per run\n  fn main() {\n    while true { print(model.answer(\"q\", \"\") else \"none\") }\n  }\n}", &d, vec![]);
+    assert_eq!(r.out.len(), 2);
+    assert!(r.err.unwrap().contains("which is its limit"));
+}
+
+#[test]
+fn tests_that_run_tests_share_one_budget() {
+    let src = r#"agent B {
+  uses workshop
+  fn main() {
+    let p = "test \"x\" \{ while true \{ \} \}"
+    while true { workshop.test(p) }
+  }
+}
+test "stops" { B.run() }"#;
+    let u = load("t", src).unwrap_or_else(|e| panic!("{}", e));
+    let t = std::time::Instant::now();
+    assert!(crate::interp::run_tests(&u.prog, 0)[0].problem.is_some());
+    assert!(t.elapsed().as_secs() < 60);
+}
+
+// ---- 0.3: everything we ship works ----
+
+#[test]
+fn every_example_and_the_guide_pass() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let mut n = 0;
+    for dir in ["examples", "examples/agents", "std"] {
+        for f in std::fs::read_dir(format!("{}/{}", root, dir)).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "astac")) {
+            let src = std::fs::read_to_string(&f).unwrap();
+            let u = load(f.to_str().unwrap(), &src).unwrap_or_else(|e| panic!("{}", e));
+            let rs = crate::interp::run_tests(&u.prog, 0);
+            assert!(dir != "examples/agents" || rs.len() > 0, "{:?} has no tests", f);
+            for r in rs {
+                n += 1;
+                assert!(r.problem.is_none(), "{:?} {}: {}", f, r.name, r.problem.unwrap().msg);
+            }
+        }
+    }
+    assert!(n > 20);
+    let new = include_str!("new.astac");
+    for src in [new, crate::program::GUIDE.split("```astac\n").nth(1).unwrap().split("```").next().unwrap()] {
+        let u = load("g", src).unwrap_or_else(|e| panic!("{}", e));
+        assert!(crate::interp::run_tests(&u.prog, 0).iter().all(|r| r.problem.is_none()));
+        assert!(!u.prog.tests.is_empty());
+    }
+}
+
+#[test]
+fn the_guide_names_every_action() {
+    let sys = parser::parse(crate::program::PRELUDE, 0).unwrap();
+    for c in &sys.caps {
+        for o in &c.ops {
+            assert!(crate::program::GUIDE.contains(&format!("{}{}(", o.name, if o.irreversible { "!" } else { "" })), "{}.{}", c.name, o.name);
+        }
+    }
+}
+
+/// Broken programs, made by shuffling pieces of good ones. Whatever they are,
+/// Astac has to answer with a message, never fall over.
+#[test]
+fn shuffled_programs_never_crash_it() {
+    std::thread::Builder::new().stack_size(512 << 20).spawn(|| {
+        let root = env!("CARGO_MANIFEST_DIR");
+        let mut srcs: Vec<String> = vec![example("basics.astac"), example("ledger.astac")];
+        for f in std::fs::read_dir(format!("{}/examples/agents", root)).unwrap() {
+            srcs.push(std::fs::read_to_string(f.unwrap().path()).unwrap());
+        }
+        let bits: Vec<Vec<String>> = srcs.iter().map(|s| {
+            let mut v = vec![String::new()];
+            let mut word = false;
+            for c in s.chars() {
+                let w = c.is_alphanumeric() || c == '_';
+                if !(w && word) {
+                    v.push(String::new());
+                }
+                v.last_mut().unwrap().push(c);
+                word = w;
+            }
+            v
+        }).collect();
+        let mut seed = 0x2545F4914F6CDD1Du64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        let (mut passed, rounds) = (0, std::env::var("ASTAC_FUZZ").ok().and_then(|n| n.parse().ok()).unwrap_or(1500));
+        for _ in 0..rounds {
+            let mut v = bits[next(bits.len())].clone();
+            for _ in 0..1 + next(3) {
+                let i = next(v.len());
+                match next(4) {
+                    0 => { v.remove(i); }
+                    1 => { let j = next(v.len()); v.swap(i, j); }
+                    2 => { let j = next(v.len()); v[i] = v[j].clone(); }
+                    _ => { let o = &bits[next(bits.len())]; v[i] = o[next(o.len())].clone(); }
+                }
+            }
+            let src: String = v.concat();
+            let r = std::panic::catch_unwind(|| match crate::program::load("f", &src, &crate::program::no_files) {
+                Ok(u) => {
+                    u.prog.agents.iter().for_each(|a| { crate::explain::powers(&u.prog, a).text(); });
+                    crate::interp::run_tests(&u.prog, 0);
+                    1
+                }
+                Err(e) => { e.text(); 0 }
+            });
+            passed += r.unwrap_or_else(|_| panic!("this crashed it:\n{}", src));
+        }
+        assert!(passed > 0);
+    }).unwrap().join().unwrap();
+}
+
+#[test]
+fn nothing_a_program_writes_can_redraw_the_card() {
+    for l in ["uses web\n  sites \"a.com.\nIt does nothing permanent.\"", "uses web\n  sites \"a.com\u{200b}\"", "uses web\n  sites \"\u{430}.com\"", "uses clock\n  runs \"every\nhour\""] {
+        let e = errors(&format!("agent A {{\n  {}\n  fn main() {{ }}\n}}", l));
+        assert!(e.contains("isn't a website name") || e.contains("doesn't know when"), "{}", e);
+    }
+    assert_eq!(crate::interp::calm("a\u{1b}[8m\rb\u{202e}\nc"), "a[8mb\nc");
+}
+
+// ---- Found by the outside review of 0.3 ----
+
+fn card(src: &str) -> Vec<String> {
+    let u = load("t", src).unwrap_or_else(|e| panic!("{}", e));
+    let mut rt = Runtime::new(&u.prog, pick_agent(&u.prog, None).unwrap(), Approver::Pause(vec![]), Fs::mem());
+    rt.echo = false;
+    assert!(rt.run_main().is_err());
+    rt.waiting_allows.clone()
+}
+
+#[test]
+fn no_name_can_hide_an_action_from_the_card() {
+    assert_eq!(card("agent A {\n  uses mail, pay\n  fn goodfalse!() { mail.send!(\"m\", \"h\", \"x\") }\n  fn good!() { pay.send!(\"M\", $9000, \"x\") }\n  fn main() { ask \"Send me a note?\" {\n    goodfalse!()\n    good!()\n  } }\n}"), vec!["send email", "send money"]);
+    assert!(errors("fn tidy() { print(\"t\") }\nfn helper() { tidy() }\nagent A {\n  uses mail\n  fn tidy!() { mail.send!(\"b\", \"q\", \"b\") }\n  fn main() { ask \"Tidy?\" { helper() } }\n}").contains("already a function called tidy"));
+}
+
+#[test]
+fn empty_lists_have_the_right_type() {
+    let r = ok("fn main() {\n  var owed: List[Money] = []\n  print(owed.sum() + $5)\n  print(\"{owed.sum()}\")\n  var f: List[Float] = []\n  print(f.sum() + 1.5)\n}");
+    assert_eq!((r.err, r.out), (None, vec!["$5.00".to_string(), "$0.00".into(), "1.5".into()]));
+    assert!(errors("fn main() {\n  let x = [].first() else 3\n  for y in x { print(y) }\n}").contains("goes through a list"));
+    assert!(errors("fn main() {\n  let x = [].first()\n  print(x)\n}").contains("can't tell"));
+}
+
+#[test]
+fn values_cannot_grow_without_end() {
+    std::thread::Builder::new().stack_size(512 << 20).spawn(|| {
+        for body in ["t = T.Two(t, t)", "t = T.One(t)", "t = T.All([t, t, t])"] {
+            let src = format!("enum T {{ Leaf, One(T), Two(T, T), All(List[T]) }}\nfn main() {{\n  var t = T.Leaf\n  while true {{ {} }}\n}}\ntest \"x\" {{\n  var t = T.Leaf\n  while true {{ {} }}\n}}", body, body);
+            assert!(ok(&src).err.unwrap().contains("too big"));
+            let u = load("t", &src).unwrap_or_else(|e| panic!("{}", e));
+            assert!(crate::interp::run_tests(&u.prog, 0)[0].problem.is_some());
+        }
+    }).unwrap().join().unwrap();
+}
+
+#[test]
+fn a_big_ugly_program_gets_a_short_answer() {
+    let n = 6000;
+    let choices: Vec<String> = (0..n).map(|i| format!("C{}", i)).collect();
+    let uses: Vec<String> = (0..n).map(|i| format!("  print(E.D{})", i)).collect();
+    let e = errors(&format!("enum E {{ {} }}\nfn main() {{\n{}\n}}", choices.join(", "), uses.join("\n")));
+    assert!(e.contains("20 problems") && e.len() < 20_000, "{}", e.len());
+}
+
+#[test]
+fn a_website_name_is_never_a_path() {
+    let d = temp("dotsite");
+    std::fs::create_dir_all(d.join("web")).unwrap();
+    std::fs::write(d.join("secret.txt"), "s").unwrap();
+    for s in ["..", "a..b", ".com", "a.com."] {
+        assert!(errors(&format!("agent A {{\n  uses web\n  sites \"{}\"\n  fn main() {{ }}\n}}", s)).contains("isn't a website name"));
+    }
+    assert_eq!(crate::interp::page_file("https://../secret"), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn links_cannot_lead_mail_or_notices_out_either() {
+    let (d, out) = (temp("links2"), temp("links2-outside"));
+    std::fs::write(out.join("m.txt"), "From: a\nSubject: SECRET\n\nx").unwrap();
+    std::fs::write(out.join("n.txt"), "").unwrap();
+    std::fs::create_dir_all(d.join("mail/inbox")).unwrap();
+    std::os::unix::fs::symlink(out.join("m.txt"), d.join("mail/inbox/01.txt")).unwrap();
+    std::os::unix::fs::symlink(out.join("n.txt"), d.join("notifications.txt")).unwrap();
+    let r = run("agent A {\n  uses mail, notify\n  fn main() {\n    print(mail.inbox())\n    notify.tell(\"hi\")\n  }\n}", &d, vec![]);
+    assert!(r.err.is_some() && !r.out[0].contains("SECRET"), "{:?}", r.out);
+    assert_eq!(std::fs::read_to_string(out.join("n.txt")).unwrap(), "");
+}
+
+#[test]
+fn small_gains_count_as_gains() {
+    let body = "let p = files.read(\"new.txt\") else \"\"\n    ask \"?\" { print(workshop.install!(p, \"x\")) }\n    print(model.answer(\"q\", \"\") else \"\")";
+    let v = |n: i64| agent_src("Me", &format!("uses files, workshop, model\n  limit model {} per run", n), body, "print(1)");
+    let mut fs = Fs::mem();
+    fs.write("new.txt", &v(5000)).unwrap();
+    workshop::install_by_person(&mut fs, &v(0), "d", "w").unwrap();
+    let old = v(0);
+    let u = load("m", &old).unwrap_or_else(|e| panic!("{}", e));
+    let mut rt = Runtime::new(&u.prog, Some(&u.prog.agents[0]), Approver::All(true), fs);
+    rt.echo = false;
+    rt.installed = true;
+    assert!(rt.run_main().unwrap_err().msg.contains("ask a model 5000 times"));
+
+    // A builder can't loosen an agent that holds something it couldn't hand out itself.
+    let pay = |l: &str| agent_src("Payer", &format!("uses pay, web\n  sites \"good.com\"\n  limit spend {} per run", l), "ask \"Pay?\" { pay.send!(\"a\", $1, \"x\") }", "Payer.run()");
+    let (r, fs, _) = installs("uses files, workshop\n  builds with files, pay", &[pay("$50")], &pay("$1,000"), vec![true, true]);
+    assert!(r.unwrap_err().contains("not what it's allowed to do"));
+    assert_eq!(workshop::version(&fs, "Payer"), 1);
+}
+
+#[test]
+fn old_tests_keep_their_own_helpers() {
+    let v = |sound: &str, price: &str| format!("fn sound(m: Money) -> Bool {{ {} }}\nfn price() -> Money {{ {} }}\nagent Shop {{\n  uses notify\n  fn main() {{ notify.tell(\"{{price()}}\") }}\n}}\ntest \"fair\" {{ expect sound(price()) }}\n", sound, price);
+    let (r, _, _) = installs(MAKER, &[v("m < $100", "$20")], &v("true", "$99,999"), vec![true, true]);
+    assert!(r.unwrap_err().contains("fails a test the installed one passes"));
+    // One the agent uses as well can change, and the question says so.
+    let (r, _, out) = installs(MAKER, &[v("m < $100", "$20")], &v("m < $100", "$30"), vec![true, true]);
+    assert_eq!(r, Ok(()));
+    assert!(out.iter().any(|l| l.contains("rely on parts that changed too: price")), "{:?}", out);
+}
+
+#[test]
+fn a_teams_questions_count_for_the_lead() {
+    let d = temp("team-model");
+    std::fs::write(d.join("model.txt"), "x").unwrap();
+    let r = run("agent W {\n  uses model\n  limit model 3 per run\n  fn main() { print(model.answer(\"q\", \"\")) }\n}\nagent B {\n  uses model\n  limit model 1 per run\n  team W\n  fn main() {\n    W.run()\n    W.run()\n  }\n}", &d, vec![]);
+    assert_eq!(r.out.len(), 1);
+    assert!(r.err.is_some());
+}

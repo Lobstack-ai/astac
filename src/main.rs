@@ -6,46 +6,40 @@
 mod ast;
 mod check;
 mod diag;
+mod explain;
 mod interp;
+mod json;
 mod lexer;
 mod parser;
+mod program;
 mod vfs;
 
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use diag::{Diag, Sources};
-use interp::{Approver, Receipt, Runtime};
+use interp::{run_tests, workshop, Approver, Receipt, Runtime};
+use program::Unit;
+use vfs::Fs;
 
-pub const PRELUDE: &str = include_str!("prelude.astac");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub struct Loaded {
-    pub sources: Sources,
-    pub system: ast::Program,
-    pub prog: ast::Program,
+/// Imports are read from beside the file, and never from outside that folder.
+fn beside(file: &str) -> impl Fn(&str) -> Result<String, String> {
+    let dir = Path::new(file).parent().map(|p| if p.as_os_str().is_empty() { PathBuf::from(".") } else { p.to_path_buf() }).unwrap_or(PathBuf::from("."));
+    move |p: &str| {
+        let fs = Fs::Disk(dir.clone());
+        fs.real(p).ok_or(format!("\"{}\" leads outside this folder.", p))?;
+        fs.read(p).map_err(|e| format!("Couldn't open \"{}\": {}.", p, e.to_string().to_lowercase()))
+    }
 }
 
 /// Parse and check. On failure, returns the problems already written out.
-pub fn load(name: &str, src: &str) -> Result<Loaded, String> {
-    let sources = Sources { files: vec![("<LobstackOS>".into(), PRELUDE.into()), (name.into(), src.into())] };
-    let system = parser::parse(PRELUDE, 0).map_err(|d| sources.render(&d, "error"))?;
-    let prog = parser::parse(src, 1).map_err(|d| sources.render(&d, "error"))?;
-    let mut c = check::Checker::new();
-    let errs = c.check(&system, &prog);
-    if !errs.is_empty() {
-        let mut out = String::new();
-        for d in &errs {
-            out.push_str(&sources.render(d, "error"));
-            out.push('\n');
-        }
-        out.push_str(&format!("{} problem{} found. Nothing ran.\n", errs.len(), if errs.len() == 1 { "" } else { "s" }));
-        return Err(out);
-    }
-    Ok(Loaded { sources, system, prog })
+pub fn load(name: &str, src: &str) -> Result<Unit, String> {
+    program::load(name, src, &beside(name)).map_err(|r| r.text())
 }
 
 pub fn pick_agent<'p>(prog: &'p ast::Program, want: Option<&str>) -> Result<Option<&'p ast::AgentDecl>, String> {
@@ -55,17 +49,16 @@ pub fn pick_agent<'p>(prog: &'p ast::Program, want: Option<&str>) -> Result<Opti
                 prog.agents.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "))
         });
     }
-    match prog.agents.len() {
-        0 => {
+    match explain::lead(prog) {
+        Ok(None) => {
             if prog.fns.iter().any(|f| f.name == "main") {
                 Ok(None)
             } else {
                 Err("This file has no agent and no fn main(), so there's nothing to run.\n".into())
             }
         }
-        1 => Ok(Some(&prog.agents[0])),
-        _ => Err(format!("This file has more than one agent. Pick one with --agent: {}.\n",
-            prog.agents.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "))),
+        Ok(Some(a)) => Ok(Some(a)),
+        Err(names) => Err(format!("This file has more than one agent. Pick one with --agent: {}.\n", names)),
     }
 }
 
@@ -77,7 +70,8 @@ fn print_receipts(rs: &[Receipt]) {
     let aw = rs.iter().map(|r| r.action.len()).max().unwrap_or(0);
     let dw = rs.iter().map(|r| r.detail.chars().count()).max().unwrap_or(0).min(56);
     for r in rs {
-        let mut d: String = r.detail.chars().take(56).collect();
+        let detail = interp::calm(&r.detail).replace(['\n', '\t'], " ");
+        let mut d: String = detail.chars().take(56).collect();
         if r.detail.chars().count() > 56 {
             d.pop();
             d.push('…');
@@ -87,130 +81,334 @@ fn print_receipts(rs: &[Receipt]) {
 }
 
 fn receipts_json(rs: &[Receipt]) -> String {
-    let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
     let items: Vec<String> = rs
         .iter()
-        .map(|r| format!("  {{\"time\": \"{}\", \"who\": \"{}\", \"action\": \"{}\", \"detail\": \"{}\", \"status\": \"{}\"}}",
-            esc(&r.time), esc(&r.who), esc(&r.action), esc(&r.detail), r.status.label()))
+        .map(|r| format!("  {{\"time\": {}, \"who\": {}, \"action\": {}, \"detail\": {}, \"status\": {}}}",
+            json::q(&r.time), json::q(&r.who), json::q(&r.action), json::q(&r.detail), json::q(r.status.label())))
         .collect();
     format!("[\n{}\n]\n", items.join(",\n"))
 }
 
 const HELP: &str = "Astac, the language of LobstackOS
 
-Usage:
-  astac run <file.astac> [options]   Check the program, then run it
-  astac check <file.astac>           Only check it
-  astac version
+Write
+  astac new <Name>               Start a new agent, with a test
+  astac check <file>             Check it without running it
+  astac test <file>…             Run its tests, on made-up files
+  astac explain <file>           Say in plain words what it can do
+  astac guide                    The whole language on one page, for a person or a model
 
-Options for run:
-  --agent <Name>      Which agent to start, if the file has more than one
-  --folder <dir>      The only folder the program may touch (default: here)
-  --yes / --no        Answer every ask with yes or no, for scripted runs
-  --receipts <file>   Also save the receipts as JSON
+Run
+  astac run <file>               Check it, then run it
+  astac start <Name>             Run an installed agent
+
+Install
+  astac install <file>           Install an agent in this folder, or change it
+  astac agents                   What's installed
+  astac history <Name>           Every version, who made it and why
+  astac restore <Name> <n>       Go back to version n
+
+Options
+  --folder <dir>        The only folder the program may touch (default: here)
+  --agent <Name>        Which agent to start, if the file has more than one
+  --give name=value     Something the agent needs to start. Repeat it for more
+  --model <command>     A command that answers for the model: the question goes
+                        in on standard input, the answer comes out
+  --yes / --no          Answer every ask with yes or no, for scripted runs
+  --receipts <file>     Also save the receipts as JSON
+  --why <text>          Why you're installing this version
+  --json                Print check, test and explain as JSON, for other tools
 ";
 
+struct Opts {
+    words: Vec<String>,
+    agent: Option<String>,
+    folder: PathBuf,
+    give: Vec<(String, String)>,
+    model: Option<String>,
+    answer: Option<bool>,
+    receipts: Option<String>,
+    why: Option<String>,
+    json: bool,
+}
+
+fn options(args: &[String]) -> Result<Opts, String> {
+    let mut o = Opts { words: vec![], agent: None, folder: PathBuf::from("."), give: vec![], model: None, answer: None, receipts: None, why: None, json: false };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut val = || it.next().cloned().ok_or(format!("{} needs something after it.", a));
+        match a.as_str() {
+            "--agent" => o.agent = Some(val()?),
+            "--folder" => o.folder = PathBuf::from(val()?),
+            "--receipts" => o.receipts = Some(val()?),
+            "--model" => o.model = Some(val()?),
+            "--why" => o.why = Some(val()?),
+            "--give" => {
+                let v = val()?;
+                let (k, x) = v.split_once('=').ok_or("--give looks like this: --give question=\"What changed?\"")?;
+                o.give.push((k.into(), x.into()));
+            }
+            "--yes" => o.answer = Some(true),
+            "--no" => o.answer = Some(false),
+            "--json" => o.json = true,
+            _ if a.starts_with("--") => return Err(format!("Unknown option {}.", a)),
+            _ => o.words.push(a.clone()),
+        }
+    }
+    Ok(o)
+}
+
 fn main() -> ExitCode {
+    // A program is walked as a tree, so deep ones need a deep stack. Limits
+    // inside Astac stop a program well before this runs out.
+    std::thread::Builder::new().stack_size(512 << 20).spawn(go).expect("a thread").join().unwrap_or(ExitCode::FAILURE)
+}
+
+fn go() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some(cmd) = args.first() else {
-        print!("{}", HELP);
-        return ExitCode::SUCCESS;
+    let cmd = args.first().map(|s| s.as_str()).unwrap_or("help");
+    let o = match options(args.get(1..).unwrap_or(&[])) {
+        Ok(o) => o,
+        Err(m) => {
+            eprintln!("{}\n\n{}", m, HELP);
+            return ExitCode::from(2);
+        }
     };
-    match cmd.as_str() {
+    let r = match cmd {
         "version" | "--version" | "-V" => {
             println!("astac {}", VERSION);
-            return ExitCode::SUCCESS;
+            Ok(())
         }
         "help" | "--help" | "-h" => {
             print!("{}", HELP);
-            return ExitCode::SUCCESS;
+            Ok(())
         }
-        "run" | "check" => {}
-        other => {
-            eprintln!("astac doesn't know the command '{}'.\n\n{}", other, HELP);
-            return ExitCode::from(2);
+        "guide" => {
+            print!("{}", program::GUIDE);
+            Ok(())
         }
-    }
-    let mut file = None;
-    let mut agent = None;
-    let mut folder = PathBuf::from(".");
-    let mut approver = Approver::Person;
-    let mut receipts_out = None;
-    let mut i = 1;
-    while i < args.len() {
-        let a = args[i].as_str();
-        let mut val = || {
-            i += 1;
-            args.get(i).cloned()
-        };
-        match a {
-            "--agent" => agent = val(),
-            "--folder" => folder = val().map(PathBuf::from).unwrap_or(folder),
-            "--receipts" => receipts_out = val(),
-            "--yes" => approver = Approver::All(true),
-            "--no" => approver = Approver::All(false),
-            _ if a.starts_with("--") => {
-                eprintln!("Unknown option {}.\n\n{}", a, HELP);
-                return ExitCode::from(2);
+        "new" => new(&o),
+        "check" => check_cmd(&o),
+        "test" => test(&o),
+        "explain" => explain_cmd(&o),
+        "run" => run(&o),
+        "start" => start(&o),
+        "install" => install(&o),
+        "agents" => {
+            let fs = Fs::Disk(o.folder.clone());
+            let all = workshop::installed(&fs);
+            if all.is_empty() {
+                println!("No agents are installed in {}.", o.folder.display());
             }
-            _ => file = Some(a.to_string()),
+            for n in all {
+                println!("{}  version {}", n, workshop::version(&fs, &n));
+            }
+            Ok(())
         }
-        i += 1;
+        "history" => history(&o),
+        "restore" => restore(&o),
+        other => Err((2, format!("astac doesn't know the command '{}'.\n\n{}", other, HELP))),
+    };
+    match r {
+        Ok(()) => ExitCode::SUCCESS,
+        Err((code, m)) => {
+            eprint!("{}{}", m, if m.is_empty() || m.ends_with('\n') { "" } else { "\n" });
+            ExitCode::from(code)
+        }
     }
-    let Some(file) = file else {
-        eprintln!("Which file? For example: astac {} hello.astac", cmd);
-        return ExitCode::from(2);
-    };
-    let src = match std::fs::read_to_string(&file) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("Couldn't open {}: {}.", file, e.to_string().to_lowercase());
-            return ExitCode::from(2);
+}
+
+type Out = Result<(), (u8, String)>;
+
+fn read(file: &str) -> Result<String, (u8, String)> {
+    std::fs::read_to_string(file).map_err(|e| (2, format!("Couldn't open {}: {}.", file, e.to_string().to_lowercase())))
+}
+
+fn the_file(o: &Opts, cmd: &str) -> Result<(String, String), (u8, String)> {
+    let f = o.words.first().ok_or((2, format!("Which file? For example: astac {} hello.astac", cmd)))?;
+    Ok((f.clone(), read(f)?))
+}
+
+fn the_name(o: &Opts, cmd: &str) -> Result<String, (u8, String)> {
+    let n = o.words.first().ok_or((2, format!("Which agent? For example: astac {} Ledger", cmd)))?;
+    let all = workshop::installed(&Fs::Disk(o.folder.clone()));
+    if all.contains(n) { Ok(n.clone()) } else { Err((1, format!("There's no agent called {} in {}.", n, o.folder.display()))) }
+}
+
+fn check_cmd(o: &Opts) -> Out {
+    let (file, src) = the_file(o, "check")?;
+    match program::load(&file, &src, &beside(&file)) {
+        Ok(_) => {
+            println!("{}", if o.json { "{\"ok\":true,\"problems\":[]}".into() } else { format!("{} looks good.", file) });
+            Ok(())
         }
-    };
-    let loaded = match load(&file, &src) {
-        Ok(l) => l,
-        Err(msg) => {
-            eprint!("{}", msg);
-            return ExitCode::FAILURE;
+        Err(r) if o.json => {
+            println!("{{\"ok\":false,\"problems\":[{}]}}", r.problems.iter().map(|d| d.json(&r.sources)).collect::<Vec<_>>().join(","));
+            Err((1, String::new()))
         }
-    };
-    let target = match pick_agent(&loaded.prog, agent.as_deref()) {
-        Ok(t) => t,
-        Err(m) => {
-            eprint!("{}", m);
-            return ExitCode::FAILURE;
-        }
-    };
-    if cmd == "check" {
-        println!("{} looks good.", file);
-        return ExitCode::SUCCESS;
+        Err(r) => Err((1, r.text())),
     }
-    if !folder.is_dir() {
-        eprintln!("The folder {} doesn't exist.", folder.display());
-        return ExitCode::from(2);
+}
+
+fn test(o: &Opts) -> Out {
+    if o.words.is_empty() {
+        return Err((2, "Which file? For example: astac test ledger.astac".into()));
+    }
+    let (mut passed, mut failed, mut items) = (0, 0, vec![]);
+    for file in &o.words {
+        let src = read(file)?;
+        let u = load(file, &src).map_err(|m| (1, m))?;
+        if !o.json {
+            println!("{}", file);
+        }
+        for r in run_tests(&u.prog, 0) {
+            let ok = r.problem.is_none();
+            if ok { passed += 1 } else { failed += 1 }
+            if o.json {
+                items.push(format!("{{\"file\":{},\"name\":{},\"ok\":{},\"problem\":{}}}", json::q(file), json::q(&r.name), ok, r.problem.map(|d| d.json(&u.sources)).unwrap_or("null".into())));
+            } else {
+                println!("  {} {}", if ok { "ok    " } else { "FAILED" }, r.name);
+                if let Some(d) = r.problem {
+                    println!("\n{}", render_runtime(&u.sources, &d));
+                }
+            }
+        }
+    }
+    if o.json {
+        println!("{{\"passed\":{},\"failed\":{},\"tests\":[{}]}}", passed, failed, items.join(","));
+    } else {
+        println!("\n{} passed, {} failed.", passed, failed);
+    }
+    if failed > 0 { Err((1, String::new())) } else { Ok(()) }
+}
+
+fn explain_cmd(o: &Opts) -> Out {
+    let (file, src) = the_file(o, "explain")?;
+    let u = load(&file, &src).map_err(|m| (1, m))?;
+    let Some(a) = pick_agent(&u.prog, o.agent.as_deref()).map_err(|m| (1, m))? else {
+        return Err((1, "This file has no agent. A plain program can only do what its main says it uses.".into()));
+    };
+    let p = explain::powers(&u.prog, a);
+    print!("{}", if o.json { p.json() + "\n" } else { p.text() });
+    Ok(())
+}
+
+fn new(o: &Opts) -> Out {
+    let name = o.words.first().ok_or((2, "What's it called? For example: astac new Digest".to_string()))?;
+    if !name.starts_with(|c: char| c.is_uppercase()) || !name.chars().all(|c| c.is_alphanumeric()) {
+        return Err((2, "An agent's name is one word that starts with a capital letter, like Digest.".into()));
+    }
+    let file = format!("{}.astac", name.to_lowercase());
+    if Path::new(&file).exists() {
+        return Err((1, format!("{} already exists, so nothing was changed.", file)));
+    }
+    std::fs::write(&file, include_str!("new.astac").replace("NewAgent", name)).map_err(|e| (1, format!("Couldn't make {}: {}.", file, e)))?;
+    println!("Made {}. Try: astac test {}", file, file);
+    Ok(())
+}
+
+fn run(o: &Opts) -> Out {
+    let (file, src) = the_file(o, "run")?;
+    let u = load(&file, &src).map_err(|m| (1, m))?;
+    go_run(o, &u, false)
+}
+
+fn start(o: &Opts) -> Out {
+    let name = the_name(o, "start")?;
+    let fs = Fs::Disk(o.folder.clone());
+    let src = workshop::program_of(&fs, &name, workshop::version(&fs, &name)).ok_or((1, "That program can't be read.".to_string()))?;
+    let u = program::load(&name, &src, &program::no_files).map_err(|r| (1, r.text()))?;
+    go_run(o, &u, true)
+}
+
+fn go_run(o: &Opts, u: &Unit, installed: bool) -> Out {
+    let target = pick_agent(&u.prog, o.agent.as_deref()).map_err(|m| (1, m))?;
+    if !o.folder.is_dir() {
+        return Err((2, format!("The folder {} doesn't exist.", o.folder.display())));
     }
     if let Some(a) = target {
         let uses = if a.uses.is_empty() { "nothing outside itself".to_string() } else { a.uses.iter().map(|u| u.0.as_str()).collect::<Vec<_>>().join(", ") };
         let limit = a.spend_limit.map(|l| format!(" · limit {} per run", interp::money(l.0))).unwrap_or_default();
-        println!("▸ {} · can use {}{} · folder {}\n", a.name, uses, limit, folder.display());
+        println!("▸ {} · can use {}{} · folder {}\n", a.name, uses, limit, o.folder.display());
     }
-    let mut rt = Runtime::new(&loaded.prog, target, approver, folder);
-    let result = rt.run_main();
+    let approver = o.answer.map(Approver::All).unwrap_or(Approver::Person);
+    let mut rt = Runtime::new(&u.prog, target, approver, o.folder.clone());
+    rt.installed = installed;
+    rt.model_command = o.model.clone();
+    let args = rt.give(&o.give).map_err(|m| (2, m))?;
+    let result = rt.run_with(args);
+    if let Ok(v) = &result {
+        if *v != interp::Val::Nothing {
+            println!("{}", interp::calm(&v.to_string()));
+        }
+    }
     print_receipts(&rt.receipts);
-    if let Some(p) = receipts_out {
-        if let Err(e) = std::fs::write(&p, receipts_json(&rt.receipts)) {
+    if let Some(p) = &o.receipts {
+        if let Err(e) = std::fs::write(p, receipts_json(&rt.receipts)) {
             eprintln!("Couldn't save the receipts to {}: {}.", p, e);
         }
     }
-    let _ = &loaded.system;
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(d) => {
-            eprint!("\n{}", render_runtime(&loaded.sources, &d));
-            ExitCode::FAILURE
+    if let (true, Some(a)) = (installed, target) {
+        let rs = std::mem::take(&mut rt.receipts);
+        if let Err(e) = workshop::remember_run(&mut rt.fs, &a.name, &interp::now_utc().0, &rs) {
+            eprintln!("Couldn't keep the receipts: {}.", e);
         }
     }
+    result.map(|_| ()).map_err(|d| (1, format!("\n{}", render_runtime(&u.sources, &d))))
+}
+
+fn yes(o: &Opts, q: &str) -> bool {
+    o.answer.unwrap_or_else(|| {
+        use std::io::{BufRead, Write};
+        print!("{} [y/N] ", q);
+        let _ = std::io::stdout().flush();
+        let mut l = String::new();
+        let _ = std::io::stdin().lock().read_line(&mut l);
+        matches!(l.trim().to_lowercase().as_str(), "y" | "yes")
+    })
+}
+
+fn install(o: &Opts) -> Out {
+    let (file, src) = the_file(o, "install")?;
+    let whole = program::bundle(&file, &src, &beside(&file)).map_err(|r| (1, r.text()))?;
+    put_in(o, &whole, o.why.as_deref().unwrap_or("Installed by hand"))
+}
+
+fn put_in(o: &Opts, src: &str, why: &str) -> Out {
+    if !o.folder.is_dir() {
+        return Err((2, format!("The folder {} doesn't exist.", o.folder.display())));
+    }
+    let mut fs = Fs::Disk(o.folder.clone());
+    let c = workshop::consider(&fs, src, 0).map_err(|m| (1, format!("This can't be installed. {}", m)))?;
+    print!("{}", c.now.text());
+    if c.old.is_some() {
+        println!("  New since the installed version: {}.", if c.more.is_empty() { "nothing it can do".into() } else { c.more.join("; ") });
+    }
+    if !yes(o, &format!("\nInstall {}?", c.now.name)) {
+        println!("Nothing was installed.");
+        return Ok(());
+    }
+    let (n, v) = workshop::install_by_person(&mut fs, src, &interp::now_utc().0, why).map_err(|m| (1, m))?;
+    println!("Installed {} version {}. Start it with: astac start {}", n, v, n);
+    Ok(())
+}
+
+fn history(o: &Opts) -> Out {
+    let name = the_name(o, "history")?;
+    let fs = Fs::Disk(o.folder.clone());
+    let now = format!("v{}", workshop::version(&fs, &name));
+    for h in workshop::history(&fs, &name) {
+        let g = |i: usize| h.get(i).cloned().unwrap_or_default();
+        println!("{:<4} {}  {:<10} {}{}", g(0), g(1), g(2), g(3), if g(0) == now { "  (now)" } else { "" });
+    }
+    Ok(())
+}
+
+fn restore(o: &Opts) -> Out {
+    let name = the_name(o, "restore")?;
+    let v: usize = o.words.get(1).and_then(|s| s.trim_start_matches('v').parse().ok()).ok_or((2, format!("Which version? See: astac history {}", name)))?;
+    let src = workshop::program_of(&Fs::Disk(o.folder.clone()), &name, v).ok_or((1, format!("{} has no version {}.", name, v)))?;
+    put_in(o, &src, &format!("Went back to version {}", v))
 }
 
 fn render_runtime(s: &Sources, d: &Diag) -> String {

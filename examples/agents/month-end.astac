@@ -1,0 +1,52 @@
+// MonthEnd adds up what was spent with each vendor and writes one summary.
+
+type Line {
+  vendor: Text
+  total: Money
+}
+
+agent MonthEnd {
+  uses files, clock
+
+  fn main() -> Money {
+    var by_vendor = Map[Text, Money]
+    for f in files.list("invoices") {
+      let lines = files.read("invoices/{f}").lines()
+      if lines.len() < 2 {
+        continue
+      }
+      let vendor = lines[0].trim()
+      let amount = parse_money(lines[1]) else $0
+      let so_far = by_vendor.get(vendor) else $0
+      by_vendor.set(vendor, so_far + amount)
+    }
+
+    var rows: List[Line] = []
+    for v in by_vendor.names() {
+      rows.push(Line { vendor: v, total: by_vendor.get(v) else $0 })
+    }
+    var report = "Spending by vendor\n"
+    for r in rows.sort_by("total").reverse() {
+      report += "{r.vendor}: {r.total}\n"
+    }
+    let all = by_vendor.values().sum()
+    report += "All: {all}\n"
+    files.save("reports/{clock.today()}.txt", report)
+    all
+  }
+}
+
+test "adds up each vendor, biggest first" {
+  trial.file("invoices/1.txt", "Figma\n$45.00")
+  trial.file("invoices/2.txt", "Fly.io\n$240.00")
+  trial.file("invoices/3.txt", "Figma\n$45.00")
+  trial.today("2026-12-31")
+  expect MonthEnd.run() == $330
+  expect trial.read("reports/2026-12-31.txt") == "Spending by vendor\nFly.io: $240.00\nFigma: $90.00\nAll: $330.00\n"
+}
+
+test "skips a file that isn't an invoice" {
+  trial.file("invoices/note.txt", "remember milk")
+  trial.file("invoices/a.txt", "Figma\nsoon")
+  expect MonthEnd.run() == $0
+}

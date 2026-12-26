@@ -1,0 +1,11 @@
+// Refused: the match doesn't say what to do with a late invoice.
+enum State { Paid, Due(Money), Late(Int) }
+fn say(s: State) -> Text {
+  match s {
+    Paid { "Paid" }
+    Due(amount) { "{amount} to pay" }
+  }
+}
+fn main() {
+  print(say(State.Late(3)))
+}

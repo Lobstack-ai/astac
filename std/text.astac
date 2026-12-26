@@ -1,0 +1,47 @@
+// import "astac/text": pulling things out of text.
+
+// What follows a label on its own line: field("Total: $45", "Total") is "$45".
+fn field(text: Text, label: Text) -> Text {
+  for line in text.lines() {
+    let clean = line.trim()
+    if clean.lower().starts_with("{label.lower()}:") {
+      return clean.split(":").reverse().take(clean.split(":").len() - 1).reverse().join(":").trim()
+    }
+  }
+  ""
+}
+
+// The words between two others, or nothing if they aren't both there.
+fn between(text: Text, start: Text, end: Text) -> Text {
+  if start.is_empty() or end.is_empty() or not text.contains(start) {
+    return ""
+  }
+  let parts = text.split(start)
+  let after = parts.reverse().take(parts.len() - 1).reverse().join(start)
+  if not after.contains(end) {
+    return ""
+  }
+  after.split(end).first() else ""
+}
+
+// The program in a model's answer, whether or not it wrapped it in ```.
+fn code_in(answer: Text) -> Text {
+  if not answer.contains("```") {
+    return answer.trim()
+  }
+  let block = between(answer, "```", "```")
+  let lines = block.split("\n")
+  // The first line only names the language.
+  lines.reverse().take(lines.len() - 1).reverse().join("\n").trim()
+}
+
+// The lines that aren't empty, without the spaces around them.
+fn real_lines(text: Text) -> List[Text] {
+  var out: List[Text] = []
+  for line in text.lines() {
+    if not line.trim().is_empty() {
+      out.push(line.trim())
+    }
+  }
+  out
+}

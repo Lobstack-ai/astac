@@ -12,6 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::rc::Rc;
 
 use crate::ast::*;
 use crate::diag::{Diag, Span};
@@ -26,6 +27,8 @@ pub enum Ty {
     Nothing,
     List(Box<Ty>),
     Record(String),
+    Enum(String),
+    Map(Box<Ty>, Box<Ty>),
     /// Only for the items of an empty list, until we learn what goes in it.
     Unknown,
 }
@@ -40,7 +43,8 @@ impl fmt::Display for Ty {
             Ty::Money => write!(f, "Money"),
             Ty::Nothing => write!(f, "Nothing"),
             Ty::List(t) => write!(f, "List[{}]", t),
-            Ty::Record(n) => write!(f, "{}", n),
+            Ty::Record(n) | Ty::Enum(n) => write!(f, "{}", n),
+            Ty::Map(k, v) => write!(f, "Map[{}, {}]", k, v),
             Ty::Unknown => write!(f, "?"),
         }
     }
@@ -50,7 +54,27 @@ pub fn fits(want: &Ty, got: &Ty) -> bool {
     match (want, got) {
         (Ty::Unknown, _) | (_, Ty::Unknown) => true,
         (Ty::List(a), Ty::List(b)) => fits(a, b),
+        (Ty::Map(a, b), Ty::Map(c, d)) => fits(a, c) && fits(b, d),
         _ => want == got,
+    }
+}
+
+/// Two types that fit, joined into the one that says more: List[?] and List[Int] make List[Int].
+fn join(a: Ty, b: Ty) -> Ty {
+    match (a, b) {
+        (Ty::Unknown, t) | (t, Ty::Unknown) => t,
+        (Ty::List(a), Ty::List(b)) => Ty::List(Box::new(join(*a, *b))),
+        (Ty::Map(a, b), Ty::Map(c, d)) => Ty::Map(Box::new(join(*a, *c)), Box::new(join(*b, *d))),
+        (a, _) => a,
+    }
+}
+
+fn has_unknown(t: &Ty) -> bool {
+    match t {
+        Ty::Unknown => true,
+        Ty::List(t) => has_unknown(t),
+        Ty::Map(k, v) => has_unknown(k) || has_unknown(v),
+        _ => false,
     }
 }
 
@@ -63,13 +87,15 @@ pub struct Sig {
 }
 
 pub struct Checker {
-    pub types: HashMap<String, Vec<(String, Ty)>>,
+    pub types: HashMap<String, Rc<Vec<(String, Ty)>>>,
+    pub enums: HashMap<String, Rc<Vec<(String, Vec<Ty>)>>>,
     pub caps: HashMap<String, HashMap<String, Sig>>,
     pub fns: HashMap<String, Sig>,
     /// agent name -> its functions
     pub agent_fns: HashMap<String, HashMap<String, Sig>>,
     pub agent_uses: HashMap<String, Vec<String>>,
     pub agent_sites: HashMap<String, Vec<String>>,
+    pub agent_team: HashMap<String, Vec<String>>,
     errors: Vec<Diag>,
 }
 
@@ -79,6 +105,8 @@ struct Ctx {
     uses: HashSet<String>,
     irreversible: bool,
     asks: usize,
+    loops: usize,
+    test: bool,
     ret: Ty,
     scopes: Vec<HashMap<String, (Ty, bool)>>,
 }
@@ -108,6 +136,7 @@ fn plain_action(cap: &str, op: &str) -> String {
         ("calendar", "invite") => "Inviting someone".into(),
         ("calendar", "remove") => "Removing an event".into(),
         ("code", "push") => "Pushing code".into(),
+        ("workshop", "install") => "Installing an agent".into(),
         _ => format!("{}.{}", cap, op),
     }
 }
@@ -125,18 +154,22 @@ pub fn when(s: &str) -> Option<String> {
     }
 }
 
+fn plain_site(s: &str) -> bool {
+    s.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') && s.split('.').all(|p| !p.is_empty())
+}
+
 /// The website in an address. Only https addresses count.
 pub fn site_of(url: &str) -> Option<String> {
     let r = url.trim().strip_prefix("https://")?;
     let h = r.split(['/', '?', '#']).next().unwrap_or("").to_lowercase();
-    if h.is_empty() || h.contains(['@', ':', ' ', '\\']) || !h.contains('.') { None } else { Some(h) }
+    if !h.contains('.') || !plain_site(&h) { None } else { Some(h) }
 }
 
 pub fn site_ok(host: &str, sites: &[String]) -> bool {
     sites.iter().any(|s| { let s = s.to_lowercase(); host == s || host.ends_with(&format!(".{}", s)) })
 }
 
-pub const BUILTINS: &[&str] = &["print", "parse_money", "float", "round"];
+pub const BUILTINS: &[&str] = &["print", "parse_money", "parse_int", "float", "round"];
 
 impl Checker {
     pub fn new() -> Self {
@@ -147,13 +180,16 @@ impl Checker {
             agent_fns: HashMap::new(),
             agent_uses: HashMap::new(),
             agent_sites: HashMap::new(),
+            agent_team: HashMap::new(),
+            enums: HashMap::new(),
             errors: Vec::new(),
         }
     }
 
     fn err(&mut self, d: Diag) {
         // One problem per line is plenty; later ones are often the same mistake.
-        if !self.errors.iter().any(|e| e.span.file == d.span.file && e.span.start == d.span.start) {
+        // And nobody reads past the first twenty.
+        if self.errors.len() < 20 && !self.errors.iter().any(|e| e.span.file == d.span.file && e.span.start == d.span.start) {
             self.errors.push(d);
         }
     }
@@ -161,6 +197,13 @@ impl Checker {
     fn resolve(&mut self, t: &TypeExpr) -> Ty {
         match t {
             TypeExpr::List(inner, _) => Ty::List(Box::new(self.resolve(inner))),
+            TypeExpr::Map(k, v, _) => {
+                let kt = self.resolve(k);
+                if !matches!(kt, Ty::Text | Ty::Int | Ty::Unknown) {
+                    self.err(Diag::new(format!("A map looks things up by Text or Int, not {}.", kt), k.span()));
+                }
+                Ty::Map(Box::new(kt), Box::new(self.resolve(v)))
+            }
             TypeExpr::Named(n, s) => match n.as_str() {
                 "Int" => Ty::Int,
                 "Float" => Ty::Float,
@@ -173,9 +216,10 @@ impl Checker {
                     Ty::Text
                 }
                 _ if self.types.contains_key(n) => Ty::Record(n.clone()),
+                _ if self.enums.contains_key(n) => Ty::Enum(n.clone()),
                 _ => {
                     self.err(Diag::new(format!("There's no type called {}.", n), *s)
-                        .help("Built-in types are Int, Float, Text, Bool, Money and List[…]. Declare your own with type Name { … }."));
+                        .help("Built-in types are Int, Float, Text, Bool, Money, List[…] and Map[…]. Declare your own with type Name { … } or enum Name { … }."));
                     Ty::Unknown
                 }
             },
@@ -199,18 +243,38 @@ impl Checker {
                 if self.types.contains_key(&t.name) {
                     self.err(Diag::new(format!("The type {} is already declared.", t.name), t.span));
                 }
-                self.types.insert(t.name.clone(), vec![]);
+                self.types.insert(t.name.clone(), Default::default());
             }
+        }
+        for e in &prog.enums {
+            if self.types.contains_key(&e.name) || self.enums.contains_key(&e.name) {
+                self.err(Diag::new(format!("There's already something called {}.", e.name), e.span));
+            }
+            self.enums.insert(e.name.clone(), Default::default());
+        }
+        for e in &prog.enums {
+            let mut vs: Vec<(String, Vec<Ty>)> = Vec::new();
+            for (n, holds, s) in &e.variants {
+                if vs.iter().any(|(v, _)| v == n) {
+                    self.err(Diag::new(format!("{} already has a choice called {}.", e.name, n), *s));
+                }
+                let tys = holds.iter().map(|t| self.resolve(t)).collect();
+                vs.push((n.clone(), tys));
+            }
+            if vs.is_empty() {
+                self.err(Diag::new(format!("{} needs at least one choice.", e.name), e.span));
+            }
+            self.enums.insert(e.name.clone(), Rc::new(vs));
         }
         for p in [system, prog] {
             for t in &p.types {
                 let fields: Vec<(String, Ty)> = t.fields.iter().map(|f| (f.name.clone(), self.resolve(&f.ty))).collect();
-                self.types.insert(t.name.clone(), fields);
+                self.types.insert(t.name.clone(), Rc::new(fields));
             }
         }
         for c in &prog.caps {
             self.err(Diag::new("Only LobstackOS defines capabilities in this version.", c.span)
-                .help("Use files, mail, pay, web, calendar, code, model or clock. Your own capabilities (connectors) come in a later version."));
+                .help("Use files, mail, pay, web, calendar, code, model, memory, notify, workshop or clock. Your own capabilities (connectors) come in a later version."));
         }
         for c in &system.caps {
             let mut ops = HashMap::new();
@@ -230,8 +294,19 @@ impl Checker {
             self.fns.insert(f.name.clone(), s);
         }
         for a in &prog.agents {
+            if self.agent_fns.contains_key(&a.name) || self.types.contains_key(&a.name) || self.enums.contains_key(&a.name) || self.caps.contains_key(&a.name) {
+                self.err(Diag::new(format!("There's already something called {}.", a.name), a.span));
+            }
+            if ["lobstack", "astac"].iter().any(|n| a.name.to_lowercase().starts_with(n)) || !a.name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                self.err(Diag::new(format!("An agent can't be called {}.", a.name), a.span)
+                    .help("Use plain letters and numbers, and nothing that starts with Lobstack or Astac, so nobody mistakes its questions for the system's."));
+            }
             let uses: Vec<String> = a.uses.iter().map(|(n, _)| n.clone()).collect();
+            self.team_and_builds(a, &uses, prog);
             for (n, s) in &a.uses {
+                if n == "trial" {
+                    self.err(Diag::new("trial is only for tests. An agent can't use it.", *s).help("Use it inside test \"…\" { … }."));
+                }
                 if !self.caps.contains_key(n) {
                     let known = self.known_caps();
                     self.err(Diag::new(format!("There's no capability called {}.", n), *s).help(format!("Available: {}.", known)));
@@ -250,19 +325,27 @@ impl Checker {
                 self.err(Diag::new("This agent lists websites but can't use the web.", a.sites[0].1).help("Add web to its uses line, or remove sites."));
             }
             for (s, sp) in &a.sites {
-                if s.contains('/') || s.contains('*') || s.contains(' ') || !s.contains('.') {
+                // Shown on the install card, so nothing but a plain name gets through.
+                if !s.contains('.') || !plain_site(s) {
                     self.err(Diag::new(format!("\"{}\" isn't a website name.", s), *sp).help("Write just the name, like \"ecb.europa.eu\". It covers everything under that name."));
                 }
             }
             self.agent_sites.insert(a.name.clone(), a.sites.iter().map(|(s, _)| s.clone()).collect());
             if let Some((r, sp)) = &a.runs {
-                if when(r).is_none() {
+                if when(r).is_none() || r.chars().any(|c| c.is_control()) || r.contains("  ") {
                     self.err(Diag::new(format!("Astac doesn't know when \"{}\" is.", r), *sp)
                         .help("Try \"every day at 8:00\", \"every weekday at 8:00\", \"every Friday at 16:00\", \"every hour\" or \"when mail arrives\"."));
                 }
             }
             let mut m = HashMap::new();
             for f in &a.fns {
+                if BUILTINS.contains(&f.name.as_str()) {
+                    self.err(Diag::new(format!("There's already a function called {}.", f.name), f.span));
+                }
+                // A shared function calling this name would mean one thing to the checker and another to the runtime.
+                if self.fns.contains_key(&f.name) && f.name != "main" {
+                    self.err(Diag::new(format!("There's already a function called {} outside {}.", f.name, a.name), f.span).help("Give one of them another name."));
+                }
                 if m.contains_key(&f.name) {
                     self.err(Diag::new(format!("{} already has a function called {}.", a.name, f.name), f.span));
                 }
@@ -298,11 +381,83 @@ impl Checker {
                 self.check_fn(f, Some(a.name.clone()));
             }
         }
+        for t in &prog.tests {
+            let mut ctx = Ctx {
+                agent: None,
+                fn_name: "this test".into(),
+                uses: self.caps.keys().cloned().collect(),
+                irreversible: false,
+                asks: 0,
+                loops: 0,
+                test: true,
+                ret: Ty::Nothing,
+                scopes: vec![HashMap::new()],
+            };
+            self.block(&t.body, &mut ctx);
+        }
         std::mem::take(&mut self.errors)
     }
 
+    /// An agent can only hand work to agents that can touch no more than it can,
+    /// and can only build agents from what its `builds` line says.
+    fn team_and_builds(&mut self, a: &AgentDecl, uses: &[String], prog: &Program) {
+        self.agent_team.insert(a.name.clone(), a.team.iter().map(|t| t.0.clone()).collect());
+        let sites: Vec<String> = a.sites.iter().map(|s| s.0.clone()).collect();
+        for (n, s) in &a.team {
+            let Some(t) = prog.agents.iter().find(|x| x.name == *n) else {
+                self.err(Diag::new(format!("There's no agent called {} in this program.", n), *s).help("Declare it in this file, or import the file it's in."));
+                continue;
+            };
+            for (u, _) in &t.uses {
+                if !uses.contains(u) {
+                    self.err(Diag::new(format!("{} can't be on {}'s team, because it uses {} and {} can't.", n, a.name, u, a.name), *s)
+                        .help(format!("An agent never hands out more than it has. Add {} to {}'s uses line, where people see it before they install it.", u, a.name)));
+                }
+            }
+            for (site, _) in &t.sites {
+                if !site_ok(&site.to_lowercase(), &sites) {
+                    self.err(Diag::new(format!("{} can't be on {}'s team, because it opens {} and {} can't.", n, a.name, site, a.name), *s)
+                        .help(format!("Add \"{}\" to {}'s sites line.", site, a.name)));
+                }
+            }
+            // Does the work ever come back around to this agent?
+            let mut seen: Vec<&str> = vec![];
+            let mut next: Vec<&str> = vec![n];
+            while let Some(x) = next.pop() {
+                if x == a.name {
+                    self.err(Diag::new(format!("{} and {} hand work to each other, so it could go round forever.", a.name, n), *s));
+                    break;
+                }
+                if !seen.contains(&x) {
+                    seen.push(x);
+                    if let Some(d) = prog.agents.iter().find(|d| d.name == x) {
+                        next.extend(d.team.iter().map(|t| t.0.as_str()));
+                    }
+                }
+            }
+        }
+        if let Some((_, s)) = a.builds.first() {
+            if !uses.iter().any(|u| u == "workshop") {
+                self.err(Diag::new("This agent says what it builds with, but can't use the workshop.", *s).help("Add workshop to its uses line, or remove builds."));
+            }
+        }
+        for (n, s) in &a.builds {
+            if n == "workshop" || n == "trial" {
+                self.err(Diag::new(format!("An agent can't give {} to the agents it builds.", n), *s).help("Only a person can install an agent that builds agents."));
+            } else if !self.caps.contains_key(n) {
+                let known = self.known_caps();
+                self.err(Diag::new(format!("There's no capability called {}.", n), *s).help(format!("Available: {}.", known)));
+            }
+        }
+        if let Some((_, s)) = a.model_limit {
+            if !uses.iter().any(|u| u == "model") {
+                self.err(Diag::new("This agent has a model limit but can't ask a model.", s).help("Add model to its uses line, or remove the limit."));
+            }
+        }
+    }
+
     fn known_caps(&self) -> String {
-        let mut v: Vec<_> = self.caps.keys().cloned().collect();
+        let mut v: Vec<_> = self.caps.keys().filter(|k| *k != "trial").cloned().collect();
         v.sort();
         v.join(", ")
     }
@@ -316,12 +471,15 @@ impl Checker {
         for (n, t) in &sig.params {
             scope.insert(n.clone(), (t.clone(), false));
         }
+        let in_agent = agent.is_some();
         let mut ctx = Ctx {
             agent,
             fn_name: f.name.clone(),
             uses: sig.uses.iter().cloned().collect(),
             irreversible: sig.irreversible,
             asks: 0,
+            loops: 0,
+            test: false,
             ret: sig.ret.clone(),
             scopes: vec![scope],
         };
@@ -336,8 +494,9 @@ impl Checker {
             self.err(Diag::new("main can't be marked !, because nobody would be asked before it runs.", f.span)
                 .help("Put the actions that can't be undone inside ask \"…?\" { } instead."));
         }
-        if f.name == "main" && (!sig.params.is_empty() || sig.ret != Ty::Nothing) {
-            self.err(Diag::new("main takes nothing and gives nothing back: fn main() { … }", f.span));
+        if f.name == "main" && !in_agent && (!sig.params.is_empty() || sig.ret != Ty::Nothing) {
+            self.err(Diag::new("main takes nothing and gives nothing back: fn main() { … }", f.span)
+                .help("An agent's main can take values and give one back, so other agents can hand it work."));
         }
     }
 
@@ -354,6 +513,7 @@ impl Checker {
     fn stmt(&mut self, s: &Stmt, ctx: &mut Ctx) -> Ty {
         match s {
             Stmt::Let { name, mutable, ty, value, .. } => {
+                let before = self.errors.len();
                 let got = self.expr(value, ctx);
                 let t = match ty {
                     Some(te) => {
@@ -367,7 +527,10 @@ impl Checker {
                         if got == Ty::Nothing {
                             self.err(Diag::new(format!("This gives nothing back, so there's nothing to put in {}.", name), value.span()));
                         }
-                        if got == Ty::List(Box::new(Ty::Unknown)) {
+                        if got == Ty::Unknown && self.errors.len() == before {
+                            self.err(Diag::new(format!("Astac can't tell what {} would be.", name), value.span()).help(format!("Say the type: let {}: Text = …", name)));
+                        }
+                        if got != Ty::Unknown && has_unknown(&got) {
                             self.err(Diag::new(format!("Astac can't tell what goes in this empty list."), value.span())
                                 .help(format!("Say the type: var {}: List[Text] = []", name)));
                         }
@@ -411,6 +574,31 @@ impl Checker {
                 if !fits(&ctx.ret, &got) {
                     self.err(Diag::new(format!("{} gives back {}, but this returns {}.", ctx.fn_name, ctx.ret, got), *span));
                 }
+                // Nothing after this runs, so it fits wherever a value is expected.
+                Ty::Unknown
+            }
+            Stmt::Break(s) | Stmt::Continue(s) => {
+                if ctx.loops == 0 {
+                    self.err(Diag::new("This only makes sense inside a loop.", *s));
+                }
+                Ty::Unknown
+            }
+            Stmt::Expect(e, s) => {
+                if !ctx.test {
+                    self.err(Diag::new("expect is only for tests.", *s).help("Put it inside test \"…\" { … }."));
+                }
+                let t = self.expr(e, ctx);
+                if t != Ty::Bool && t != Ty::Unknown {
+                    self.err(Diag::new(format!("expect needs a yes/no (Bool), but this is {}.", t), e.span()).help("For example: expect total == $45"));
+                }
+                Ty::Nothing
+            }
+            Stmt::ExpectStop { words, body, span } => {
+                if !ctx.test {
+                    self.err(Diag::new("expect is only for tests.", *span).help("Put it inside test \"…\" { … }."));
+                }
+                self.expr(words, ctx);
+                self.block(body, ctx);
                 Ty::Nothing
             }
             Stmt::While { cond, body, .. } => {
@@ -418,7 +606,9 @@ impl Checker {
                 if c != Ty::Bool {
                     self.err(Diag::new(format!("while needs a yes/no (Bool) condition, but this is {}.", c), cond.span()));
                 }
+                ctx.loops += 1;
                 self.block(body, ctx);
+                ctx.loops -= 1;
                 Ty::Nothing
             }
             Stmt::For { var, iter, body, .. } => {
@@ -433,7 +623,9 @@ impl Checker {
                 };
                 ctx.scopes.push(HashMap::new());
                 ctx.declare(var, item, false);
+                ctx.loops += 1;
                 self.block(body, ctx);
+                ctx.loops -= 1;
                 ctx.scopes.pop();
                 Ty::Nothing
             }
@@ -462,9 +654,9 @@ impl Checker {
                 let mut t = Ty::Unknown;
                 for it in items {
                     let it_t = self.expr(it, ctx);
-                    if t == Ty::Unknown {
-                        t = it_t;
-                    } else if !fits(&t, &it_t) {
+                    if fits(&t, &it_t) {
+                        t = join(t, it_t);
+                    } else {
                         self.err(Diag::new(format!("Every item in a list has the same type. This list holds {}, but this item is {}.", t, it_t), it.span()));
                     }
                 }
@@ -480,6 +672,10 @@ impl Checker {
                         self.caps[n].keys().next().cloned().unwrap_or_default()), *s));
                 } else if self.fns.contains_key(n) || BUILTINS.contains(&n.as_str()) {
                     self.err(Diag::new(format!("{} is a function. Call it with {}(…).", n, n), *s));
+                } else if self.agent_fns.contains_key(n) {
+                    self.err(Diag::new(format!("{} is an agent. Hand it work with {}.run(…).", n, n), *s));
+                } else if let Some(v) = self.enums.get(n).and_then(|v| v.first()).map(|v| v.0.clone()) {
+                    self.err(Diag::new(format!("{} is an enum. Pick one of its choices, like {}.{}.", n, n, v), *s));
                 } else {
                     let hint = self.similar(n, ctx);
                     let mut d = Diag::new(format!("There's nothing called {} here.", n), *s);
@@ -499,7 +695,7 @@ impl Checker {
                     let vt = self.expr(v, ctx);
                     match decl.iter().find(|(n, _)| n == f) {
                         None => self.err(Diag::new(format!("{} has no field called {}.", name, f), *fs)
-                            .help(format!("Its fields are: {}.", decl.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")))),
+                            .help(format!("Its fields are: {}.", decl.iter().map(|(n, _)| n.as_str()).take(12).collect::<Vec<_>>().join(", ")))),
                         Some((_, ft)) => {
                             if !fits(ft, &vt) {
                                 self.err(Diag::new(format!("{} should be {}, but this is {}.", f, ft, vt), v.span()));
@@ -519,6 +715,9 @@ impl Checker {
                         self.err(Diag::new(format!("{}.{} is an action. Call it with ( ).", n, f), *s));
                         return Ty::Unknown;
                     }
+                    if ctx.lookup(n).is_none() && self.enums.contains_key(n) {
+                        return self.variant(n, f, None, *s, ctx);
+                    }
                 }
                 let ot = self.expr(obj, ctx);
                 match &ot {
@@ -528,7 +727,7 @@ impl Checker {
                             Some((_, t)) => t.clone(),
                             None => {
                                 self.err(Diag::new(format!("{} has no field called {}.", r, f), *s)
-                                    .help(format!("Its fields are: {}.", decl.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", "))));
+                                    .help(format!("Its fields are: {}.", decl.iter().map(|(n, _)| n.as_str()).take(12).collect::<Vec<_>>().join(", "))));
                                 Ty::Unknown
                             }
                         }
@@ -555,7 +754,17 @@ impl Checker {
                     }
                 }
             }
-            Expr::Call { callee, bang, args, span } => self.call(callee, *bang, args, *span, ctx),
+            Expr::Call { callee, bang, args, span, empty } => {
+                let t = self.call(callee, *bang, args, *span, ctx);
+                if matches!(&**callee, Expr::Field(_, m, _) if m == "sum") {
+                    empty.set(match t {
+                        Ty::Money => Zero::Money,
+                        Ty::Float => Zero::Float,
+                        _ => Zero::Int,
+                    });
+                }
+                t
+            }
             Expr::Bin(op, l, r, s) => {
                 let lt = self.expr(l, ctx);
                 let rt = self.expr(r, ctx);
@@ -638,7 +847,7 @@ impl Checker {
                 match els {
                     Some(e) => {
                         let et = self.expr(e, ctx);
-                        if fits(&tt, &et) { if tt == Ty::Unknown { et } else { tt } } else { Ty::Nothing }
+                        if fits(&tt, &et) { join(tt, et) } else { Ty::Nothing }
                     }
                     None => Ty::Nothing,
                 }
@@ -649,15 +858,20 @@ impl Checker {
                 let o = self.expr(other, ctx);
                 let outside = matches!(&**try_, Expr::Call { callee, bang: false, .. }
                     if matches!(&**callee, Expr::Field(c, _, _) if matches!(&**c, Expr::Ident(n, _) if self.caps.contains_key(n) && ctx.lookup(n).is_none()))
-                    || matches!(&**callee, Expr::Ident(n, _) if n == "parse_money"));
+                    || matches!(&**callee, Expr::Field(c, m, _) if m == "run" && matches!(&**c, Expr::Ident(n, _) if self.agent_fns.contains_key(n) && ctx.lookup(n).is_none()))
+                    || matches!(&**callee, Expr::Field(_, m, _) if matches!(m.as_str(), "get" | "first" | "last"))
+                    || matches!(&**callee, Expr::Ident(n, _) if n == "parse_money" || n == "parse_int"));
                 if !outside {
-                    self.err(Diag::new("else after a call is for things that might not work out, like web.read(…) or files.read(…).", *span)
+                    self.err(Diag::new("else after a call is for things that might not work out, like web.read(…), files.read(…) or prices.get(…).", *span)
                         .help("A ! action that's refused already stops at ask, so it doesn't take an else."));
                 } else if !fits(&t, &o) {
                     self.err(Diag::new(format!("This gives {}, but the else gives {}.", t, o), other.span()));
+                    return t;
                 }
-                t
+                join(t, o)
             }
+            Expr::NewMap(k, v, s) => self.resolve(&TypeExpr::Map(Box::new(k.clone()), Box::new(v.clone()), *s)),
+            Expr::Match { subject, arms, els, span } => self.match_(subject, arms, els.as_ref(), *span, ctx),
             Expr::Ask { question, then, els, .. } => {
                 let q = self.expr(question, ctx);
                 if q != Ty::Text && q != Ty::Unknown {
@@ -669,12 +883,147 @@ impl Checker {
                 match els {
                     Some(b) => {
                         let et = self.block(b, ctx);
-                        if fits(&tt, &et) { tt } else { Ty::Nothing }
+                        if fits(&tt, &et) { join(tt, et) } else { Ty::Nothing }
                     }
                     None => Ty::Nothing,
                 }
             }
         }
+    }
+
+    /// `Kind.Invoice($45)` or `Kind.Question`.
+    fn variant(&mut self, en: &str, v: &str, args: Option<&[Expr]>, span: Span, ctx: &mut Ctx) -> Ty {
+        let all = self.enums[en].clone();
+        let Some((_, holds)) = all.iter().find(|(n, _)| n == v) else {
+            self.err(Diag::new(format!("{} has no choice called {}.", en, v), span)
+                .help(format!("Its choices are: {}.", all.iter().map(|(n, _)| n.as_str()).take(12).collect::<Vec<_>>().join(", "))));
+            return Ty::Enum(en.into());
+        };
+        let params: Vec<(String, Ty)> = holds.iter().enumerate().map(|(i, t)| (format!("value {}", i + 1), t.clone())).collect();
+        match args {
+            None if !holds.is_empty() => self.err(Diag::new(format!("{}.{} holds {}. Put it in ( ).", en, v,
+                holds.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", ")), span)),
+            None => {}
+            Some(a) if holds.is_empty() => {
+                for x in a {
+                    self.expr(x, ctx);
+                }
+                self.err(Diag::new(format!("{}.{} holds nothing, so it takes no ( ).", en, v), span));
+            }
+            Some(a) => self.check_args(&format!("{}.{}", en, v), &params, a, span, ctx),
+        }
+        Ty::Enum(en.into())
+    }
+
+    fn match_(&mut self, subject: &Expr, arms: &[Arm], els: Option<&Block>, span: Span, ctx: &mut Ctx) -> Ty {
+        let st = self.expr(subject, ctx);
+        let choices = match &st {
+            Ty::Enum(n) => Some(self.enums[n].clone()),
+            Ty::Text | Ty::Int | Ty::Money | Ty::Bool | Ty::Unknown => None,
+            other => {
+                self.err(Diag::new(format!("match works on an enum, Text, Int, Money or Bool, but this is {}.", other), subject.span()));
+                None
+            }
+        };
+        let mut seen: Vec<String> = Vec::new();
+        let mut out: Option<Ty> = None;
+        for a in arms {
+            let mut scope = HashMap::new();
+            let key = match &a.pat {
+                Pat::Variant(v, names) => {
+                    match &choices {
+                        Some(cs) => match cs.iter().find(|(n, _)| n == v) {
+                            Some((_, holds)) => {
+                                if names.len() != holds.len() {
+                                    self.err(Diag::new(format!("{} holds {} value{}, but this names {}.", v, holds.len(), if holds.len() == 1 { "" } else { "s" }, names.len()), a.span));
+                                }
+                                for (n, t) in names.iter().zip(holds) {
+                                    scope.insert(n.clone(), (t.clone(), false));
+                                }
+                            }
+                            None => self.err(Diag::new(format!("{} has no choice called {}.", st, v), a.span)
+                                .help(format!("Its choices are: {}.", cs.iter().map(|(n, _)| n.as_str()).take(12).collect::<Vec<_>>().join(", ")))),
+                        },
+                        None if st != Ty::Unknown => self.err(Diag::new(format!("This is matching {}, so compare it with a value, like \"paid\" {{ … }}.", st), a.span)),
+                        None => {}
+                    }
+                    v.clone()
+                }
+                Pat::Is(e) => {
+                    let plain = match e {
+                        Expr::Text(segs, _) => segs.iter().all(|s| matches!(s, TextSeg::Lit(_))),
+                        Expr::Int(..) | Expr::Money(..) | Expr::Bool(..) => true,
+                        Expr::Un(UnOp::Neg, x, _) => matches!(**x, Expr::Int(..) | Expr::Money(..)),
+                        _ => false,
+                    };
+                    let t = self.expr(e, ctx);
+                    if !plain {
+                        self.err(Diag::new("match compares with plain values only.", e.span()).help("Use if for anything that has to be worked out."));
+                    } else if choices.is_some() || !fits(&st, &t) {
+                        self.err(Diag::new(format!("This is matching {}, but this value is {}.", st, t), e.span()));
+                    }
+                    lit_key(e)
+                }
+            };
+            if seen.contains(&key) {
+                self.err(Diag::new("This case is already covered above.", a.span));
+            }
+            seen.push(key);
+            ctx.scopes.push(scope);
+            let t = self.block(&a.body, ctx);
+            ctx.scopes.pop();
+            out = Some(match out {
+                None => t,
+                Some(o) if fits(&o, &t) => join(o, t),
+                Some(_) => Ty::Nothing,
+            });
+        }
+        match els {
+            Some(b) => {
+                let t = self.block(b, ctx);
+                out = Some(match out {
+                    None => t,
+                    Some(o) if fits(&o, &t) => join(o, t),
+                    Some(_) => Ty::Nothing,
+                });
+            }
+            None => match &choices {
+                Some(cs) => {
+                    let left: Vec<&str> = cs.iter().map(|(n, _)| n.as_str()).filter(|n| !seen.iter().any(|s| s == n)).collect();
+                    if !left.is_empty() {
+                        self.err(Diag::new(format!("This match doesn't say what to do for: {}.", left.iter().take(12).copied().collect::<Vec<_>>().join(", ")), span).help("Add a case for each one, or an else { … }."));
+                    }
+                }
+                None if st == Ty::Bool && seen.len() == 2 => {}
+                None if st == Ty::Unknown => {}
+                None => self.err(Diag::new("This match needs an else { … }, for when nothing above fits.", span)),
+            },
+        }
+        out.unwrap_or(Ty::Nothing)
+    }
+
+    /// `Research.run("…")`: one agent hands work to another.
+    fn hand_work(&mut self, to: &str, op: &str, bang: bool, args: &[Expr], span: Span, ctx: &mut Ctx) -> Ty {
+        if op != "run" || bang {
+            self.err(Diag::new(format!("Hand work to {} with {}.run(…).", to, to), span));
+        }
+        let sig = self.agent_fns[to].get("main").cloned();
+        match &ctx.agent {
+            Some(a) => {
+                if !self.agent_team.get(a).is_some_and(|t| t.iter().any(|x| x == to)) {
+                    self.err(Diag::new(format!("{} isn't on {}'s team.", to, a), span).help(format!("Add a line under uses: team {}", to)));
+                }
+                let missing: Vec<String> = self.agent_uses[to].iter().filter(|u| !ctx.uses.contains(*u)).cloned().collect();
+                if !missing.is_empty() && missing.iter().all(|m| self.agent_uses[a].contains(m)) {
+                    self.err(Diag::new(format!("{} uses {}, but {} doesn't list it.", to, missing.join(", "), ctx.who()), span));
+                }
+            }
+            None if !ctx.test => self.err(Diag::new("Only an agent can hand work to another agent.", span)),
+            None => {}
+        }
+        let Some(sig) = sig else { return Ty::Unknown };
+        self.check_args(&format!("{}.run", to), &sig.params, args, span, ctx);
+        sig.ret
     }
 
     fn similar(&self, n: &str, ctx: &Ctx) -> Option<String> {
@@ -753,6 +1102,10 @@ impl Checker {
                         self.check_args("parse_money", &[("text".into(), Ty::Text)], args, span, ctx);
                         return Ty::Money;
                     }
+                    "parse_int" => {
+                        self.check_args("parse_int", &[("text".into(), Ty::Text)], args, span, ctx);
+                        return Ty::Int;
+                    }
                     "float" => {
                         self.check_args("float", &[("n".into(), Ty::Int)], args, span, ctx);
                         return Ty::Float;
@@ -800,6 +1153,12 @@ impl Checker {
                                 self.address(args.first(), ctx);
                             }
                             return sig.ret;
+                        }
+                        if self.agent_fns.contains_key(cap) {
+                            return self.hand_work(cap, m, bang, args, span, ctx);
+                        }
+                        if self.enums.contains_key(cap) {
+                            return self.variant(cap, m, Some(args), span, ctx);
                         }
                     }
                 }
@@ -849,23 +1208,54 @@ impl Checker {
             (Ty::List(_), "is_empty") | (Ty::Text, "is_empty") => (vec![], Ty::Bool),
             (Ty::List(i), "contains") => (vec![t("item", (**i).clone())], Ty::Bool),
             (Ty::List(i), "push") => {
-                if assign_root(obj).map(|(n, _)| ctx.lookup(&n).map(|v| v.1).unwrap_or(false)) != Some(true) {
-                    self.err(Diag::new("push changes the list, so it needs a list made with var.", obj.span()));
-                }
+                self.needs_var("push changes the list, so it needs a list made with var.", obj, ctx);
                 (vec![t("item", (**i).clone())], Ty::Nothing)
             }
             (Ty::List(i), "sum") if matches!(**i, Ty::Int | Ty::Float | Ty::Money) => (vec![], (**i).clone()),
             (Ty::List(i), "join") if **i == Ty::Text => (vec![t("between", Ty::Text)], Ty::Text),
+            (Ty::List(i), "first") | (Ty::List(i), "last") => (vec![], (**i).clone()),
+            (Ty::List(_), "reverse") => (vec![], ot.clone()),
+            (Ty::List(_), "take") => (vec![t("count", Ty::Int)], ot.clone()),
+            (Ty::List(_), "unique") => (vec![], ot.clone()),
+            (Ty::List(i), "sort") if matches!(**i, Ty::Int | Ty::Float | Ty::Money | Ty::Text) => (vec![], ot.clone()),
+            (Ty::List(i), "sort_by") if matches!(**i, Ty::Record(_)) => {
+                let Ty::Record(r) = &**i else { unreachable!() };
+                let ok: Vec<String> = self.types[r].iter().filter(|(_, t)| matches!(t, Ty::Int | Ty::Float | Ty::Money | Ty::Text)).map(|(n, _)| n.clone()).collect();
+                match args.first() {
+                    Some(Expr::Text(segs, _)) if matches!(segs.as_slice(), [TextSeg::Lit(f)] if ok.contains(f)) => {}
+                    Some(a) => self.err(Diag::new(format!("sort_by needs the name of one of {}'s fields, in quotes.", r), a.span()).help(format!("It can sort by: {}.", ok.join(", ")))),
+                    None => {}
+                }
+                (vec![t("field", Ty::Text)], ot.clone())
+            }
+            (Ty::Map(k, v), "get") => (vec![t("name", (**k).clone())], (**v).clone()),
+            (Ty::Map(k, _), "has") => (vec![t("name", (**k).clone())], Ty::Bool),
+            (Ty::Map(k, v), "set") => {
+                self.needs_var("set changes the map, so it needs a map made with var.", obj, ctx);
+                (vec![t("name", (**k).clone()), t("value", (**v).clone())], Ty::Nothing)
+            }
+            (Ty::Map(k, _), "remove") => {
+                self.needs_var("remove changes the map, so it needs a map made with var.", obj, ctx);
+                (vec![t("name", (**k).clone())], Ty::Nothing)
+            }
+            (Ty::Map(k, _), "names") => (vec![], Ty::List(k.clone())),
+            (Ty::Map(_, v), "values") => (vec![], Ty::List(v.clone())),
+            (Ty::Map(..), "len") => (vec![], Ty::Int),
+            (Ty::Map(..), "is_empty") => (vec![], Ty::Bool),
+            (Ty::Text, "replace") => (vec![t("from", Ty::Text), t("to", Ty::Text)], Ty::Text),
+            (Ty::Text, "take") => (vec![t("count", Ty::Int)], Ty::Text),
             (Ty::Text, "contains") | (Ty::Text, "starts_with") | (Ty::Text, "ends_with") => (vec![t("text", Ty::Text)], Ty::Bool),
             (Ty::Text, "upper") | (Ty::Text, "lower") | (Ty::Text, "trim") => (vec![], Ty::Text),
             (Ty::Text, "lines") => (vec![], Ty::List(Box::new(Ty::Text))),
             (Ty::Text, "split") => (vec![t("by", Ty::Text)], Ty::List(Box::new(Ty::Text))),
             _ => {
                 let have = match ot {
-                    Ty::List(i) if matches!(**i, Ty::Int | Ty::Float | Ty::Money) => "len, is_empty, contains, push, sum",
-                    Ty::List(i) if **i == Ty::Text => "len, is_empty, contains, push, join",
-                    Ty::List(_) => "len, is_empty, contains, push",
-                    Ty::Text => "len, is_empty, contains, starts_with, ends_with, upper, lower, trim, lines, split",
+                    Ty::List(i) if matches!(**i, Ty::Int | Ty::Float | Ty::Money) => "len, is_empty, contains, push, first, last, take, reverse, unique, sort, sum",
+                    Ty::List(i) if **i == Ty::Text => "len, is_empty, contains, push, first, last, take, reverse, unique, sort, join",
+                    Ty::List(i) if matches!(**i, Ty::Record(_)) => "len, is_empty, contains, push, first, last, take, reverse, unique, sort_by",
+                    Ty::List(_) => "len, is_empty, contains, push, first, last, take, reverse, unique",
+                    Ty::Map(..) => "get, set, has, remove, names, values, len, is_empty",
+                    Ty::Text => "len, is_empty, contains, starts_with, ends_with, upper, lower, trim, lines, split, replace, take",
                     _ => "",
                 };
                 let mut d = Diag::new(format!("{} has no action called {}.", ot, m), span);
@@ -882,6 +1272,12 @@ impl Checker {
         self.check_args(m, &params, args, span, ctx);
         ret
     }
+
+    fn needs_var(&mut self, why: &str, obj: &Expr, ctx: &Ctx) {
+        if assign_root(obj).map(|(n, _)| ctx.lookup(&n).map(|v| v.1).unwrap_or(false)) != Some(true) {
+            self.err(Diag::new(why, obj.span()));
+        }
+    }
 }
 
 pub fn arith(op: BinOp, l: &Ty, r: &Ty) -> Option<Ty> {
@@ -894,6 +1290,17 @@ pub fn arith(op: BinOp, l: &Ty, r: &Ty) -> Option<Ty> {
         (Mul, Money, Int) | (Mul, Int, Money) | (Div, Money, Int) => Some(Money),
         (Add, Text, Text) => Some(Text),
         _ => None,
+    }
+}
+
+fn lit_key(e: &Expr) -> String {
+    match e {
+        Expr::Text(segs, _) => segs.iter().map(|s| if let TextSeg::Lit(l) = s { format!("t{}", l) } else { String::new() }).collect(),
+        Expr::Int(n, _) => format!("i{}", n),
+        Expr::Money(n, _) => format!("m{}", n),
+        Expr::Bool(b, _) => format!("b{}", b),
+        Expr::Un(_, x, _) => format!("-{}", lit_key(x)),
+        _ => String::new(),
     }
 }
 
