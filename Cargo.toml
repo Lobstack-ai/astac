@@ -1,7 +1,7 @@
 [package]
 name = "astac"
 description = "Astac, the language of LobstackOS"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 
 [dependencies]
@@ -19,3 +19,5 @@ path = "src/main.rs"
 opt-level = "s"
 lto = true
 panic = "unwind"
+# Limits are sums. A sum that wraps around is a limit that isn't there.
+overflow-checks = true

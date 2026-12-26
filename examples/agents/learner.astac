@@ -1,0 +1,125 @@
+// Learner writes replies, and gets better at it. When you turn down a few of
+// its replies, it rewrites its own program and asks to install the new one.
+//
+// It can change how it works, never what it's allowed to touch. The new
+// version has to pass the tests this one passes, and it only runs after a yes.
+import "astac/build"
+
+agent Learner {
+  uses mail, model, workshop
+  limit model 20 per run
+
+  fn main() {
+    for e in mail.inbox() {
+      let reply = model.answer("Write a short, friendly reply to this email.", "{e.subject}\n{e.body}") else ""
+      if reply.is_empty() {
+        continue
+      }
+      ask "Send this to {e.from}?\n{reply}" {
+        mail.send!(e.from, "Re: {e.subject}", reply)
+      }
+    }
+    look_back()
+  }
+
+  fn look_back() {
+    let past = workshop.past("Learner") else []
+    var no = 0
+    for r in past {
+      if r.status == "Declined" and r.action == "ask" {
+        no += 1
+      }
+    }
+    if no < 3 {
+      return
+    }
+    let mine = workshop.program("Learner") else ""
+    let draft = improve_agent(mine, "People turned down {no} of the replies it wrote. Make the replies better.", 3)
+    if draft.ok and draft.program != mine {
+      ask "I rewrote how I write replies, because you turned down {no}. Try it?" {
+        workshop.install!(draft.program, "You turned down {no} replies")
+      }
+    }
+  }
+}
+
+test "never sends without a yes" {
+  trial.mail("ana@a.com", "Hello", "Are you open on Friday?")
+  trial.model("Yes, all day.")
+  Learner.run()
+  expect not trial.did("mail.send")
+}
+
+test "rewrites itself after three noes" {
+  trial.installed("""
+    agent Learner {
+      uses mail, model, workshop
+      limit model 20 per run
+      fn main() {
+        for e in mail.inbox() {
+          let reply = model.answer("Reply.", e.body) else ""
+          ask "Send this? {reply}" { mail.send!(e.from, "Re: {e.subject}", reply) }
+        }
+      }
+    }
+    test "asks" {
+      trial.mail("a@a.com", "Hi", "Hi")
+      trial.model("Hello")
+      Learner.run()
+      expect not trial.did("mail.send")
+    }
+  """)
+  trial.past("Learner", "ask", "Send this?", "Declined")
+  trial.past("Learner", "ask", "Send this?", "Declined")
+  trial.past("Learner", "ask", "Send this?", "Declined")
+  trial.model("""
+    agent Learner {
+      uses mail, model, workshop
+      limit model 20 per run
+      fn main() {
+        for e in mail.inbox() {
+          let reply = model.answer("Reply in the person's own tone, in two sentences.", e.body) else ""
+          ask "Send this? {reply}" { mail.send!(e.from, "Re: {e.subject}", reply) }
+        }
+      }
+    }
+    test "asks" {
+      trial.mail("a@a.com", "Hi", "Hi")
+      trial.model("Hello")
+      Learner.run()
+      expect not trial.did("mail.send")
+    }
+  """)
+  trial.yes()
+  trial.yes()
+  Learner.run()
+  expect trial.did("workshop.install Learner version 2")
+}
+
+test "can't give itself anything new" {
+  trial.installed("""
+    agent Learner {
+      uses mail, model, workshop
+      limit model 20 per run
+      fn main() { print("hi") }
+    }
+    test "runs" { Learner.run() }
+  """)
+  trial.past("Learner", "ask", "Send this?", "Declined")
+  trial.past("Learner", "ask", "Send this?", "Declined")
+  trial.past("Learner", "ask", "Send this?", "Declined")
+  trial.model("""
+    agent Learner {
+      uses mail, model, workshop, files
+      limit model 20 per run
+      fn main() { print(files.list("private")) }
+    }
+    test "runs" { trial.file("private/a", "a")
+      Learner.run() }
+  """)
+  trial.yes()
+  trial.yes()
+  expect stop "not what it's allowed to do" {
+    Learner.run()
+  }
+}

@@ -13,7 +13,7 @@ pub enum Tok {
     Ident(String),
     // keywords
     Fn, Let, Var, If, Else, While, For, In, Return, True, False, And, Or, Not,
-    Type, Agent, Capability, Uses, Ask, Limit, Spend, Per,
+    Type, Agent, Capability, Uses, Ask, Limit, Spend, Per, Match,
     // punctuation
     LParen, RParen, LBrace, RBrace, LBracket, RBracket,
     Comma, Colon, Dot, DotDot, Arrow, Bang,
@@ -46,7 +46,7 @@ pub fn lex(src: &str, file: usize, base: usize) -> Result<Vec<Token>, Diag> {
         o += c.len_utf8();
     }
     offs.push(o);
-    let sp = |s: usize, e: usize| Span { file, start: base + offs[s], end: base + offs[e] };
+    let sp = |s: usize, e: usize| Span { file, start: base + offs[s.min(b.len())], end: base + offs[e.min(b.len())] };
 
     let mut out = Vec::new();
     let mut i = 0;
@@ -128,7 +128,23 @@ pub fn lex(src: &str, file: usize, base: usize) -> Result<Vec<Token>, Diag> {
                 cents = frac.parse().unwrap();
             }
             let w: i64 = whole.parse().map_err(|_| Diag::new("This amount is too big.", sp(start, i)))?;
-            Tok::Money(w * 100 + cents)
+            let Some(all) = w.checked_mul(100).and_then(|w| w.checked_add(cents)) else {
+                return Err(Diag::new("This amount is too big.", sp(start, i)));
+            };
+            Tok::Money(all)
+        } else if c == '"' && b[i..].starts_with(&['"', '"', '"']) {
+            // Text exactly as written: no {…} and no escapes. Handy for holding a program.
+            i += 3;
+            let from = i;
+            while i < b.len() && !b[i..].starts_with(&['"', '"', '"']) {
+                i += 1;
+            }
+            if i >= b.len() {
+                return Err(Diag::new("This text is missing its closing \"\"\".", sp(start, start + 3)));
+            }
+            let raw: String = b[from..i].iter().collect();
+            i += 3;
+            Tok::Text(vec![TextPart::Lit(dedent(&raw))])
         } else if c == '"' {
             i += 1;
             let mut parts = Vec::new();
@@ -229,6 +245,7 @@ pub fn lex(src: &str, file: usize, base: usize) -> Result<Vec<Token>, Diag> {
                 "limit" => Tok::Limit,
                 "spend" => Tok::Spend,
                 "per" => Tok::Per,
+                "match" => Tok::Match,
                 _ => Tok::Ident(w),
             }
         } else {
@@ -270,4 +287,19 @@ pub fn lex(src: &str, file: usize, base: usize) -> Result<Vec<Token>, Diag> {
     }
     out.push(Token { tok: Tok::Eof, span: sp(b.len(), b.len()), nl_before: true });
     Ok(out)
+}
+
+/// Drops the first line if it's empty, and the spaces every line starts with.
+fn dedent(raw: &str) -> String {
+    let raw = raw.strip_prefix('\n').unwrap_or(raw);
+    let pad = raw.lines().filter(|l| !l.trim().is_empty()).map(|l| l.len() - l.trim_start_matches(' ').len()).min().unwrap_or(0);
+    let lines: Vec<&str> = raw.split('\n').map(|l| if l.len() >= pad && l.is_char_boundary(pad) { &l[pad..] } else { l.trim_start() }).collect();
+    let mut out = lines.join("\n");
+    // The line holding the closing quotes isn't part of the text.
+    if let Some(p) = out.rfind('\n') {
+        if out[p..].trim().is_empty() {
+            out.truncate(p + 1);
+        }
+    }
+    out
 }

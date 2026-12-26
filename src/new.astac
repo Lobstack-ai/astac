@@ -1,0 +1,25 @@
+// What NewAgent does, in a sentence.
+
+agent NewAgent {
+  uses files, notify
+
+  fn main() {
+    let names = files.list("inbox") else []
+    if names.is_empty() {
+      return
+    }
+    notify.tell("Waiting: {names.join(", ")}")
+  }
+}
+
+test "says what's waiting" {
+  trial.file("inbox/a.txt", "one")
+  trial.file("inbox/b.txt", "two")
+  NewAgent.run()
+  expect trial.did("notify.tell \"Waiting: a.txt, b.txt\"")
+}
+
+test "says nothing when there's nothing" {
+  NewAgent.run()
+  expect trial.receipts().is_empty()
+}

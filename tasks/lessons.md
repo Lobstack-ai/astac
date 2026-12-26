@@ -1,0 +1,12 @@
+# Lessons
+
+- **A limit is a sum, and sums can wrap.** Use checked math for money, and treat an amount too big to add as over the limit.
+- **Joining a path isn't checking it.** Follow links before deciding whether a path is inside the folder.
+- **Ask whether a rule holds one step removed.** "Can't upgrade itself" was true until a teammate did it.
+- **The question is the program's words.** Anything a person relies on has to come from the code instead.
+- **Fuzz for longer than the first clean run.** 1,500 broken programs found nothing, and 150,000 found a crash.
+- **A guide is tested by someone who has only the guide.** A small model's first tries showed what was missing.
+- **Never build a key by gluing names together.** `pay` + `false` was also the name of another function, and it hid a payment from the approval card.
+- **The checker and the runtime must look names up the same way.** Where they could differ, refuse the program.
+- **One door to the disk.** Only `files` checked for links, so `mail` walked past it. Now every read and write goes through the same check.
+- **Have someone else attack it.** The author's own tests passed while 14 holes were open.

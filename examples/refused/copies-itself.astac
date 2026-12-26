@@ -1,0 +1,8 @@
+// Refused: an agent that builds agents can't pass that on.
+agent Queen {
+  uses workshop
+  builds with files, workshop
+  fn main() {
+    print(workshop.agents())
+  }
+}
