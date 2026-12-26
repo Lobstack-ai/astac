@@ -1,4 +1,4 @@
-// The shape of a Lob program after parsing.
+// The shape of a Astac program after parsing.
 
 use crate::diag::Span;
 
@@ -65,6 +65,10 @@ pub struct AgentDecl {
     pub uses: Vec<(String, Span)>,
     /// Most money this agent may send in one run, in cents.
     pub spend_limit: Option<(i64, Span)>,
+    /// The only websites this agent may open or send to.
+    pub sites: Vec<(String, Span)>,
+    /// When LobstackOS starts it, in plain words: "every weekday at 8:00".
+    pub runs: Option<(String, Span)>,
     pub fns: Vec<FnDecl>,
     pub span: Span,
 }
@@ -134,6 +138,8 @@ pub enum Expr {
     Block(Block),
     /// `ask "question" { … } else { … }`: a person decides.
     Ask { question: Box<Expr>, then: Block, els: Option<Block>, span: Span },
+    /// `web.read(…) else ""`: what to use when an action doesn't work out.
+    Or { try_: Box<Expr>, other: Box<Expr>, span: Span },
 }
 
 #[derive(Debug, Clone)]
@@ -148,7 +154,7 @@ impl Expr {
             Expr::Int(_, s) | Expr::Float(_, s) | Expr::Money(_, s) | Expr::Bool(_, s)
             | Expr::Text(_, s) | Expr::List(_, s) | Expr::Ident(_, s) | Expr::Field(_, _, s)
             | Expr::Index(_, _, s) | Expr::Bin(_, _, _, s) | Expr::Un(_, _, s) | Expr::Range(_, _, s) => *s,
-            Expr::Record { span, .. } | Expr::Call { span, .. } | Expr::If { span, .. } | Expr::Ask { span, .. } => *span,
+            Expr::Record { span, .. } | Expr::Call { span, .. } | Expr::If { span, .. } | Expr::Ask { span, .. } | Expr::Or { span, .. } => *span,
             Expr::Block(b) => b.span,
         }
     }

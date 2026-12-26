@@ -1,0 +1,20 @@
+// Fixer runs the tests and only offers to push when they pass. Code runs in a
+// sandbox: this project's folder, and no network.
+
+agent Fixer {
+  uses code
+
+  fn main() {
+    let r = code.run("npm test")
+    if not r.ok {
+      print("Not pushing. The tests failed:")
+      print(r.text)
+      return
+    }
+    print("Tests pass: {r.text}")
+    ask "Push \"Fix the date in the totals\"?" {
+      code.push!("Fix the date in the totals")
+      print("Pushed")
+    }
+  }
+}

@@ -13,7 +13,7 @@ pub enum Tok {
     Ident(String),
     // keywords
     Fn, Let, Var, If, Else, While, For, In, Return, True, False, And, Or, Not,
-    Type, Agent, Capability, Uses, Ask, Limit, Spend, Per, Run,
+    Type, Agent, Capability, Uses, Ask, Limit, Spend, Per,
     // punctuation
     LParen, RParen, LBrace, RBrace, LBracket, RBracket,
     Comma, Colon, Dot, DotDot, Arrow, Bang,
@@ -229,7 +229,6 @@ pub fn lex(src: &str, file: usize, base: usize) -> Result<Vec<Token>, Diag> {
                 "limit" => Tok::Limit,
                 "spend" => Tok::Spend,
                 "per" => Tok::Per,
-                "run" => Tok::Run,
                 _ => Tok::Ident(w),
             }
         } else {
@@ -261,7 +260,7 @@ pub fn lex(src: &str, file: usize, base: usize) -> Result<Vec<Token>, Diag> {
                 ('=', _) => (Tok::Eq, 1),
                 ('<', _) => (Tok::Lt, 1),
                 ('>', _) => (Tok::Gt, 1),
-                _ => return Err(Diag::new(format!("Lob doesn't use the character '{}'.", c), sp(i, i + 1))),
+                _ => return Err(Diag::new(format!("Astac doesn't use the character '{}'.", c), sp(i, i + 1))),
             };
             i += n;
             t

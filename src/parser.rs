@@ -1,4 +1,4 @@
-// Reads tokens into a Program. Statements end at a line break, so Lob needs
+// Reads tokens into a Program. Statements end at a line break, so Astac needs
 // no semicolons; inside ( ) and [ ] line breaks are ignored.
 
 use crate::ast::*;
@@ -112,7 +112,7 @@ impl Parser {
                         format!("Expected fn, type, agent or capability here, but found {}.", tok_name(t)),
                         self.span(),
                     )
-                    .help("At the top of a file Lob only allows declarations. Put statements inside fn main() { … }."))
+                    .help("At the top of a file Astac only allows declarations. Put statements inside fn main() { … }."))
                 }
             }
         }
@@ -208,7 +208,7 @@ impl Parser {
         let start = self.expect(&Tok::Agent, "agent")?;
         let (name, _) = self.ident("an agent name")?;
         self.expect(&Tok::LBrace, "'{'")?;
-        let mut a = AgentDecl { name, uses: vec![], spend_limit: None, fns: vec![], span: start };
+        let mut a = AgentDecl { name, uses: vec![], spend_limit: None, sites: vec![], runs: None, fns: vec![], span: start };
         while !self.at(&Tok::RBrace) {
             match self.peek() {
                 Tok::Uses => {
@@ -226,13 +226,29 @@ impl Parser {
                         _ => return Err(Diag::new("Expected a money amount, like $500.", self.span())),
                     };
                     self.expect(&Tok::Per, "per")?;
-                    self.expect(&Tok::Run, "run")?;
+                    if !matches!(self.peek(), Tok::Ident(w) if w == "run") {
+                        return Err(Diag::new("Expected run, like: limit spend $500 per run.", self.span()));
+                    }
+                    self.bump();
                     a.spend_limit = Some((amt, s.to(self.prev_span())));
                 }
                 Tok::Fn => a.fns.push(self.fn_decl()?),
+                Tok::Ident(w) if w == "sites" => {
+                    self.bump();
+                    loop {
+                        a.sites.push(self.plain_text("a website in quotes, like \"ecb.europa.eu\"")?);
+                        if !self.eat(&Tok::Comma) {
+                            break;
+                        }
+                    }
+                }
+                Tok::Ident(w) if w == "runs" => {
+                    self.bump();
+                    a.runs = Some(self.plain_text("when it runs, in quotes, like \"every weekday at 8:00\"")?);
+                }
                 t => {
                     return Err(Diag::new(
-                        format!("Inside an agent, expected uses, limit or fn, but found {}.", tok_name(t)),
+                        format!("Inside an agent, expected uses, sites, runs, limit or fn, but found {}.", tok_name(t)),
                         self.span(),
                     ))
                 }
@@ -241,6 +257,19 @@ impl Parser {
         let end = self.expect(&Tok::RBrace, "'}'")?;
         a.span = start.to(end);
         Ok(a)
+    }
+
+    /// Words in quotes with nothing filled in: a website, or when an agent runs.
+    fn plain_text(&mut self, what: &str) -> R<(String, Span)> {
+        let at = self.span();
+        if let Expr::Text(segs, s) = self.primary(true)? {
+            match segs.as_slice() {
+                [] => return Ok((String::new(), s)),
+                [TextSeg::Lit(t)] => return Ok((t.trim().to_string(), s)),
+                _ => {}
+            }
+        }
+        Err(Diag::new(format!("Expected {}.", what), at))
     }
 
     fn block(&mut self) -> R<Block> {
@@ -324,7 +353,14 @@ impl Parser {
     }
 
     fn expr(&mut self) -> R<Expr> {
-        self.or(false)
+        let e = self.or(false)?;
+        if matches!(e, Expr::Call { .. }) && self.at(&Tok::Else) && !self.line_ends() {
+            self.bump();
+            let o = self.or(false)?;
+            let span = e.span().to(o.span());
+            return Ok(Expr::Or { try_: Box::new(e), other: Box::new(o), span });
+        }
+        Ok(e)
     }
     fn expr_no_record(&mut self) -> R<Expr> {
         self.or(true)
@@ -373,7 +409,7 @@ impl Parser {
         self.bump();
         let r = self.range(nr)?;
         if matches!(self.peek(), Tok::EqEq | Tok::NotEq | Tok::Lt | Tok::Le | Tok::Gt | Tok::Ge) && !self.line_ends() {
-            return Err(Diag::new("Lob doesn't chain comparisons. Split it with 'and'.", self.span())
+            return Err(Diag::new("Astac doesn't chain comparisons. Split it with 'and'.", self.span())
                 .help("For example: a < b and b < c"));
         }
         Ok(Expr::Bin(op, Box::new(l.clone()), Box::new(r.clone()), l.span().to(r.span())))

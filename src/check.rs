@@ -1,5 +1,5 @@
 // The checker runs before anything executes. Besides ordinary type checking
-// it enforces Lob's three rules:
+// it enforces Astac's three rules:
 //
 //   1. A function can only touch the outside world through capabilities it
 //      lists in `uses`, and an agent's functions can only list what the agent
@@ -69,6 +69,7 @@ pub struct Checker {
     /// agent name -> its functions
     pub agent_fns: HashMap<String, HashMap<String, Sig>>,
     pub agent_uses: HashMap<String, Vec<String>>,
+    pub agent_sites: HashMap<String, Vec<String>>,
     errors: Vec<Diag>,
 }
 
@@ -103,8 +104,36 @@ fn plain_action(cap: &str, op: &str) -> String {
         ("pay", "send") => "Sending money".into(),
         ("files", "delete") => "Deleting a file".into(),
         ("files", "write") => "Replacing a file".into(),
+        ("web", "send") => "Sending something to a website".into(),
+        ("calendar", "invite") => "Inviting someone".into(),
+        ("calendar", "remove") => "Removing an event".into(),
+        ("code", "push") => "Pushing code".into(),
         _ => format!("{}.{}", cap, op),
     }
+}
+
+/// When an agent runs, if Astac understands it.
+pub fn when(s: &str) -> Option<String> {
+    let w: Vec<String> = s.to_lowercase().split_whitespace().map(|x| x.to_string()).collect();
+    let v: Vec<&str> = w.iter().map(|x| x.as_str()).collect();
+    let time = |t: &str| t.split_once(':').is_some_and(|(h, m)| m.len() == 2 && h.parse::<u32>().is_ok_and(|h| h < 24) && m.parse::<u32>().is_ok_and(|m| m < 60));
+    let days = ["day", "weekday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+    match v.as_slice() {
+        ["every", "hour"] | ["when", "mail", "arrives"] => Some(s.into()),
+        ["every", d, "at", t] if days.contains(d) && time(t) => Some(s.into()),
+        _ => None,
+    }
+}
+
+/// The website in an address. Only https addresses count.
+pub fn site_of(url: &str) -> Option<String> {
+    let r = url.trim().strip_prefix("https://")?;
+    let h = r.split(['/', '?', '#']).next().unwrap_or("").to_lowercase();
+    if h.is_empty() || h.contains(['@', ':', ' ', '\\']) || !h.contains('.') { None } else { Some(h) }
+}
+
+pub fn site_ok(host: &str, sites: &[String]) -> bool {
+    sites.iter().any(|s| { let s = s.to_lowercase(); host == s || host.ends_with(&format!(".{}", s)) })
 }
 
 pub const BUILTINS: &[&str] = &["print", "parse_money", "float", "round"];
@@ -117,6 +146,7 @@ impl Checker {
             fns: HashMap::new(),
             agent_fns: HashMap::new(),
             agent_uses: HashMap::new(),
+            agent_sites: HashMap::new(),
             errors: Vec::new(),
         }
     }
@@ -139,7 +169,7 @@ impl Checker {
                 "Money" => Ty::Money,
                 "Nothing" => Ty::Nothing,
                 "String" => {
-                    self.err(Diag::new("Lob calls this type Text.", *s).help("Write Text instead of String."));
+                    self.err(Diag::new("Astac calls this type Text.", *s).help("Write Text instead of String."));
                     Ty::Text
                 }
                 _ if self.types.contains_key(n) => Ty::Record(n.clone()),
@@ -180,7 +210,7 @@ impl Checker {
         }
         for c in &prog.caps {
             self.err(Diag::new("Only LobstackOS defines capabilities in this version.", c.span)
-                .help("Use files, mail, pay or clock. Your own capabilities (connectors) come in a later version."));
+                .help("Use files, mail, pay, web, calendar, code, model or clock. Your own capabilities (connectors) come in a later version."));
         }
         for c in &system.caps {
             let mut ops = HashMap::new();
@@ -210,6 +240,26 @@ impl Checker {
             if a.spend_limit.is_some() && !uses.iter().any(|u| u == "pay") {
                 self.err(Diag::new("This agent has a spend limit but can't pay anyone.", a.spend_limit.unwrap().1)
                     .help("Add pay to its uses line, or remove the limit."));
+            }
+            let web = uses.iter().any(|u| u == "web");
+            if web && a.sites.is_empty() {
+                let at = a.uses.iter().find(|(n, _)| n == "web").unwrap().1;
+                self.err(Diag::new(format!("{} can use the web, but doesn't say which websites.", a.name), at)
+                    .help("Add a line under uses, like: sites \"ecb.europa.eu\", \"oaklinefencing.com\". People see it before they install the agent."));
+            } else if !web && !a.sites.is_empty() {
+                self.err(Diag::new("This agent lists websites but can't use the web.", a.sites[0].1).help("Add web to its uses line, or remove sites."));
+            }
+            for (s, sp) in &a.sites {
+                if s.contains('/') || s.contains('*') || s.contains(' ') || !s.contains('.') {
+                    self.err(Diag::new(format!("\"{}\" isn't a website name.", s), *sp).help("Write just the name, like \"ecb.europa.eu\". It covers everything under that name."));
+                }
+            }
+            self.agent_sites.insert(a.name.clone(), a.sites.iter().map(|(s, _)| s.clone()).collect());
+            if let Some((r, sp)) = &a.runs {
+                if when(r).is_none() {
+                    self.err(Diag::new(format!("Astac doesn't know when \"{}\" is.", r), *sp)
+                        .help("Try \"every day at 8:00\", \"every weekday at 8:00\", \"every Friday at 16:00\", \"every hour\" or \"when mail arrives\"."));
+                }
             }
             let mut m = HashMap::new();
             for f in &a.fns {
@@ -318,7 +368,7 @@ impl Checker {
                             self.err(Diag::new(format!("This gives nothing back, so there's nothing to put in {}.", name), value.span()));
                         }
                         if got == Ty::List(Box::new(Ty::Unknown)) {
-                            self.err(Diag::new(format!("Lob can't tell what goes in this empty list."), value.span())
+                            self.err(Diag::new(format!("Astac can't tell what goes in this empty list."), value.span())
                                 .help(format!("Say the type: var {}: List[Text] = []", name)));
                         }
                         got
@@ -594,6 +644,20 @@ impl Checker {
                 }
             }
             Expr::Block(b) => self.block(b, ctx),
+            Expr::Or { try_, other, span } => {
+                let t = self.expr(try_, ctx);
+                let o = self.expr(other, ctx);
+                let outside = matches!(&**try_, Expr::Call { callee, bang: false, .. }
+                    if matches!(&**callee, Expr::Field(c, _, _) if matches!(&**c, Expr::Ident(n, _) if self.caps.contains_key(n) && ctx.lookup(n).is_none()))
+                    || matches!(&**callee, Expr::Ident(n, _) if n == "parse_money"));
+                if !outside {
+                    self.err(Diag::new("else after a call is for things that might not work out, like web.read(…) or files.read(…).", *span)
+                        .help("A ! action that's refused already stops at ask, so it doesn't take an else."));
+                } else if !fits(&t, &o) {
+                    self.err(Diag::new(format!("This gives {}, but the else gives {}.", t, o), other.span()));
+                }
+                t
+            }
             Expr::Ask { question, then, els, .. } => {
                 let q = self.expr(question, ctx);
                 if q != Ty::Text && q != Ty::Unknown {
@@ -640,7 +704,7 @@ impl Checker {
     /// The rules about who may do what, for a call to `name` with signature `sig`.
     fn effects(&mut self, display: &str, plain: &str, sig: &Sig, bang: bool, span: Span, ctx: &Ctx) {
         if sig.irreversible && !bang {
-            self.err(Diag::new(format!("{} can't be undone, so Lob makes that visible: write {}!(…).", display, display), span));
+            self.err(Diag::new(format!("{} can't be undone, so Astac makes that visible: write {}!(…).", display, display), span));
         } else if !sig.irreversible && bang {
             self.err(Diag::new(format!("{} can be undone, so it doesn't take a !.", display), span)
                 .help(format!("Write {}(…).", display)));
@@ -732,6 +796,9 @@ impl Checker {
                             let display = format!("{}.{}", cap, m);
                             self.check_args(&display, &sig.params, args, span, ctx);
                             self.effects(&display, &plain_action(cap, m), &sig, bang, span, ctx);
+                            if cap == "web" {
+                                self.address(args.first(), ctx);
+                            }
                             return sig.ret;
                         }
                     }
@@ -746,6 +813,26 @@ impl Checker {
                 self.err(Diag::new("Only functions and actions can be called.", other.span()));
                 Ty::Unknown
             }
+        }
+    }
+
+    /// An address written out in the code is checked against the agent's list before anything runs.
+    fn address(&mut self, a: Option<&Expr>, ctx: &Ctx) {
+        let (Some(Expr::Text(segs, s)), Some(agent)) = (a, &ctx.agent) else { return };
+        let Some(TextSeg::Lit(t)) = segs.first() else { return };
+        // "https://site.com/{x}" is safe to check. "https://site.com{x}" isn't finished yet.
+        if segs.len() > 1 && !t.trim_start_matches("https://").contains('/') {
+            return;
+        }
+        let sites = self.agent_sites.get(agent).cloned().unwrap_or_default();
+        match site_of(t) {
+            None => self.err(Diag::new(format!("\"{}\" isn't an address Astac can open.", t), *s).help("Start with https://, like \"https://oaklinefencing.com/prices\".")),
+            Some(h) if !site_ok(&h, &sites) && !sites.is_empty() => {
+                let on = sites.join(", ");
+                self.err(Diag::new(format!("{} isn't on {}'s list of websites.", h, agent), *s)
+                    .help(format!("It can open: {}. Add \"{}\" to its sites line if it really needs it.", on, h)));
+            }
+            _ => {}
         }
     }
 

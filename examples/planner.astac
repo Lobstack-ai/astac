@@ -1,0 +1,27 @@
+// Planner looks at tomorrow and offers one free hour for a review. Reading
+// the calendar is fine on its own. Inviting someone waits for a yes.
+
+agent Planner {
+  uses calendar, model
+  runs "every weekday at 16:00"
+
+  fn main() {
+    let day = "2026-12-24"
+    let busy = calendar.events(day)
+    var list: List[Text] = []
+    for e in busy {
+      list.push("{e.time} {e.title}")
+    }
+    print("{busy.len()} things on {day}: {list.join(", ")}")
+
+    let note = model.answer("What should a 30 minute review cover?", list.join("\n")) else "Open questions, then next steps"
+    print("For the review: {note}")
+
+    ask "Invite Priya to a review on {day} at 11:00?" {
+      calendar.invite!("priya@northwind.co", "Review", day, "11:00")
+      print("Invited Priya")
+    } else {
+      print("No invitation sent")
+    }
+  }
+}

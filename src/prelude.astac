@@ -1,0 +1,70 @@
+// What LobstackOS gives every program. An action ending in ! can't be
+// undone, so the language only lets you call it after a person says yes.
+
+type Email {
+  from: Text
+  subject: Text
+  body: Text
+}
+
+capability files {
+  fn list(folder: Text) -> List[Text]
+  fn read(path: Text) -> Text
+  fn exists(path: Text) -> Bool
+  // Makes a new file. Fails if one is already there, so nothing is lost.
+  fn save(path: Text, text: Text)
+  // Replaces a file that's already there.
+  fn write!(path: Text, text: Text)
+  fn delete!(path: Text)
+}
+
+capability mail {
+  fn inbox() -> List[Email]
+  fn send!(to: Text, subject: Text, body: Text)
+}
+
+capability pay {
+  fn send!(to: Text, amount: Money, note: Text)
+}
+
+type Event {
+  title: Text
+  day: Text
+  time: Text
+}
+
+type Outcome {
+  ok: Bool
+  text: Text
+}
+
+// Only the websites on the agent's own `sites` line, and only over https.
+capability web {
+  fn read(address: Text) -> Text
+  // Fills in a form or posts something. The website keeps it.
+  fn send!(address: Text, text: Text)
+}
+
+capability calendar {
+  fn events(day: Text) -> List[Event]
+  fn add(title: Text, day: Text, time: Text)
+  // Sends an invitation, so another person hears about it.
+  fn invite!(who: Text, title: Text, day: Text, time: Text)
+  fn remove!(title: Text, day: Text)
+}
+
+// Runs in a sandbox: this agent's folder, and no network.
+capability code {
+  fn run(command: Text) -> Outcome
+  fn push!(message: Text)
+}
+
+// The model is picked on the agent's page. Here you only ask it things.
+capability model {
+  fn answer(question: Text, about: Text) -> Text
+}
+
+capability clock {
+  fn today() -> Text
+  fn time() -> Text
+}

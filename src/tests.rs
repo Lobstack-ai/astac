@@ -4,14 +4,14 @@ use crate::interp::{Approver, Runtime, Status};
 use crate::{load, parser, pick_agent};
 
 fn temp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("lob-test-{}-{}", name, std::process::id()));
+    let d = std::env::temp_dir().join(format!("astac-test-{}-{}", name, std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
 }
 
 fn errors(src: &str) -> String {
-    match load("test.lob", src) {
+    match load("test.astac", src) {
         Ok(_) => panic!("expected the checker to refuse this:\n{}", src),
         Err(e) => e,
     }
@@ -24,7 +24,7 @@ struct Ran {
 }
 
 fn run(src: &str, folder: &PathBuf, answers: Vec<bool>) -> Ran {
-    let l = load("test.lob", src).unwrap_or_else(|e| panic!("{}", e));
+    let l = load("test.astac", src).unwrap_or_else(|e| panic!("{}", e));
     let agent = pick_agent(&l.prog, None).unwrap();
     let mut rt = Runtime::new(&l.prog, agent, Approver::Answers(answers), folder.clone());
     rt.echo = false;
@@ -44,8 +44,8 @@ fn example(name: &str) -> String {
 #[test]
 fn hello_and_basics() {
     let d = temp("basics");
-    assert_eq!(run(&example("hello.lob"), &d, vec![]).out, vec!["Hello, Dana. Lob is running."]);
-    let r = run(&example("basics.lob"), &d, vec![]);
+    assert_eq!(run(&example("hello.astac"), &d, vec![]).out, vec!["Hello, Dana. Astac is running."]);
+    let r = run(&example("basics.astac"), &d, vec![]);
     assert_eq!(r.out[0], "3 items, $628.00 in all");
     assert_eq!(r.out[1], "Over $100: Cedar boards");
     assert_eq!(r.out[2], "Counted to 3");
@@ -65,7 +65,7 @@ fn northwind(name: &str) -> PathBuf {
 #[test]
 fn ledger_pays_only_what_was_approved() {
     let d = northwind("ledger-1");
-    let r = run(&example("ledger.lob"), &d, vec![true, false]);
+    let r = run(&example("ledger.astac"), &d, vec![true, false]);
     // third invoice: no more answers, so the default is no
     assert_eq!(r.err, None);
     assert!(r.out.contains(&"Paid Figma".to_string()));
@@ -80,7 +80,7 @@ fn ledger_pays_only_what_was_approved() {
 #[test]
 fn spend_limit_holds_even_after_a_yes() {
     let d = northwind("ledger-2");
-    let r = run(&example("ledger.lob"), &d, vec![true, true, true]);
+    let r = run(&example("ledger.astac"), &d, vec![true, true, true]);
     assert!(r.err.unwrap().contains("would go over this agent's limit of $500.00"));
     assert!(r.receipts.iter().any(|(t, s)| t.starts_with("pay.send $4,860.00") && *s == Status::Blocked));
     let pays = std::fs::read_to_string(d.join("payments.txt")).unwrap();
@@ -93,12 +93,12 @@ fn inbox_sends_only_after_yes() {
     std::fs::create_dir_all(d.join("mail/inbox")).unwrap();
     std::fs::write(d.join("mail/inbox/01.txt"), "From: priya@acme.com\nSubject: Urgent: agenda\n\nToday please.\n").unwrap();
     std::fs::write(d.join("mail/inbox/02.txt"), "From: news@x.com\nSubject: Weekly\n\nHello\n").unwrap();
-    let r = run(&example("inbox.lob"), &d, vec![false]);
+    let r = run(&example("inbox.astac"), &d, vec![false]);
     assert_eq!(r.out[0], "2 emails, 1 urgent");
     assert!(d.join("drafts/2026-12-20-priya@acme.com.txt").exists());
     assert!(!d.join("mail/sent").exists());
     std::fs::remove_dir_all(d.join("drafts")).unwrap();
-    let r = run(&example("inbox.lob"), &d, vec![true]);
+    let r = run(&example("inbox.astac"), &d, vec![true]);
     assert_eq!(r.err, None);
     let sent = std::fs::read_to_string(d.join("mail/sent/001.txt")).unwrap();
     assert!(sent.starts_with("To: priya@acme.com\nSubject: Re: Urgent: agenda"));
@@ -106,14 +106,14 @@ fn inbox_sends_only_after_yes() {
 
 #[test]
 fn refused_programs() {
-    let e = errors(&example("refused/no-ask.lob"));
+    let e = errors(&example("refused/no-ask.astac"));
     assert!(e.contains("Sending money can't be undone, so a person has to say yes first."), "{}", e);
     assert!(!e.contains("mark main"), "{}", e);
-    let e = errors(&example("refused/not-given.lob"));
+    let e = errors(&example("refused/not-given.astac"));
     assert!(e.contains("Ledger can't use mail. It was only given: files."), "{}", e);
-    let e = errors(&example("refused/hidden-bang.lob"));
+    let e = errors(&example("refused/hidden-bang.astac"));
     assert!(e.contains("write files.delete!(…)"), "{}", e);
-    let e = errors(&example("refused/sneaky-helper.lob"));
+    let e = errors(&example("refused/sneaky-helper.astac"));
     assert!(e.contains("files.read uses files, but peek doesn't say so."), "{}", e);
     assert!(e.contains("Did you mean secret?"), "{}", e);
     assert!(e.contains("2 problems found. Nothing ran."), "{}", e);
@@ -122,7 +122,7 @@ fn refused_programs() {
 #[test]
 fn pass_it_on() {
     let d = temp("rent");
-    let r = run(&example("pass-it-on.lob"), &d, vec![true]);
+    let r = run(&example("pass-it-on.astac"), &d, vec![true]);
     assert_eq!(r.err, None);
     assert!(r.receipts.contains(&("pay.send $1,800.00 to Landlord".into(), Status::YouApproved)));
     // a ! helper can't be called without ask
@@ -189,7 +189,7 @@ fn types_and_syntax() {
     let e = errors("fn f() -> Int {\n  \"no\"\n}\nfn main() {\n}\n");
     assert!(e.contains("f should give back Int, but its last line gives Text."), "{}", e);
     let e = errors("type P {\n  name: String\n}\nfn main() {\n}\n");
-    assert!(e.contains("Lob calls this type Text."), "{}", e);
+    assert!(e.contains("Astac calls this type Text."), "{}", e);
     let e = errors("fn main() {\n  let xs = []\n}\n");
     assert!(e.contains("can't tell what goes in this empty list"), "{}", e);
     let e = errors("fn main() {\n  print(\"a\") print(\"b\")\n}\n");
@@ -202,4 +202,108 @@ fn money_and_text() {
     let r = run("fn main() {\n  let a = $1,234.56\n  print(\"{a + $0.44} {[$1, $2.50].sum()} {$10 / 3} {-$2}\")\n  print(\"{parse_money(\" $4,860.00 \")}\")\n  print(\"{\"a,b\".split(\",\").join(\" & \")}\")\n}\n", &d, vec![]);
     assert_eq!(r.err, None);
     assert_eq!(r.out, vec!["$1,235.00 $3.50 $3.33 -$2.00", "$4,860.00", "a & b"]);
+}
+
+// ---- 0.2: the web, the calendar, code, models, when an agent runs, and `else` ----
+
+#[test]
+fn web_only_opens_listed_sites() {
+    let ok = r#"agent Rates {
+  uses web, files
+  sites "ecb.europa.eu"
+  runs "every weekday at 8:00"
+  fn main() {
+    let t = web.read("https://www.ecb.europa.eu/rates/usd") else "none"
+    print(t)
+    let u = web.read("https://ecb.europa.eu/missing") else "no page"
+    print(u)
+  }
+}"#;
+    let d = temp("web");
+    std::fs::create_dir_all(d.join("web/www.ecb.europa.eu")).unwrap();
+    std::fs::write(d.join("web/www.ecb.europa.eu/rates-usd.txt"), "1.17").unwrap();
+    let r = run(ok, &d, vec![]);
+    assert_eq!(r.err, None);
+    assert_eq!(r.out, vec!["1.17", "no page"]);
+    assert_eq!(r.receipts.len(), 1);
+
+    assert!(errors("agent A {\n  uses web\n  fn main() { print(\"x\") }\n}").contains("doesn't say which websites"));
+    assert!(errors("agent A {\n  uses web\n  sites \"a.com\"\n  fn main() { print(web.read(\"https://b.com/x\")) }\n}").contains("b.com isn't on A's list"));
+    assert!(errors("agent A {\n  uses web\n  sites \"a.com\"\n  fn main() { print(web.read(\"http://a.com/x\")) }\n}").contains("isn't an address"));
+    assert!(errors("agent A {\n  uses files\n  sites \"a.com\"\n  fn main() { print(\"x\") }\n}").contains("can't use the web"));
+    assert!(errors("agent A {\n  uses web\n  sites \"a.com/x\"\n  fn main() { print(\"x\") }\n}").contains("isn't a website name"));
+}
+
+#[test]
+fn an_address_made_while_running_is_checked_too() {
+    // The checker can't see these, so the runtime has to. `else` must not hide it.
+    for made in ["evil.com", "a.com.evil.com", "nota.com", "a.com@evil.com", "a.com:8080"] {
+        let src = format!("agent A {{\n  uses web\n  sites \"a.com\"\n  fn main() {{\n    let h = \"{}\"\n    print(web.read(\"https://{{h}}/x\") else \"hidden\")\n  }}\n}}", made);
+        let r = run(&src, &temp("made"), vec![]);
+        assert!(r.err.is_some(), "{} was let through", made);
+        assert!(r.out.is_empty());
+    }
+}
+
+#[test]
+fn web_paths_stay_in_the_folder() {
+    let d = temp("dots");
+    std::fs::write(d.join("secret.txt"), "secret").unwrap();
+    let r = run("agent A {\n  uses web\n  sites \"a.com\"\n  fn main() {\n    let p = \"../../secret\"\n    print(web.read(\"https://a.com/{p}\") else \"none\")\n  }\n}", &d, vec![]);
+    assert!(r.out.iter().all(|l| !l.contains("secret")));
+}
+
+#[test]
+fn permanent_actions_in_the_new_ones_need_a_yes() {
+    for call in ["web.send!(\"https://a.com/form\", \"hi\")", "calendar.invite!(\"p@x.com\", \"Lunch\", \"2026-12-28\", \"12:00\")", "calendar.remove!(\"Lunch\", \"2026-12-28\")", "code.push!(\"Fix\")"] {
+        let bare = format!("agent A {{\n  uses web, calendar, code\n  sites \"a.com\"\n  fn main() {{\n    {}\n  }}\n}}", call);
+        assert!(errors(&bare).contains("a person has to say yes first"), "{}", call);
+        let asked = format!("agent A {{\n  uses web, calendar, code\n  sites \"a.com\"\n  fn main() {{\n    ask \"OK?\" {{ {} }}\n  }}\n}}", call);
+        let r = run(&asked, &temp("no"), vec![false]);
+        assert!(r.err.is_none() && r.receipts.iter().all(|(_, s)| *s == Status::Declined), "{}", call);
+    }
+}
+
+#[test]
+fn calendar_code_and_model() {
+    let d = temp("cal");
+    std::fs::create_dir_all(d.join("code")).unwrap();
+    std::fs::write(d.join("code/npm-test.txt"), "failed\n2 tests failed").unwrap();
+    std::fs::write(d.join("model.txt"), "Two tests need fixing.").unwrap();
+    let src = r#"agent A {
+  uses calendar, code, model
+  fn main() {
+    calendar.add("Lunch", "2026-12-28", "12:00")
+    ask "Invite Priya?" { calendar.invite!("priya@x.com", "Review", "2026-12-28", "09:30") }
+    for e in calendar.events("2026-12-28") { print("{e.time} {e.title}") }
+    let r = code.run("npm test")
+    if not r.ok { print(model.answer("What broke?", r.text) else "No model") }
+  }
+}"#;
+    let r = run(src, &d, vec![true]);
+    assert_eq!(r.err, None);
+    assert_eq!(r.out[1..], ["09:30 Review", "12:00 Lunch", "Two tests need fixing."]);
+}
+
+#[test]
+fn else_is_only_for_things_that_might_not_work() {
+    assert!(errors("fn two() -> Int { 2 }\nfn main() { let x = two() else 3\n print(x) }").contains("might not work out"));
+    assert!(errors("agent A {\n  uses files\n  fn main() { let x = files.read(\"a\") else 3\n print(x) }\n}").contains("the else gives Int"));
+    assert!(errors("agent A {\n  uses pay\n  fn main() { ask \"?\" { pay.send!(\"a\", $1, \"b\") else print(\"x\") } }\n}").contains("might not work out"));
+    let r = run("fn main() { let x = parse_money(\"abc\") else $5\n print(x) }", &temp("else"), vec![]);
+    assert_eq!(r.out, vec!["$5.00"]);
+}
+
+#[test]
+fn going_over_the_limit_is_not_something_else_can_hide() {
+    let r = run("agent A {\n  uses files\n  fn main() { print(files.read(\"../x\") else \"hidden\") }\n}", &temp("esc"), vec![]);
+    assert!(r.err.unwrap().contains("outside this program's folder"));
+}
+
+#[test]
+fn runs_is_plain_words() {
+    for ok in ["every hour", "every day at 7:30", "every weekday at 8:00", "every Friday at 16:00", "when mail arrives"] {
+        run(&format!("agent A {{\n  uses clock\n  runs \"{}\"\n  fn main() {{ print(\"x\") }}\n}}", ok), &temp("runs"), vec![]);
+    }
+    assert!(errors("agent A {\n  uses clock\n  runs \"now and then\"\n  fn main() { print(\"x\") }\n}").contains("doesn't know when"));
 }

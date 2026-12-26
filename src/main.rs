@@ -1,7 +1,7 @@
-// lob: the Lob language for LobstackOS.
+// astac: the Astac language for LobstackOS.
 //
-//   lob run  program.lob   check it, then run it
-//   lob check program.lob  only check it
+//   astac run  program.astac   check it, then run it
+//   astac check program.astac  only check it
 
 mod ast;
 mod check;
@@ -9,6 +9,7 @@ mod diag;
 mod interp;
 mod lexer;
 mod parser;
+mod vfs;
 
 #[cfg(test)]
 mod tests;
@@ -19,7 +20,7 @@ use std::process::ExitCode;
 use diag::{Diag, Sources};
 use interp::{Approver, Receipt, Runtime};
 
-pub const PRELUDE: &str = include_str!("prelude.lob");
+pub const PRELUDE: &str = include_str!("prelude.astac");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct Loaded {
@@ -95,12 +96,12 @@ fn receipts_json(rs: &[Receipt]) -> String {
     format!("[\n{}\n]\n", items.join(",\n"))
 }
 
-const HELP: &str = "Lob, the language of LobstackOS
+const HELP: &str = "Astac, the language of LobstackOS
 
 Usage:
-  lob run <file.lob> [options]   Check the program, then run it
-  lob check <file.lob>           Only check it
-  lob version
+  astac run <file.astac> [options]   Check the program, then run it
+  astac check <file.astac>           Only check it
+  astac version
 
 Options for run:
   --agent <Name>      Which agent to start, if the file has more than one
@@ -117,7 +118,7 @@ fn main() -> ExitCode {
     };
     match cmd.as_str() {
         "version" | "--version" | "-V" => {
-            println!("lob {}", VERSION);
+            println!("astac {}", VERSION);
             return ExitCode::SUCCESS;
         }
         "help" | "--help" | "-h" => {
@@ -126,7 +127,7 @@ fn main() -> ExitCode {
         }
         "run" | "check" => {}
         other => {
-            eprintln!("lob doesn't know the command '{}'.\n\n{}", other, HELP);
+            eprintln!("astac doesn't know the command '{}'.\n\n{}", other, HELP);
             return ExitCode::from(2);
         }
     }
@@ -157,7 +158,7 @@ fn main() -> ExitCode {
         i += 1;
     }
     let Some(file) = file else {
-        eprintln!("Which file? For example: lob {} hello.lob", cmd);
+        eprintln!("Which file? For example: astac {} hello.astac", cmd);
         return ExitCode::from(2);
     };
     let src = match std::fs::read_to_string(&file) {

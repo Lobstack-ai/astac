@@ -1,5 +1,0 @@
-// The smallest Lob program.
-fn main() {
-  let name = "Dana"
-  print("Hello, {name}. Lob is running.")
-}

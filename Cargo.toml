@@ -1,7 +1,21 @@
 [package]
-name = "lob"
-description = "Lob, the language of LobstackOS"
-version = "0.1.0"
+name = "astac"
+description = "Astac, the language of LobstackOS"
+version = "0.2.0"
 edition = "2024"
 
 [dependencies]
+
+[lib]
+name = "astacweb"
+path = "src/web.rs"
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "astac"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "unwind"

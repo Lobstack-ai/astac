@@ -109,6 +109,9 @@ pub enum Approver {
     /// Answers decided ahead of time, for tests and scripted runs.
     #[cfg_attr(not(test), allow(dead_code))]
     Answers(Vec<bool>),
+    /// Answers so far; when they run out, the run pauses at the ask (LobstackOS shows the card).
+    #[allow(dead_code)]
+    Pause(Vec<bool>),
     All(bool),
 }
 
@@ -117,6 +120,7 @@ pub struct Runtime<'p> {
     agent_fns: HashMap<String, &'p FnDecl>,
     pub agent: Option<String>,
     spend_limit: Option<i64>,
+    sites: Vec<String>,
     spent: i64,
     approved: usize,
     approver: Approver,
@@ -125,11 +129,18 @@ pub struct Runtime<'p> {
     pub out: Vec<String>,
     pub echo: bool,
     clock: Box<dyn Fn() -> (String, String)>,
+    pub waiting: Option<String>,
 }
+
+/// The message a run stops with when it is waiting at an ask for a person.
+pub const WAITING: &str = "\u{0}waiting";
 
 pub enum Ctrl {
     Return(Val),
     Fail(Diag),
+    /// Something outside didn't work out (no such page, no such file). `else` can pick it up.
+    /// A broken rule is always Fail, so no program can carry on past one.
+    Miss(Diag),
 }
 
 type R<T> = Result<T, Ctrl>;
@@ -174,6 +185,7 @@ impl<'p> Runtime<'p> {
             agent_fns,
             agent: agent.map(|a| a.name.clone()),
             spend_limit: agent.and_then(|a| a.spend_limit.map(|l| l.0)),
+            sites: agent.map(|a| a.sites.iter().map(|s| s.0.clone()).collect()).unwrap_or_default(),
             spent: 0,
             approved: 0,
             approver,
@@ -182,6 +194,7 @@ impl<'p> Runtime<'p> {
             out: vec![],
             echo: true,
             clock: Box::new(now_utc),
+            waiting: None,
         }
     }
 
@@ -211,7 +224,7 @@ impl<'p> Runtime<'p> {
         };
         match self.call_fn(main, vec![]) {
             Ok(_) | Err(Ctrl::Return(_)) => Ok(()),
-            Err(Ctrl::Fail(d)) => Err(d),
+            Err(Ctrl::Fail(d)) | Err(Ctrl::Miss(d)) => Err(d),
         }
     }
 
@@ -277,7 +290,7 @@ impl<'p> Runtime<'p> {
                     self.block(body, env)?;
                     n += 1;
                     if n > 10_000_000 {
-                        return fail("This loop ran ten million times, so Lob stopped it.", *span);
+                        return fail("This loop ran ten million times, so Astac stopped it.", *span);
                     }
                 }
                 Ok(Val::Nothing)
@@ -417,9 +430,17 @@ impl<'p> Runtime<'p> {
                 }
             }
             Expr::Block(b) => self.block(b, env)?,
-            Expr::Ask { question, then, els, .. } => {
+            Expr::Or { try_, other, .. } => match self.expr(try_, env) {
+                Err(Ctrl::Miss(_)) => self.expr(other, env)?,
+                r => r?,
+            },
+            Expr::Ask { question, then, els, span } => {
                 let Val::Text(q) = self.expr(question, env)? else { unreachable!() };
-                if self.decide(&q) {
+                let yes = self.decide(&q);
+                if self.waiting.is_some() {
+                    return Err(Ctrl::Fail(Diag::new(WAITING, *span)));
+                }
+                if yes {
                     self.approved += 1;
                     let r = self.block(then, env);
                     self.approved -= 1;
@@ -455,6 +476,15 @@ impl<'p> Runtime<'p> {
                 self.say(format!("  ? {} asks: {}  -> {}", who, q, if b { "yes" } else { "no" }));
                 b
             }
+            Approver::Pause(v) => {
+                if v.is_empty() {
+                    self.waiting = Some(q.to_string());
+                    return false;
+                }
+                let b = v.remove(0);
+                self.say(format!("  ? {} asks: {}  -> {}", who, q, if b { "yes" } else { "no" }));
+                b
+            }
             Approver::Person => {
                 print!("\n  ┌ {} is waiting for your yes\n  │ {}\n  └ Approve? [y/N] ", who, q);
                 let _ = std::io::stdout().flush();
@@ -479,7 +509,7 @@ impl<'p> Runtime<'p> {
                     "parse_money" => {
                         let Val::Text(t) = &args[0] else { unreachable!() };
                         return parse_money(t).map(Val::Money).ok_or_else(|| {
-                            Ctrl::Fail(Diag::new(format!("\"{}\" isn't a money amount. Lob reads amounts like $240 or 1,240.50.", t.trim()), span))
+                            Ctrl::Miss(Diag::new(format!("\"{}\" isn't a money amount. Astac reads amounts like $240 or 1,240.50.", t.trim()), span))
                         });
                     }
                     "float" => {
@@ -503,7 +533,7 @@ impl<'p> Runtime<'p> {
             Expr::Field(obj, m, _) => {
                 if let Expr::Ident(cap, _) = &**obj {
                     let is_var = env.iter().any(|s| s.contains_key(cap));
-                    if !is_var && matches!(cap.as_str(), "files" | "mail" | "pay" | "clock") {
+                    if !is_var && matches!(cap.as_str(), "files" | "mail" | "pay" | "clock" | "web" | "calendar" | "code" | "model") {
                         return self.capability(cap, m, args, span);
                     }
                 }
@@ -565,14 +595,32 @@ impl<'p> Runtime<'p> {
         let rel = Path::new(p);
         let ok = !p.is_empty() && rel.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
         if !ok {
-            return fail(format!("\"{}\" is outside this program's folder. Lob programs can only reach files inside the folder they were given.", p), span);
+            return fail(format!("\"{}\" is outside this program's folder. Astac programs can only reach files inside the folder they were given.", p), span);
         }
         Ok(self.root.join(rel))
     }
 
+    /// An address is only good if it's https and on the agent's own list. Second lock: the checker looks too.
+    fn site(&mut self, action: &str, url: &str, span: Span) -> R<PathBuf> {
+        let Some(host) = crate::check::site_of(url) else {
+            return fail(format!("\"{}\" isn't an address Astac can open. It needs to start with https://.", url), span);
+        };
+        if !crate::check::site_ok(&host, &self.sites) {
+            self.receipt(action, format!("{} (not on its list)", host), Status::Blocked);
+            return fail(format!("{} isn't on this agent's list of websites, so it was stopped.", host), span);
+        }
+        let rest = url.trim()[8..].split(['?', '#']).next().unwrap_or("").trim_matches('/').to_string();
+        let path = rest.split_once('/').map(|x| x.1.replace('/', "-")).filter(|x| !x.is_empty()).unwrap_or("index".into());
+        if path.contains("..") {
+            return fail(format!("\"{}\" isn't an address Astac can open.", url), span);
+        }
+        Ok(self.root.join("web").join(host).join(format!("{}.txt", path)))
+    }
+
     fn capability(&mut self, cap: &str, op: &str, args: Vec<Val>, span: Span) -> R<Val> {
         let action = format!("{}.{}", cap, op);
-        let irreversible = matches!((cap, op), ("files", "write") | ("files", "delete") | ("mail", "send") | ("pay", "send"));
+        let irreversible = matches!((cap, op), ("files", "write") | ("files", "delete") | ("mail", "send") | ("pay", "send")
+            | ("web", "send") | ("calendar", "invite") | ("calendar", "remove") | ("code", "push"));
         if irreversible && self.approved == 0 {
             self.receipt(&action, "no one approved it".into(), Status::Blocked);
             return fail(format!("{} was stopped because no one approved it.", action), span);
@@ -582,14 +630,13 @@ impl<'p> Runtime<'p> {
             Val::Text(t) => t.clone(),
             other => other.to_string(),
         };
-        let io = |e: std::io::Error, what: String| Ctrl::Fail(Diag::new(format!("Couldn't {}: {}.", what, e.to_string().to_lowercase()), span));
+        let io = |e: std::io::Error, what: String| Ctrl::Miss(Diag::new(format!("Couldn't {}: {}.", what, e.to_string().to_lowercase()), span));
         let result = match (cap, op) {
             ("files", "list") => {
                 let dir = self.path(&text(0), span)?;
-                let mut names: Vec<String> = std::fs::read_dir(&dir)
+                let mut names: Vec<String> = crate::vfs::names(&dir)
                     .map_err(|e| io(e, format!("open the folder \"{}\"", text(0))))?
-                    .filter_map(|e| e.ok())
-                    .map(|e| e.file_name().to_string_lossy().to_string())
+                    .into_iter()
                     .filter(|n| !n.starts_with('.'))
                     .collect();
                 names.sort();
@@ -598,50 +645,48 @@ impl<'p> Runtime<'p> {
             }
             ("files", "read") => {
                 let p = self.path(&text(0), span)?;
-                let s = std::fs::read_to_string(&p).map_err(|e| io(e, format!("read \"{}\"", text(0))))?;
+                let s = crate::vfs::read(&p).map_err(|e| io(e, format!("read \"{}\"", text(0))))?;
                 self.receipt(&action, format!("\"{}\"", text(0)), status);
                 Val::Text(s)
             }
             ("files", "exists") => {
                 let p = self.path(&text(0), span)?;
-                Val::Bool(p.exists())
+                Val::Bool(crate::vfs::exists(&p))
             }
             ("files", "save") => {
                 let p = self.path(&text(0), span)?;
-                if p.exists() {
+                if crate::vfs::exists(&p) {
                     return fail(format!("\"{}\" already exists, and save never replaces a file. Use files.write! inside ask to replace it.", text(0)), span);
                 }
                 if let Some(d) = p.parent() {
-                    std::fs::create_dir_all(d).map_err(|e| io(e, "make the folder".into()))?;
+                    crate::vfs::mkdirs(d).map_err(|e| io(e, "make the folder".into()))?;
                 }
-                std::fs::write(&p, text(1)).map_err(|e| io(e, format!("save \"{}\"", text(0))))?;
+                crate::vfs::write(&p, &text(1)).map_err(|e| io(e, format!("save \"{}\"", text(0))))?;
                 self.receipt(&action, format!("\"{}\"", text(0)), status);
                 Val::Nothing
             }
             ("files", "write") => {
                 let p = self.path(&text(0), span)?;
                 if let Some(d) = p.parent() {
-                    std::fs::create_dir_all(d).map_err(|e| io(e, "make the folder".into()))?;
+                    crate::vfs::mkdirs(d).map_err(|e| io(e, "make the folder".into()))?;
                 }
-                std::fs::write(&p, text(1)).map_err(|e| io(e, format!("write \"{}\"", text(0))))?;
+                crate::vfs::write(&p, &text(1)).map_err(|e| io(e, format!("write \"{}\"", text(0))))?;
                 self.receipt(&action, format!("\"{}\"", text(0)), status);
                 Val::Nothing
             }
             ("files", "delete") => {
                 let p = self.path(&text(0), span)?;
-                std::fs::remove_file(&p).map_err(|e| io(e, format!("delete \"{}\"", text(0))))?;
+                crate::vfs::remove(&p).map_err(|e| io(e, format!("delete \"{}\"", text(0))))?;
                 self.receipt(&action, format!("\"{}\"", text(0)), status);
                 Val::Nothing
             }
             ("mail", "inbox") => {
                 let dir = self.root.join("mail").join("inbox");
-                let mut names: Vec<PathBuf> = std::fs::read_dir(&dir)
-                    .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().map(|x| x == "txt").unwrap_or(false)).collect())
-                    .unwrap_or_default();
+                let mut names: Vec<PathBuf> = crate::vfs::paths(&dir).into_iter().filter(|p| p.extension().map(|x| x == "txt").unwrap_or(false)).collect();
                 names.sort();
                 let mut mails = Vec::new();
                 for p in names {
-                    let s = std::fs::read_to_string(&p).unwrap_or_default();
+                    let s = crate::vfs::read(&p).unwrap_or_default();
                     let (head, body) = s.split_once("\n\n").unwrap_or((&s, ""));
                     let field = |k: &str| head.lines().find_map(|l| l.strip_prefix(k)).map(|v| v.trim().to_string()).unwrap_or_default();
                     mails.push(Val::Record("Email".into(), vec![
@@ -655,10 +700,10 @@ impl<'p> Runtime<'p> {
             }
             ("mail", "send") => {
                 let dir = self.root.join("mail").join("sent");
-                std::fs::create_dir_all(&dir).map_err(|e| io(e, "make the sent folder".into()))?;
-                let n = std::fs::read_dir(&dir).map(|r| r.count()).unwrap_or(0) + 1;
+                crate::vfs::mkdirs(&dir).map_err(|e| io(e, "make the sent folder".into()))?;
+                let n = crate::vfs::names(&dir).map(|r| r.len()).unwrap_or(0) + 1;
                 let body = format!("To: {}\nSubject: {}\n\n{}\n", text(0), text(1), text(2));
-                std::fs::write(dir.join(format!("{:03}.txt", n)), body).map_err(|e| io(e, "send the email".into()))?;
+                crate::vfs::write(&dir.join(format!("{:03}.txt", n)), &body).map_err(|e| io(e, "send the email".into()))?;
                 self.receipt(&action, format!("to {}: \"{}\"", text(0), text(1)), status);
                 Val::Nothing
             }
@@ -677,10 +722,75 @@ impl<'p> Runtime<'p> {
                 self.spent += amt;
                 let line = format!("{}\t{}\t{}\t{}\n", (self.clock)().0, text(0), money(amt), text(2));
                 let p = self.root.join("payments.txt");
-                let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&p).map_err(|e| io(e, "record the payment".into()))?;
-                f.write_all(line.as_bytes()).map_err(|e| io(e, "record the payment".into()))?;
+                crate::vfs::append(&p, &line).map_err(|e| io(e, "record the payment".into()))?;
                 self.receipt(&action, format!("{} to {}", money(amt), text(0)), status);
                 Val::Nothing
+            }
+            ("web", "read") => {
+                let p = self.site(&action, &text(0), span)?;
+                let t = crate::vfs::read(&p).map_err(|_| Ctrl::Miss(Diag::new(format!("{} didn't answer.", text(0)), span)))?;
+                self.receipt(&action, text(0), status);
+                Val::Text(t)
+            }
+            ("web", "send") => {
+                self.site(&action, &text(0), span)?;
+                let p = self.root.join("web").join("sent.txt");
+                crate::vfs::append(&p, &format!("{}\t{}\n", text(0), text(1).replace('\n', " "))).map_err(|e| io(e, "send it".into()))?;
+                self.receipt(&action, format!("to {}", text(0)), status);
+                Val::Nothing
+            }
+            ("calendar", "events") => {
+                let s = crate::vfs::read(&self.root.join("calendar.txt")).unwrap_or_default();
+                let day = text(0);
+                let mut ev: Vec<(String, String, String)> = s.lines().filter_map(|l| {
+                    let f: Vec<&str> = l.split('\t').collect();
+                    if f.len() >= 3 && f[0] == day { Some((f[0].into(), f[1].into(), f[2].into())) } else { None }
+                }).collect();
+                ev.sort();
+                self.receipt(&action, format!("{} ({} event{})", day, ev.len(), if ev.len() == 1 { "" } else { "s" }), status);
+                Val::List(ev.into_iter().map(|(d, t, n)| Val::Record("Event".into(), vec![
+                    ("title".into(), Val::Text(n)), ("day".into(), Val::Text(d)), ("time".into(), Val::Text(t))])).collect())
+            }
+            ("calendar", "add") | ("calendar", "invite") => {
+                let k = if op == "invite" { 1 } else { 0 };
+                let (title, day, time) = (text(k), text(k + 1), text(k + 2));
+                let who = if k == 1 { format!("\t{}", text(0)) } else { String::new() };
+                crate::vfs::append(&self.root.join("calendar.txt"), &format!("{}\t{}\t{}{}\n", day, time, title, who)).map_err(|e| io(e, "add the event".into()))?;
+                self.receipt(&action, if k == 1 { format!("{} to \"{}\", {} {}", text(0), title, day, time) } else { format!("\"{}\", {} {}", title, day, time) }, status);
+                Val::Nothing
+            }
+            ("calendar", "remove") => {
+                let p = self.root.join("calendar.txt");
+                let s = crate::vfs::read(&p).unwrap_or_default();
+                let keep: Vec<&str> = s.lines().filter(|l| { let f: Vec<&str> = l.split('\t').collect(); !(f.len() >= 3 && f[0] == text(1) && f[2] == text(0)) }).collect();
+                if keep.len() == s.lines().count() {
+                    return Err(Ctrl::Miss(Diag::new(format!("There's no \"{}\" on {}.", text(0), text(1)), span)));
+                }
+                crate::vfs::write(&p, &keep.iter().map(|l| format!("{}\n", l)).collect::<String>()).map_err(|e| io(e, "remove the event".into()))?;
+                self.receipt(&action, format!("\"{}\", {}", text(0), text(1)), status);
+                Val::Nothing
+            }
+            ("code", "run") => {
+                // Commands run in LobstackOS's sandbox: this folder, no network. Outside it, only recorded results count.
+                let slug: String = text(0).to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+                let s = crate::vfs::read(&self.root.join("code").join(format!("{}.txt", slug)))
+                    .map_err(|_| Ctrl::Miss(Diag::new(format!("\"{}\" didn't run: there's no sandbox here for it.", text(0)), span)))?;
+                let (first, rest) = s.split_once('\n').unwrap_or((&s, ""));
+                let ok = first.trim() == "ok";
+                self.receipt(&action, format!("\"{}\" {}", text(0), if ok { "passed" } else { "failed" }), status);
+                Val::Record("Outcome".into(), vec![("ok".into(), Val::Bool(ok)), ("text".into(), Val::Text(rest.trim_end().to_string()))])
+            }
+            ("code", "push") => {
+                crate::vfs::append(&self.root.join("code").join("pushed.txt"), &format!("{}\n", text(0))).map_err(|e| io(e, "push the code".into()))?;
+                self.receipt(&action, format!("\"{}\"", text(0)), status);
+                Val::Nothing
+            }
+            ("model", "answer") => {
+                // The model an agent uses is picked on its page, not in its code. Outside LobstackOS there is none.
+                let s = crate::vfs::read(&self.root.join("model.txt"))
+                    .map_err(|_| Ctrl::Miss(Diag::new("There's no model here to ask.", span)))?;
+                self.receipt(&action, format!("\"{}\"", text(0)), status);
+                Val::Text(s.trim_end().to_string())
             }
             ("clock", "today") => Val::Text((self.clock)().0),
             ("clock", "time") => Val::Text((self.clock)().1),

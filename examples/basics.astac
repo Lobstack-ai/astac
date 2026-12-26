@@ -1,4 +1,4 @@
-// The everyday parts of Lob: values, lists, records, loops and money.
+// The everyday parts of Astac: values, lists, records, loops and money.
 
 type Item {
   name: Text
