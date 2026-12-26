@@ -27,6 +27,7 @@ function call(mode, obj) {
 const example = (n) => readFileSync(at(`examples/${n}.astc`), "utf8")
 
 const files = { "invoices/a.txt": "Figma\n$45.00", "invoices/b.txt": "Fly.io\n$240.00" }
+const source0 = `agent R {\n  uses notify\n  fn main(who: Text) { notify.tell(who) }\n}`
 let r = astac("run", example("ledger"), "", "", files)
 assert.equal(r.waiting, "Pay Figma $45.00?")
 assert.equal(r.asker, "Ledger")
@@ -40,6 +41,7 @@ r = astac("check", example("refused/no-ask"))
 assert.equal(r.ok, false)
 assert.equal(r.problems[0].line, 5)
 assert.equal(astac("check", example("ledger")).agents[0].limit, "$500.00")
+assert.deepEqual(astac("check", source0).agents[0].needs, ["who"])
 assert.match(astac("explain", example("ledger")).text, /Asks first, every time: send money/)
 assert.match(astac("guide", "").guide, /Astac in one page/)
 

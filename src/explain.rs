@@ -183,6 +183,8 @@ pub struct Powers {
     pub permanent: Vec<String>,
     pub team: Vec<String>,
     pub tests: usize,
+    /// What it has to be given to start: the names main takes.
+    pub needs: Vec<String>,
 }
 
 /// The agent a program is for: the one that isn't on another agent's team.
@@ -228,6 +230,7 @@ pub fn powers(prog: &Program, a: &AgentDecl) -> Powers {
         permanent: permanent.into_iter().collect(),
         team,
         tests: prog.tests.len(),
+        needs: a.fns.iter().find(|f| f.name == "main").map(|f| f.params.iter().map(|p| p.name.clone()).collect()).unwrap_or_default(),
     }
 }
 
@@ -319,9 +322,9 @@ impl Powers {
 
     /// The same facts for the Store listing and the install screen.
     pub fn json(&self) -> String {
-        format!("{{\"name\":{},\"uses\":{},\"can\":{},\"asksFirst\":{},\"sites\":{},\"limit\":{},\"modelLimit\":{},\"team\":{},\"builds\":{},\"runs\":{},\"cron\":{},\"tests\":{}}}",
+        format!("{{\"name\":{},\"uses\":{},\"can\":{},\"asksFirst\":{},\"sites\":{},\"limit\":{},\"modelLimit\":{},\"team\":{},\"builds\":{},\"runs\":{},\"cron\":{},\"tests\":{},\"needs\":{}}}",
             json::q(&self.name), json::list(&self.uses), json::list(&self.can()), json::list(&self.permanent), json::list(&self.sites),
             json::maybe(self.spend.map(money).as_deref()), self.model, json::list(&self.team), json::list(&self.builds),
-            json::maybe(self.runs.as_deref()), json::maybe(self.runs.as_deref().and_then(crate::check::when).as_deref()), self.tests)
+            json::maybe(self.runs.as_deref()), json::maybe(self.runs.as_deref().and_then(crate::check::when).as_deref()), self.tests, json::list(&self.needs))
     }
 }
