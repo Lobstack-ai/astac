@@ -163,6 +163,7 @@ Agents, their notes and their receipts are kept in `.astac` inside the folder. T
 A run is a program, what it started from, and everything it was told. Give a program the same answers and it does the same things, so a kept run can be gone through again with a new version and nothing real happening. `workshop.rehearse(program, who)` and `astac rehearse` do that and compare the two.
 
 - **Better:** it no longer asks for something the person turned down, or it finishes where it used to stop.
+- **Better, for a run that broke off (0.6.2):** it does all the old one did and then gets past the place. What comes after isn't in the record, and the card says so.
 - **Worse:** it no longer does something the person said yes to, it stops where it used to finish, or it asks again for what was turned down.
 - **Different:** it would do something new, or do the same thing another way. Nobody has said whether they want that, so it isn't called better.
 - **Unknown:** it needs something the record doesn't hold. Nothing is guessed.

@@ -1376,3 +1376,32 @@ fn a_run_that_stopped_is_better_when_it_finishes() {
     assert_eq!(compare(&now, &torn, None).verdict, Verdict::Unknown);
     assert_eq!(compare(&now, &Json::Null, None).verdict, Verdict::Unknown);
 }
+
+#[test]
+fn drop_is_everything_after_the_first_few() {
+    let src = "fn main() {\n  print([1, 2, 3].drop(1))\n  print([1].drop(5))\n  print(\"héllo\".drop(2))\n  print(\"a:b:c\".split(\":\").drop(1).join(\":\"))\n}";
+    let r = run(src, &temp("drop"), vec![]);
+    assert_eq!((r.out, r.err), (["[2, 3]", "[]", "llo", "b:c"].map(String::from).to_vec(), None));
+}
+
+#[test]
+fn another_agent_sees_where_a_run_broke_off_and_nothing_else_about_it() {
+    let look = "agent Eye {\n  uses workshop\n  fn main() { for r in workshop.past(\"Worker\") { print(\"[{r.status} {r.detail}]\") } }\n}\ntest \"t\" {\n  trial.installed(\"agent Worker \\{\\n  fn main() \\{ \\}\\n\\}\")\n  trial.past(\"Worker\", \"run\", \"line 4\", \"Stopped\")\n  trial.past(\"Worker\", \"run\", \"line 4 of Ana's bill\", \"Stopped\")\n  trial.past(\"Worker\", \"pay.send\", \"$5 to Ana\", \"Declined\")\n  Eye.run()\n  expect trial.printed(\"[Stopped line 4]\")\n  expect not trial.printed(\"Ana\")\n  expect trial.printed(\"[Declined ]\")\n}";
+    let Ok(u) = crate::program::load("a.astc", look, &crate::program::no_files) else { panic!("{}", errors(look)) };
+    assert!(crate::interp::run_tests(&u.prog, 0).iter().all(|r| r.problem.is_none()));
+}
+
+#[test]
+fn getting_past_where_a_run_broke_off_counts_and_skipping_there_does_not() {
+    use crate::interp::rehearse::{compare, Verdict};
+    // The first receipt has no amount, so nothing after it was ever read.
+    let src = "agent R {\n  uses files, notify\n  fn main() {\n    for f in files.list(\"in\") {\n      let l = files.read(\"in/{f}\").lines()\n      notify.tell(l[1])\n    }\n  }\n}";
+    let run = kept(src, "", &|w, _| if w == "files.list" { r#""ok":true,"value":["a","b"]"#.into() } else { r#""ok":true,"value":"Taxi""#.into() });
+    let past = compare(&src.replace("notify.tell(l[1])", "notify.tell(l.drop(1).first() else \"none\")"), &run, None);
+    assert_eq!(past.verdict, Verdict::Better, "{:?}", past.lines);
+    assert!(past.lines[1].contains("isn't in the record"));
+    assert!(!past.kinds.join("").contains("Taxi"));
+    // It never looked at the one that broke the old version, so nothing is known about that.
+    let skips = compare(&src.replace("    for f in files.list(\"in\") {", "    for f in files.list(\"in\") {\n      if f == \"a\" { continue }"), &run, None);
+    assert_eq!(skips.verdict, Verdict::Unknown, "{:?}", skips.lines);
+}

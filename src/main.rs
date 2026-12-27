@@ -370,6 +370,10 @@ fn go_run(o: &Opts, u: &Unit, installed: bool) -> Out {
         if let Err(e) = workshop::remember_run(&mut rt.fs, &a.name, &interp::now_utc().0, &rs) {
             eprintln!("Couldn't keep the receipts: {}.", e);
         }
+        if let Err(d) = &result {
+            let (day, time) = interp::now_utc();
+            let _ = workshop::remember_stop(&mut rt.fs, &a.name, &day, &time, d.line(&u.sources));
+        }
     }
     result.map(|_| ()).map_err(|d| (1, format!("\n{}", render_runtime(&u.sources, &d))))
 }

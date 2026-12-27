@@ -1365,7 +1365,7 @@ impl Checker {
             (Ty::List(i), "join") if **i == Ty::Text => (vec![t("between", Ty::Text)], Ty::Text),
             (Ty::List(i), "first") | (Ty::List(i), "last") => (vec![], (**i).clone()),
             (Ty::List(_), "reverse") => (vec![], ot.clone()),
-            (Ty::List(_), "take") => (vec![t("count", Ty::Int)], ot.clone()),
+            (Ty::List(_), "take" | "drop") => (vec![t("count", Ty::Int)], ot.clone()),
             (Ty::List(_), "unique") => (vec![], ot.clone()),
             (Ty::List(i), "sort") if matches!(**i, Ty::Int | Ty::Float | Ty::Money | Ty::Text) => (vec![], ot.clone()),
             (Ty::List(i), "sort_by") if matches!(**i, Ty::Record(_)) => {
@@ -1403,7 +1403,7 @@ impl Checker {
             (Ty::Map(..), "len") => (vec![], Ty::Int),
             (Ty::Map(..), "is_empty") => (vec![], Ty::Bool),
             (Ty::Text, "replace") => (vec![t("from", Ty::Text), t("to", Ty::Text)], Ty::Text),
-            (Ty::Text, "take") => (vec![t("count", Ty::Int)], Ty::Text),
+            (Ty::Text, "take" | "drop") => (vec![t("count", Ty::Int)], Ty::Text),
             (Ty::Text, "contains") | (Ty::Text, "starts_with") | (Ty::Text, "ends_with") => (vec![t("text", Ty::Text)], Ty::Bool),
             (Ty::Text, "upper") | (Ty::Text, "lower") | (Ty::Text, "trim") => (vec![], Ty::Text),
             (Ty::Text, "lines") => (vec![], Ty::List(Box::new(Ty::Text))),
