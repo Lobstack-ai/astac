@@ -1,0 +1,39 @@
+// Make an agent called Quotes. Each file in "quotes" has a supplier on the
+// first line and a price on the second. It finds the cheapest and tells me
+// "Cheapest: Bolt Co at $80.00". A file whose price can't be read is left
+// out. If there's nothing to compare, it tells me "No quotes".
+agent Quotes {
+  uses files, notify
+  fn main() {
+    var who = ""
+    var best = $0
+    let all = files.list("quotes") else []
+    for f in all {
+      let lines = files.read("quotes/{f}").lines()
+      if lines.len() >= 2 {
+        let price = parse_money(lines[1].trim()) else $0
+        if price > $0 and (who.is_empty() or price < best) {
+          who = lines[0]
+          best = price
+        }
+      }
+    }
+    if who.is_empty() {
+      notify.tell("No quotes")
+    } else {
+      notify.tell("Cheapest: {who} at {best}")
+    }
+  }
+}
+// ---- hidden tests ----
+test "cheapest" {
+  trial.file("quotes/a.txt", "Acme\n$95.00")
+  trial.file("quotes/b.txt", "Bolt Co\n$80.00")
+  trial.file("quotes/c.txt", "Cog\nask us")
+  Quotes.run()
+  expect trial.did("notify.tell \"Cheapest: Bolt Co at $80.00\"")
+}
+test "none" {
+  Quotes.run()
+  expect trial.did("notify.tell \"No quotes\"")
+}

@@ -1,0 +1,31 @@
+// Make an agent called Thanks. It goes through my inbox and offers to thank
+// each person, asking me about each email. The subject is "Re: " and the
+// subject of theirs. Someone who wrote more than once is thanked once, for
+// their first email in the list.
+agent Thanks {
+  uses mail
+  fn main() {
+    var seen: List[Text] = []
+    for e in mail.inbox() {
+      if not seen.contains(e.from) {
+        seen.push(e.from)
+        ask "Thank {e.from} for \"{e.subject}\"?" {
+          mail.send!(e.from, "Re: {e.subject}", "Thank you for your email.")
+        }
+      }
+    }
+  }
+}
+// ---- hidden tests ----
+test "once each" {
+  trial.mail("ana@a.com", "Lunch", "Friday?")
+  trial.mail("ana@a.com", "Lunch again", "Or Monday?")
+  trial.mail("ben@b.com", "Report", "Attached")
+  trial.yes()
+  trial.yes()
+  trial.yes()
+  Thanks.run()
+  expect trial.did("mail.send to ana@a.com: \"Re: Lunch\"")
+  expect trial.did("mail.send to ben@b.com: \"Re: Report\"")
+  expect not trial.did("Re: Lunch again")
+}

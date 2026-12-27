@@ -123,7 +123,7 @@ An agent is a named program with a `uses` line, an optional spend limit, and a `
 
 An agent can't start itself: saving into the folder it watches stops it.
 
-**When something doesn't work** (new in 0.2). Put `else` after a call to say what to use instead: `let page = web.read(address) else ""`. It covers ordinary misses, such as a website that doesn't answer. It never covers a broken rule: a refused site or a payment over the limit still stops the program.
+**When something doesn't work** (new in 0.2). Put `else` after a call to say what to use instead: `let page = web.read(address) else ""`. It covers the whole chain before it, so `files.list("a").sort() else []` works too, and so does `for f in files.list("a") else [] { … }` (0.6.1). It covers ordinary misses, such as a website that doesn't answer. It never covers a broken rule: a refused site or a payment over the limit still stops the program.
 
 ### Teams (new in 0.3)
 
@@ -259,7 +259,6 @@ LobstackOS runs on a Linux kernel. The kernel and drivers stay in C and Rust, as
 ## 8. What's next
 
 1. **Mail and calendars from Google.**
-2. **A test of who writes good Astac**: plain-language jobs with hidden tests.
 3. **Outside agents** (Claude, Codex, Copilot) as team members under the same rules.
 4. **The Store takes Astac programs**, with signed versions.
 5. **Compile to WebAssembly components**, so a capability an agent wasn't given isn't there at all.

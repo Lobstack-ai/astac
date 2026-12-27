@@ -1,0 +1,34 @@
+// Make an agent called FollowUp. "waiting.txt" has one address on each line:
+// people who owe me an answer. If someone on it has an email in my inbox,
+// they've answered. For the others it asks me, and emails them with the
+// subject "Following up". It gives back, from main, how many it emailed.
+agent FollowUp {
+  uses files, mail
+  fn main() -> Int {
+    var answered: List[Text] = []
+    for e in mail.inbox() {
+      answered.push(e.from)
+    }
+    var sent = 0
+    for line in files.read("waiting.txt").lines() {
+      let who = line.trim()
+      if not who.is_empty() and not answered.contains(who) {
+        ask "Follow up with {who}?" {
+          mail.send!(who, "Following up", "Hi,\n\nDid you get a chance to look at this?")
+          sent += 1
+        }
+      }
+    }
+    sent
+  }
+}
+// ---- hidden tests ----
+test "only the silent ones" {
+  trial.file("waiting.txt", "ana@a.com\nben@b.com\ncy@c.com")
+  trial.mail("ben@b.com", "Re: thing", "Yes")
+  trial.yes()
+  trial.no()
+  expect FollowUp.run() == 1
+  expect trial.did("mail.send to ana@a.com: \"Following up\"")
+  expect not trial.did("mail.send to ben@b.com")
+}

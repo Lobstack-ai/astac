@@ -1,0 +1,30 @@
+// Make an agent called Pulse. Every hour it opens https://acme.com/ and
+// https://acme.com/shop. For each one that can't be opened, or that doesn't
+// have the word "Acme" in it, it tells me "Problem with
+// https://acme.com/shop". If both are fine it says nothing.
+agent Pulse {
+  uses web, notify
+  sites "acme.com"
+  runs "every hour"
+  fn main() {
+    for page in ["https://acme.com/", "https://acme.com/shop"] {
+      let text = web.read(page) else ""
+      if not text.contains("Acme") {
+        notify.tell("Problem with {page}")
+      }
+    }
+  }
+}
+// ---- hidden tests ----
+test "fine" {
+  trial.page("https://acme.com/", "Welcome to Acme")
+  trial.page("https://acme.com/shop", "Acme shop")
+  Pulse.run()
+  expect not trial.did("notify.tell")
+}
+test "one is broken, one is gone" {
+  trial.page("https://acme.com/", "502")
+  Pulse.run()
+  expect trial.did("notify.tell \"Problem with https://acme.com/\"")
+  expect trial.did("notify.tell \"Problem with https://acme.com/shop\"")
+}

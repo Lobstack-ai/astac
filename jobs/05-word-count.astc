@@ -1,0 +1,27 @@
+// Make an agent called Words. It reads "essay.txt" and gives back, from main,
+// how many words it has. Words are separated by spaces or line breaks, and
+// there may be several spaces in a row. If the file isn't there, it gives
+// back 0.
+agent Words {
+  uses files
+  fn main() -> Int {
+    let text = files.read("essay.txt") else ""
+    var n = 0
+    for line in text.lines() {
+      for word in line.split(" ") {
+        if not word.trim().is_empty() {
+          n += 1
+        }
+      }
+    }
+    n
+  }
+}
+// ---- hidden tests ----
+test "counts words" {
+  trial.file("essay.txt", "The quick  brown fox\n\njumps over   it ")
+  expect Words.run() == 7
+}
+test "no file" {
+  expect Words.run() == 0
+}

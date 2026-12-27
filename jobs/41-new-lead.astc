@@ -1,0 +1,29 @@
+// Make an agent called Leads. It starts when a row is added to my table
+// Leads. The row has "name" and "email". If there's an email, it asks me and
+// then emails them with the subject "Hello Ana", with their name. If the
+// email is missing or empty, it tells me "No email for Ana".
+agent Leads {
+  uses mail, notify
+  runs "when a row is added to Leads"
+  fn main(row: Data) {
+    let name = row.text("name") else "someone"
+    let email = row.text("email") else ""
+    if email.is_empty() {
+      notify.tell("No email for {name}")
+    } else {
+      ask "Say hello to {name}?" {
+        mail.send!(email, "Hello {name}", "Thanks for your interest.")
+      }
+    }
+  }
+}
+// ---- hidden tests ----
+test "greets" {
+  trial.yes()
+  Leads.run(trial.data("""{"name": "Ana", "email": "ana@a.com"}"""))
+  expect trial.did("mail.send to ana@a.com: \"Hello Ana\"")
+}
+test "missing" {
+  Leads.run(trial.data("""{"name": "Ben"}"""))
+  expect trial.did("notify.tell \"No email for Ben\"")
+}

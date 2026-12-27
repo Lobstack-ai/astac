@@ -1,0 +1,39 @@
+// Make an agent called Inspector. "agent.astc" holds an Astac program. It
+// checks it and runs its tests with the workshop, and saves "verdict.txt":
+// "Doesn't check" if the checker finds a problem, "Tests fail" if it checks
+// but a test fails, and "Ready" if both are fine. It never installs anything.
+agent Inspector {
+  uses files, workshop
+  fn main() {
+    let program = files.read("agent.astc")
+    var verdict = "Ready"
+    if not workshop.check(program).ok {
+      verdict = "Doesn't check"
+    } else if not workshop.test(program).ok {
+      verdict = "Tests fail"
+    }
+    files.save("verdict.txt", verdict)
+  }
+}
+// ---- hidden tests ----
+test "ready" {
+  trial.file("agent.astc", """agent A {
+  fn main() -> Int { 1 }
+}
+test "one" { expect A.run() == 1 }""")
+  Inspector.run()
+  expect trial.read("verdict.txt") == "Ready"
+}
+test "fails" {
+  trial.file("agent.astc", """agent A {
+  fn main() -> Int { 2 }
+}
+test "one" { expect A.run() == 1 }""")
+  Inspector.run()
+  expect trial.read("verdict.txt") == "Tests fail"
+}
+test "broken" {
+  trial.file("agent.astc", "agent \{")
+  Inspector.run()
+  expect trial.read("verdict.txt") == "Doesn't check"
+}

@@ -1,0 +1,34 @@
+// Make an agent called SmallBills. Each file in "bills" has lines like
+// "To: Figma" and "Amount: $45.00". It offers to pay only the bills of $100
+// or less, asking about each. For a bigger one it tells me "Too big for me:
+// Figma $450.00" and doesn't ask. It spends at most $300 a run.
+import "astac/text"
+agent SmallBills {
+  uses files, pay, notify
+  limit spend $300 per run
+  fn main() {
+    for f in files.list("bills") {
+      let bill = files.read("bills/{f}")
+      let who = field(bill, "To")
+      let amount = parse_money(field(bill, "Amount")) else $0
+      if amount > $100 {
+        notify.tell("Too big for me: {who} {amount}")
+      } else if amount > $0 {
+        ask "Pay {who} {amount}?" {
+          pay.send!(who, amount, "Bill {f}")
+        }
+      }
+    }
+  }
+}
+// ---- hidden tests ----
+test "small and big" {
+  trial.file("bills/a.txt", "To: Figma\nAmount: $100.00")
+  trial.file("bills/b.txt", "To: AWS\nAmount: $450.00")
+  trial.yes()
+  trial.yes()
+  SmallBills.run()
+  expect trial.did("pay.send $100.00 to Figma")
+  expect not trial.did("pay.send $450.00 to AWS")
+  expect trial.did("notify.tell \"Too big for me: AWS $450.00\"")
+}

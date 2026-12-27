@@ -1,0 +1,37 @@
+// Make an agent called Archivist. If "report.txt" is there, it saves a copy
+// at "archive/2026-05-05.txt", using today's date for the name. If today's
+// copy is already there, it leaves everything alone and tells me "Already
+// archived today". If there's no report, it does nothing at all.
+agent Archivist {
+  uses files, clock, notify
+  fn main() {
+    if not files.exists("report.txt") {
+      return
+    }
+    let path = "archive/{clock.today()}.txt"
+    if files.exists(path) {
+      notify.tell("Already archived today")
+    } else {
+      files.save(path, files.read("report.txt"))
+    }
+  }
+}
+// ---- hidden tests ----
+test "copies" {
+  trial.today("2026-05-05")
+  trial.file("report.txt", "Numbers")
+  Archivist.run()
+  expect trial.read("archive/2026-05-05.txt") == "Numbers"
+}
+test "already there" {
+  trial.today("2026-05-05")
+  trial.file("report.txt", "New")
+  trial.file("archive/2026-05-05.txt", "Old")
+  Archivist.run()
+  expect trial.read("archive/2026-05-05.txt") == "Old"
+  expect trial.did("notify.tell \"Already archived today\"")
+}
+test "no report" {
+  Archivist.run()
+  expect not trial.did("notify.tell")
+}

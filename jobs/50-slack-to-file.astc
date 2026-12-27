@@ -1,0 +1,40 @@
+// Make an agent called Channels. It uses the app slack, which has the action
+// list_channels(limit: Int) -> Data, which only reads. The answer has
+// "channels", a list, and each has a "name" and "num_members" (Int). It asks
+// for 100 and saves "quiet.txt" with the names of the channels with fewer
+// than 3 members, in order of name, one on each line. If slack doesn't
+// answer, it tells me "Slack didn't answer" and saves nothing.
+app slack {
+  fn list_channels(limit: Int) -> Data
+}
+agent Channels {
+  uses slack, files, notify
+  fn main() {
+    var quiet: List[Text] = []
+    var there = false
+    let found = slack.list_channels(100).list("channels") else []
+    for c in found {
+      there = true
+      let n = c.int("num_members") else 0
+      if n < 3 {
+        quiet.push(c.text("name") else "")
+      }
+    }
+    if there {
+      files.save("quiet.txt", quiet.sort().join("\n"))
+    } else {
+      notify.tell("Slack didn't answer")
+    }
+  }
+}
+// ---- hidden tests ----
+test "quiet ones" {
+  trial.app("slack.list_channels", """{"channels": [{"name": "ops", "num_members": 2}, {"name": "all", "num_members": 40}, {"name": "art", "num_members": 1}, {"name": "dev", "num_members": 3}]}""")
+  Channels.run()
+  expect trial.read("quiet.txt") == "art\nops"
+}
+test "no answer" {
+  Channels.run()
+  expect trial.did("notify.tell \"Slack didn't answer\"")
+  expect not trial.did("files.save")
+}

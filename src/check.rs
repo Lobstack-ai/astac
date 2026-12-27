@@ -993,11 +993,7 @@ impl Checker {
             Expr::Or { try_, other, span } => {
                 let t = self.expr(try_, ctx);
                 let o = self.expr(other, ctx);
-                let outside = matches!(&**try_, Expr::Call { callee, bang: false, .. }
-                    if matches!(&**callee, Expr::Field(c, _, _) if matches!(&**c, Expr::Ident(n, _) if self.caps.contains_key(n) && ctx.lookup(n).is_none()))
-                    || matches!(&**callee, Expr::Field(c, m, _) if m == "run" && matches!(&**c, Expr::Ident(n, _) if self.agent_fns.contains_key(n) && ctx.lookup(n).is_none()))
-                    || matches!(&**callee, Expr::Field(_, m, _) if matches!(m.as_str(), "get" | "first" | "last" | "text" | "int" | "float" | "bool" | "list" | "items"))
-                    || matches!(&**callee, Expr::Ident(n, _) if n == "parse_money" || n == "parse_int"));
+                let outside = self.may_miss(try_, ctx);
                 if !outside {
                     self.err(Diag::new("else after a call is for things that might not work out, like web.read(…), files.read(…) or prices.get(…).", *span)
                         .help("A ! action that's refused already stops at ask, so it doesn't take an else."));
@@ -1025,6 +1021,23 @@ impl Checker {
                     None => Ty::Nothing,
                 }
             }
+        }
+    }
+
+    /// Whether a call, or anything it's called on, might not work out:
+    /// `files.list("a")`, and so `files.list("a").sort()` too.
+    fn may_miss(&self, e: &Expr, ctx: &Ctx) -> bool {
+        let Expr::Call { callee, bang: false, .. } = e else { return false };
+        match &**callee {
+            Expr::Ident(n, _) => n == "parse_money" || n == "parse_int",
+            Expr::Field(on, m, _) => {
+                let own = match &**on {
+                    Expr::Ident(n, _) if ctx.lookup(n).is_none() => self.caps.contains_key(n) || (m == "run" && self.agent_fns.contains_key(n)),
+                    _ => false,
+                };
+                own || matches!(m.as_str(), "get" | "first" | "last" | "text" | "int" | "float" | "bool" | "list" | "items") || self.may_miss(on, ctx)
+            }
+            _ => false,
         }
     }
 

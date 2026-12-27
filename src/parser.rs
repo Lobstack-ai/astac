@@ -455,7 +455,13 @@ impl Parser {
                 let s = self.bump().span;
                 let (var, _) = self.ident("a name for each item")?;
                 self.expect(&Tok::In, "in")?;
-                let iter = self.expr_no_record()?;
+                let mut iter = self.expr_no_record()?;
+                // A for has no else of its own, so this one is the list's: for f in files.list("a") else [] { … }
+                if matches!(iter, Expr::Call { .. }) && self.eat(&Tok::Else) {
+                    let other = self.expr_no_record()?;
+                    let span = iter.span().to(other.span());
+                    iter = Expr::Or { try_: Box::new(iter), other: Box::new(other), span };
+                }
                 let body = self.block()?;
                 Ok(Stmt::For { var, iter, span: s.to(body.span), body })
             }

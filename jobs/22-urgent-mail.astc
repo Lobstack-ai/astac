@@ -1,0 +1,22 @@
+// Make an agent called Urgent. When mail arrives it looks at that one email.
+// If the subject has the word "urgent" in it, in capitals or not, it tells me
+// "Urgent from ana@a.com: Server is down", with that email's sender and
+// subject. Otherwise it does nothing.
+agent Urgent {
+  uses mail, notify
+  runs "when mail arrives"
+  fn main(email: Email) {
+    if email.subject.lower().contains("urgent") {
+      notify.tell("Urgent from {email.from}: {email.subject}")
+    }
+  }
+}
+// ---- hidden tests ----
+test "urgent" {
+  Urgent.run(Email { from: "ana@a.com", subject: "URGENT server", body: "Down" })
+  expect trial.did("notify.tell \"Urgent from ana@a.com: URGENT server\"")
+}
+test "not urgent" {
+  Urgent.run(Email { from: "ana@a.com", subject: "Hello", body: "urgent" })
+  expect not trial.did("notify.tell")
+}

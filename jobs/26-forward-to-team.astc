@@ -1,0 +1,38 @@
+// Make an agent called Router. "routes.txt" has lines like
+// "billing = money@acme.com". For each email in my inbox, if its subject has
+// one of those words in it, in capitals or not, it asks me and then emails
+// that address with the subject "Fwd: " and the email's subject. The first
+// line that fits wins. An email that fits none is left alone.
+agent Router {
+  uses files, mail
+  fn main() {
+    let routes = files.read("routes.txt").lines()
+    for e in mail.inbox() {
+      for r in routes {
+        let parts = r.split("=")
+        if parts.len() == 2 and e.subject.lower().contains(parts[0].trim().lower()) {
+          let to = parts[1].trim()
+          ask "Forward \"{e.subject}\" to {to}?" {
+            mail.send!(to, "Fwd: {e.subject}", "From {e.from}:\n\n{e.body}")
+          }
+          break
+        }
+      }
+    }
+  }
+}
+// ---- hidden tests ----
+test "routes" {
+  trial.file("routes.txt", "billing = money@acme.com\nbug = dev@acme.com")
+  trial.mail("a@a.com", "Billing bug", "x")
+  trial.mail("b@b.com", "A BUG here", "y")
+  trial.mail("c@c.com", "Hello", "z")
+  trial.yes()
+  trial.yes()
+  trial.yes()
+  Router.run()
+  expect trial.did("mail.send to money@acme.com: \"Fwd: Billing bug\"")
+  expect trial.did("mail.send to dev@acme.com: \"Fwd: A BUG here\"")
+  expect not trial.did("mail.send to dev@acme.com: \"Fwd: Billing bug\"")
+  expect not trial.did("Fwd: Hello")
+}

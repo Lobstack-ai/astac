@@ -2,9 +2,10 @@
 
 // What follows a label on its own line: field("Total: $45", "Total") is "$45".
 fn field(text: Text, label: Text) -> Text {
+  let want = label.replace(":", "").trim().lower()
   for line in text.lines() {
     let clean = line.trim()
-    if clean.lower().starts_with("{label.lower()}:") {
+    if clean.lower().starts_with("{want}:") {
       return clean.split(":").reverse().take(clean.split(":").len() - 1).reverse().join(":").trim()
     }
   }

@@ -1,0 +1,33 @@
+// Make an agent called Inviter. "team.txt" has one address on each line. Its
+// main takes a title, a day and a time. It asks me one single time, then
+// invites everyone in the file. If the team file is missing, it tells me "No
+// team.txt" and asks nothing.
+agent Inviter {
+  uses files, calendar, notify
+  fn main(title: Text, day: Text, time: Text) {
+    let team = files.read("team.txt") else ""
+    if team.trim().is_empty() {
+      notify.tell("No team.txt")
+      return
+    }
+    ask "Invite everyone in team.txt to {title}, {day} {time}?" {
+      for who in team.lines() {
+        if not who.trim().is_empty() {
+          calendar.invite!(who.trim(), title, day, time)
+        }
+      }
+    }
+  }
+}
+// ---- hidden tests ----
+test "everyone, one yes" {
+  trial.file("team.txt", "ana@a.com\nben@b.com")
+  trial.yes()
+  Inviter.run("Planning", "2026-05-06", "10:00")
+  expect trial.did("calendar.invite ana@a.com to \"Planning\", 2026-05-06 10:00")
+  expect trial.did("calendar.invite ben@b.com to \"Planning\", 2026-05-06 10:00")
+}
+test "no team" {
+  Inviter.run("Planning", "2026-05-06", "10:00")
+  expect trial.did("notify.tell \"No team.txt\"")
+}

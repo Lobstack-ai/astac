@@ -1,0 +1,30 @@
+// Make an agent called Birthdays. Each line of "birthdays.txt" is like
+// "05-14 ana@a.com": a month, a day and an address. Every day at 8:00 it
+// offers to email the people whose birthday it is, with the subject "Happy
+// birthday!", asking about each.
+agent Birthdays {
+  uses files, mail, clock
+  runs "every day at 8:00"
+  fn main() {
+    let today = clock.today()
+    for line in files.read("birthdays.txt").lines() {
+      let parts = line.trim().split(" ")
+      if parts.len() == 2 and today.ends_with("-{parts[0]}") {
+        ask "Wish {parts[1]} a happy birthday?" {
+          mail.send!(parts[1], "Happy birthday!", "Have a lovely day.")
+        }
+      }
+    }
+  }
+}
+// ---- hidden tests ----
+test "only today's" {
+  trial.today("2026-05-14")
+  trial.file("birthdays.txt", "05-14 ana@a.com\n05-15 ben@b.com\n05-14 cy@c.com")
+  trial.yes()
+  trial.yes()
+  Birthdays.run()
+  expect trial.did("mail.send to ana@a.com: \"Happy birthday!\"")
+  expect trial.did("mail.send to cy@c.com: \"Happy birthday!\"")
+  expect not trial.did("mail.send to ben@b.com")
+}
