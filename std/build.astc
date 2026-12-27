@@ -36,7 +36,7 @@ fn improve_on_past(who: Text, wish: Text, tries: Int) -> Draft uses model, works
     let r = workshop.rehearse(draft.program, who)
     if r.better > 0 and r.worse == 0 { return Draft { ok: true, program: draft.program, problems: "", tries: n } }
     last = Draft { ok: false, program: draft.program, problems: r.text, tries: n }
-    asked = "{wish}\n\nA version you wrote before was tried on its past runs, and wasn't better: {r.text}"
+    asked = "{wish}\n\nYou wrote a version before:\n{draft.program}\n\nIt was tried on its past runs, and wasn't good enough: {r.text}"
   }
   last
 }
