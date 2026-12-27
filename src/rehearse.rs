@@ -13,7 +13,7 @@
 //   - A question nobody has answered before counts as a yes, so everything the
 //     new version might do is seen.
 //   - "Better" only means something a person showed they wanted: not being asked
-//     for what they turned down, or finishing where it used to stop.
+//     for what they turned down, or finishing where it used to stop, or at least getting past it.
 
 use super::*;
 use crate::json::{self, Json};
@@ -35,6 +35,8 @@ pub struct Past {
     /// What it told the person, and the new files it made. Nothing permanent, but worth seeing.
     quiet: Vec<String>,
     unknown: Option<String>,
+    /// What it had done by the time the record ran out, if it had used all of the record.
+    beyond: Option<(usize, usize)>,
     /// Answers a question for the model that the record can't.
     model: Option<fn(&str, &str) -> Option<String>>,
 }
@@ -134,6 +136,9 @@ fn answer(rt: &mut Runtime, w: &live::Want) -> Json {
                 }
             }
             if past.unknown.is_none() {
+                if past.told.iter().all(|(_, used)| *used) {
+                    past.beyond = Some((past.acts.len(), past.refused.len()));
+                }
                 past.unknown = Some(match a.what.as_str() {
                     "model.answer" => "it asks the model something new".into(),
                     w => format!("it uses {} for something the old run didn't", w),
@@ -209,6 +214,17 @@ pub fn compare(new: &str, run: &Json, model: Model) -> Compared {
         Err(e) => return unknown(e),
     };
     if let Some(u) = &now.past.unknown {
+        // A run that broke off has no record of what came after. A version that does everything
+        // the old one did and then goes on has got past the place, and that much is known.
+        if let (Err(e), Some((acts, refused))) = (&was.end, now.past.beyond) {
+            if now.past.acts[..acts] == was.past.acts[..] && now.past.refused[..refused] == was.past.refused[..] {
+                return Compared {
+                    verdict: Verdict::Better,
+                    lines: vec![format!("Would get past where it stopped before: {}", short(e)), "What it would do after that isn't in the record.".into()],
+                    kinds: vec!["would get past where it stopped before".into()],
+                };
+            }
+        }
         return unknown(u.clone());
     }
     let (mut lines, mut kinds) = (vec![], vec![]);
