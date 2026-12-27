@@ -1405,3 +1405,25 @@ fn getting_past_where_a_run_broke_off_counts_and_skipping_there_does_not() {
     let skips = compare(&src.replace("    for f in files.list(\"in\") {", "    for f in files.list(\"in\") {\n      if f == \"a\" { continue }"), &run, None);
     assert_eq!(skips.verdict, Verdict::Unknown, "{:?}", skips.lines);
 }
+
+/// Habits from other languages are met with what to write in Astac.
+#[test]
+fn habits_from_other_languages_get_the_astac_way() {
+    for (line, says) in [
+        ("let a = true && false", "Write and between"),
+        ("let a = true || false", "Write or between"),
+        ("let a = true ? 1 : 2", "if a > 1 { x } else { y }"),
+        ("let a = [1].filter(|x| x)", "There are no lambdas"),
+        ("let a = 'x'", "double quotes"),
+        ("let a = today()", "clock.today()"),
+        ("let a = max(1, 2)", "if a > b { a } else { b }"),
+        ("let a: Date = 3", "A day is Text"),
+        ("let a: String = \"x\"", "Write Text instead"),
+        // These lists had fallen behind the language.
+        ("let a = \"x\".cut(1)", "take, drop"),
+        ("let a = [1].cut(1)", "take, drop"),
+    ] {
+        let e = errors(&format!("fn main() {{\n  {}\n}}", line));
+        assert!(e.contains(says), "{} gave: {}", line, e);
+    }
+}

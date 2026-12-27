@@ -277,7 +277,19 @@ pub fn lex(src: &str, file: usize, base: usize) -> Result<Vec<Token>, Diag> {
                 ('=', _) => (Tok::Eq, 1),
                 ('<', _) => (Tok::Lt, 1),
                 ('>', _) => (Tok::Gt, 1),
-                _ => return Err(Diag::new(format!("Astac doesn't use the character '{}'.", c), sp(i, i + 1))),
+                _ => {
+                    let d = Diag::new(format!("Astac doesn't use the character '{}'.", c), sp(i, i + 1));
+                    return Err(match (c, b.get(i + 1).copied().unwrap_or(' ')) {
+                        ('&', _) => d.help("Write and between two conditions: a > 1 and b > 2."),
+                        ('|', '|') => d.help("Write or between two conditions: a > 1 or b > 2."),
+                        ('|', _) => d.help("There are no lambdas. Go through the list with for x in list { … }, and push what you want to keep."),
+                        ('?', _) => d.help("To pick one of two values, write if a > 1 { x } else { y }. For a call that might not work out, write else after it."),
+                        ('\'', _) => d.help("Text goes in double quotes: \"like this\"."),
+                        (';', _) => d.help("A statement ends at the end of its line."),
+                        ('#', _) => d.help("A comment starts with //."),
+                        _ => d,
+                    });
+                }
             };
             i += n;
             t
