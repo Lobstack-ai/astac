@@ -1418,7 +1418,7 @@ fn habits_from_other_languages_get_the_astac_way() {
         ("let a = today()", "clock.today()"),
         ("let a = max(1, 2)", "if a > b { a } else { b }"),
         ("let a: Date = 3", "A day is Text"),
-        ("let a: String = \"x\"", "It's Text"),
+        ("let a: String = \"x\"", "Write Text instead"),
         // These lists had fallen behind the language.
         ("let a = \"x\".cut(1)", "take, drop"),
         ("let a = [1].cut(1)", "take, drop"),

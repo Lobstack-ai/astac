@@ -285,7 +285,7 @@ impl Checker {
                     self.err(Diag::new(format!("There's no type called {}.", n), *s).help(match n.as_str() {
                         "Date" | "Day" => "A day is Text, like \"2026-12-31\". Days compare and sort in order as they are.",
                         "Time" => "A time is Text, like \"09:41\". Times compare and sort in order as they are.",
-                        "String" | "str" | "string" => "It's Text.",
+                        "str" | "string" => "It's Text.",
                         "Integer" | "Number" | "int" => "A whole number is Int, and one with a part is Float.",
                         "Boolean" | "bool" => "It's Bool.",
                         _ => "Built-in types are Int, Float, Text, Bool, Money, List[…] and Map[…]. Declare your own with type Name { … } or enum Name { … }.",
