@@ -1,0 +1,38 @@
+// Make an agent called Podium. Each line of "scores.txt" is a name and a
+// score, like "Ana: 42". It saves "podium.txt" with the three highest scores,
+// best first, like "1. Ana 42", one on each line. If there are fewer than
+// three, it lists what there is. No two scores are the same.
+type Score {
+  name: Text
+  points: Int
+}
+agent Podium {
+  uses files
+  fn main() {
+    var all: List[Score] = []
+    for line in files.read("scores.txt").lines() {
+      let parts = line.split(":")
+      if parts.len() == 2 {
+        all.push(Score { name: parts[0].trim(), points: parse_int(parts[1].trim()) else 0 })
+      }
+    }
+    var out: List[Text] = []
+    var place = 1
+    for s in all.sort_by("points").reverse().take(3) {
+      out.push("{place}. {s.name} {s.points}")
+      place += 1
+    }
+    files.save("podium.txt", out.join("\n"))
+  }
+}
+// ---- hidden tests ----
+test "best three" {
+  trial.file("scores.txt", "Ana: 42\nBen: 7\nCy: 100\nDi: 55")
+  Podium.run()
+  expect trial.read("podium.txt") == "1. Cy 100\n2. Di 55\n3. Ana 42"
+}
+test "only two" {
+  trial.file("scores.txt", "Ana: 9\nBen: 10")
+  Podium.run()
+  expect trial.read("podium.txt") == "1. Ben 10\n2. Ana 9"
+}

@@ -1,0 +1,40 @@
+// Make an agent called Parcels. Each line of "parcels.txt" is a number and a
+// state: "sent", "arrived" or "lost", like "17 sent". It saves "report.txt"
+// with one line for each, in the same order: "17 is on its way", "17 has
+// arrived" or "17 is lost". A line with any other state is left out.
+enum State {
+  Sent
+  Arrived
+  Lost
+}
+agent Parcels {
+  uses files
+  fn say(id: Text, s: State) -> Text {
+    match s {
+      Sent { "{id} is on its way" }
+      Arrived { "{id} has arrived" }
+      Lost { "{id} is lost" }
+    }
+  }
+  fn main() {
+    var out: List[Text] = []
+    for line in files.read("parcels.txt").lines() {
+      let parts = line.trim().split(" ")
+      if parts.len() == 2 {
+        match parts[1] {
+          "sent" { out.push(say(parts[0], State.Sent)) }
+          "arrived" { out.push(say(parts[0], State.Arrived)) }
+          "lost" { out.push(say(parts[0], State.Lost)) }
+          else { }
+        }
+      }
+    }
+    files.save("report.txt", out.join("\n"))
+  }
+}
+// ---- hidden tests ----
+test "each state" {
+  trial.file("parcels.txt", "17 sent\n18 lost\n19 eaten\n20 arrived")
+  Parcels.run()
+  expect trial.read("report.txt") == "17 is on its way\n18 is lost\n20 has arrived"
+}

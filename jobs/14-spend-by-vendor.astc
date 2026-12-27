@@ -1,0 +1,30 @@
+// Make an agent called Spend. Each line of "spend.txt" is a vendor and an
+// amount, like "AWS $20.00". The same vendor can be there several times. It
+// saves "by-vendor.txt" with each vendor's total, in order of name, like
+// "AWS: $35.00", one on each line.
+agent Spend {
+  uses files
+  fn main() {
+    var sums = Map[Text, Money]
+    for line in files.read("spend.txt").lines() {
+      let parts = line.trim().split(" ")
+      if parts.len() == 2 {
+        let amount = parse_money(parts[1]) else $0
+        let before = sums.get(parts[0]) else $0
+        sums.set(parts[0], before + amount)
+      }
+    }
+    var out: List[Text] = []
+    for name in sums.names().sort() {
+      let sum = sums.get(name) else $0
+      out.push("{name}: {sum}")
+    }
+    files.save("by-vendor.txt", out.join("\n"))
+  }
+}
+// ---- hidden tests ----
+test "adds up each" {
+  trial.file("spend.txt", "Zoom $10.00\nAWS $20.00\nAWS $15.00\nFigma $1.50")
+  Spend.run()
+  expect trial.read("by-vendor.txt") == "AWS: $35.00\nFigma: $1.50\nZoom: $10.00"
+}

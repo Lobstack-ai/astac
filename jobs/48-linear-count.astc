@@ -1,0 +1,31 @@
+// Make an agent called Load. It uses the app linear, which has the action
+// list_issues(team: Text) -> Data, which only reads. The answer is a list,
+// and each thing in it has "assignee.name" or no assignee. For the team
+// "ENG" it saves "load.txt" with how many each person has, in order of name,
+// like "Ana 2", one on each line. Issues with no assignee count for "nobody".
+app linear {
+  fn list_issues(team: Text) -> Data
+}
+agent Load {
+  uses linear, files
+  fn main() {
+    var counts = Map[Text, Int]
+    for issue in linear.list_issues("ENG").items() {
+      let who = issue.text("assignee.name") else "nobody"
+      let n = counts.get(who) else 0
+      counts.set(who, n + 1)
+    }
+    var out: List[Text] = []
+    for who in counts.names().sort() {
+      let n = counts.get(who) else 0
+      out.push("{who} {n}")
+    }
+    files.save("load.txt", out.join("\n"))
+  }
+}
+// ---- hidden tests ----
+test "counts" {
+  trial.app("linear.list_issues", """[{"assignee": {"name": "Cy"}}, {"assignee": {"name": "Ana"}}, {"title": "x"}, {"assignee": {"name": "Ana"}}]""")
+  Load.run()
+  expect trial.read("load.txt") == "Ana 2\nCy 1\nnobody 1"
+}

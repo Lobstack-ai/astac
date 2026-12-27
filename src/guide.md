@@ -42,7 +42,13 @@ test "pays only after a yes" {
 - `sites "ecb.europa.eu"`: the only websites it can open. Required with `web`.
 - `limit spend $500 per run`: required if another agent is going to install it and it uses `pay`.
 - `limit model 20 per run`: the most questions it can ask a model. Without this line it's 100.
-- `runs "every weekday at 8:00"`: also `every day at 7:30`, `every Friday at 16:00`, `every hour`. Or when something happens: `when mail arrives`, `when a file is added to invoices` (a folder of its own), `when a row is added to Leads` (a table in Lobstack), `when https://ecb.europa.eu/rates changes` (a page on its `sites`). Then `main` can take what happened: `fn main(email: Email)`, `fn main(path: Text)`, `fn main(row: Data)`, `fn main(page: Text)`. It can't save into the folder that starts it.
+- `runs "every weekday at 8:00"`: when it starts by itself, always in quotes. Also `runs "every day at 7:30"`, `runs "every Friday at 16:00"`, `runs "every hour"`. Or when something happens, and then `main` can take what happened:
+  - `runs "when mail arrives"` with `fn main(email: Email)`. Put `mail` on the `uses` line
+  - `runs "when a file is added to invoices"` with `fn main(path: Text)`, like `"invoices/a.txt"`
+  - `runs "when a row is added to Leads"`, a table in Lobstack, with `fn main(row: Data)`
+  - `runs "when https://ecb.europa.eu/rates changes"`, a page on its `sites`, with `fn main(page: Text)`. Put `web` on the `uses` line
+
+  It can't save into the folder that starts it.
 - `team Reader, Writer`: agents it can hand work to with `Reader.run(…)`. This agent's own `uses` and `sites` must include everything theirs do. A yes given to this agent doesn't count for them: each one asks for itself.
 - `builds with files, notify`: the most it can give to agents it builds with `workshop`.
 
@@ -50,7 +56,7 @@ test "pays only after a yes" {
 `Int` `42`, `Float` `3.5`, `Money` `$12.50`, `Text` `"Hi {name}"`, `Bool` `true`, `List[Text]` `["a", "b"]`, `Map[Text, Money]`, and your own.
 - `let` can't change, `var` can: `var total = $0` then `total += $5`.
 - An empty list needs its type: `var names: List[Text] = []`. A new map is `var owed = Map[Text, Money]`.
-- Int and Float don't mix: use `float(n)` and `round(x)`. Money goes with `+` and `-`, and with `*` and `/` by an Int.
+- Int and Float don't mix: use `float(n)` and `round(x)`. Money goes with `+` and `-`, and with `*` and `/` by an Int, where a part of a cent is dropped: `$10 / 3` is `$3.33`.
 - Put values into text with `{…}`: `"Total: {total}"` gives `Total: $45.00`. Text joins with `+` and `+=`. `\n` is a new line. Write `\{` for a real brace. `"""…"""` is text exactly as written.
 - `type Invoice { vendor: Text  amount: Money }` is made with `Invoice { vendor: "Figma", amount: $45 }`.
 - `enum State { Paid, Due(Money) }` is made with `State.Paid` or `State.Due($45)`.
@@ -65,13 +71,13 @@ fn say(s: State) -> Text {
 }
 ```
 - A `match` has to cover every choice, or end with `else { … }`. On Text, Int, Money or Bool it compares with plain values and needs the `else`.
-- `if x > 3 { … } else { … }`, `while …`, `for x in list { … }`, `for i in 0..10 { … }`, `break`, `continue`, `return`.
+- `if x > 3 { … } else { … }`, `while …`, `for x in list { … }`, `for f in files.list("a") else [] { … }`, `for i in 0..10 { … }`, `break`, `continue`, `return`.
 - `and`, `or`, `not`. Comparisons don't chain: write `a < b and b < c`.
 - The last line of a function is what it gives back. There are no lambdas, and no functions inside functions.
-- Without an `else`, a call that doesn't work out stops the program. A broken rule, like going over a limit, always stops it. `call(…) else value` is for things that might not work out: any capability action without `!`, `parse_money`, `parse_int`, `map.get`, `list.first`, `list.last`, looking something up in `Data`, and `Agent.run`.
+- Without an `else`, a call that doesn't work out stops the program. A broken rule, like going over a limit, always stops it. `call(…) else value` is for things that might not work out: any capability action without `!`, `parse_money`, `parse_int`, `map.get`, `list.first`, `list.last`, looking something up in `Data`, and `Agent.run`. It covers the whole chain before it: `files.list("a").sort() else []`. The value has to be of the same type, and there's no empty `Data`, so go on to the part you need first.
 
 ## Actions on values
-- List: `len is_empty contains push first last take(n) reverse unique sort sum join(text) sort_by("field")`
+- List: `len is_empty contains push first last take(n) reverse unique sort sum join(text) sort_by("field")`. `push` changes the list. The others leave it alone and give back a new one, and sorting is lowest first.
 - Map: `get(k) set(k, v) has(k) remove(k) names values len is_empty`
 - Text: `len is_empty contains starts_with ends_with upper lower trim lines split(by) replace(from, to) take(n)`
 - Data, which is what an app sends: `text(name) int(name) float(name) bool(name) list(name) get(name) has(name) items() names() words()`. A name can go deeper: `issue.text("user.login")`. `list` and `items` give `List[Data]`, and `words` gives all of it as text. A part that isn't there doesn't work out, so use `else`: `issue.text("body") else ""`.
@@ -97,23 +103,25 @@ app slack {
 }
 ```
   The names and what each one takes have to be the app's own, so look them up first (`describe_app` in Lobstack). Anything that isn't only reading needs `!`. Everything an action takes has to be given, so leave out what's optional when you declare it. A reading action gives back `Data`.
-- `workshop`: `guide() check(program) test(program) agents() program(name) past(name) rehearse(program, name) propose(program, why) install!(program, why)`. `check` gives `ok`, `problems`, `summary`, `needs`, `permanent`. `test` gives `ok`, `passed`, `failed`, `text`. `rehearse` tries a program on runs that agent already did, with nothing real happening, and gives `runs`, `same`, `better`, `worse`, `different`, `unknown`, `text`. It doesn't work out when no runs are kept. `install!` gives true or false.
+- `workshop`: `guide() check(program) test(program) agents() program(name) past(name) rehearse(program, name) propose(program, why) install!(program, why)`. `check` gives `ok`, `problems`, `summary`, `needs`, `permanent`. `test` gives `ok`, `passed`, `failed`, `text`. `past` gives a list with `day`, `time`, `who`, `action`, `detail` and `status`, which is `Allowed`, `You approved`, `Declined` or `Blocked`. `rehearse` tries a program on runs that agent already did, with nothing real happening, and gives `runs`, `same`, `better`, `worse`, `different`, `unknown`, `text`. It doesn't work out when no runs are kept. `install!` gives true or false.
 
 ## Tests
 A test runs in a made-up world. Nothing in it is real, an `ask` with no answer set up is a no, and a `model.answer` with no answer set up doesn't work out.
 - Set up: `trial.file(path, text) trial.mail(from, subject, body) trial.page(address, text) trial.event(title, day, time) trial.code(command, ok, text) trial.model(answer) trial.app(action, answer) trial.yes() trial.no() trial.today(day) trial.remember(agent, name, text)`
 - What an app sends back is JSON in raw text: `trial.app("slack.list_channels", """{"channels": []}""")`. `trial.data(json)` makes Data to start an agent with a row. What was done reads like `trial.did("slack.post_message channel_id C1, text Hello")`.
 - For agents that build agents: `trial.installed(program) trial.past(agent, action, detail, status) trial.rehearsal(better, worse, text)`
-- Run the agent: `Ledger.run()`, with whatever its `main` takes. It gives back what `main` gives back.
-- Look: `expect a == b`, `expect trial.did("mail.send to ana@a.com")`, `expect not trial.did("pay.send")`, `expect trial.did("notify.tell \"Lunch at 12\"")`, `expect trial.read(path) == "…"`, `expect trial.printed("…")`, `trial.receipts()`, `expect stop "over this agent's limit" { Ledger.run() }`
+- Each `trial.yes()` or `trial.no()` answers one `ask`, in order.
+- Run the agent: `Ledger.run()`, with whatever its `main` takes, like `Urgent.run(Email { from: "ana@a.com", subject: "Hi", body: "" })`. It gives back what `main` gives back.
+- Look: `expect a == b`, `expect trial.did("mail.send to ana@a.com")`, `expect not trial.did("pay.send")`, `expect trial.did("notify.tell \"Lunch at 12\"")`, `expect trial.read(path) == "…"`, `expect trial.did("files.save \"out.txt\"")`, `expect trial.did("calendar.add \"Lunch\", 2026-05-05 12:00")`, `expect trial.printed("…")`, `trial.receipts()`, `expect stop "over this agent's limit" { Ledger.run() }`
 
 ## Imports
 `import "shared/invoices.astc"` reads a file beside this one. These come with Astac:
-- `import "astac/text"`: `field(text, "Total")` gives what follows `Total:` on its line, or `""`. Also `between(text, start, end) code_in(answer) real_lines(text)`
+- `import "astac/text"`: `field(text, "Total")` gives what follows `Total:` on its line, or `""` if there's no such line. Also `between(text, start, end) code_in(answer) real_lines(text)`
 - `import "astac/judge"`: `mark(work, goal) best_of(options, goal)`
 - `import "astac/build"`: `write_agent(job, may_use, tries) improve_agent(program, wish, tries) improve_on_past(name, wish, tries)`, each giving a `Draft` (`ok`, `program`, `problems`, `tries`)
 
 ## Common mistakes
+- Leaving the quotes off `runs "every hour"`.
 - Calling a `!` action outside `ask`. The checker refuses the program.
 - Writing `String`. It's `Text`.
 - Two statements on one line.

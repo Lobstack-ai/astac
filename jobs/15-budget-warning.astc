@@ -1,0 +1,32 @@
+// Make an agent called Budget. "budget.txt" holds one amount, like "$200.00".
+// "spent.txt" holds one amount on each line. If more than the budget has been
+// spent, it tells me "Over budget by $15.00". If exactly the budget or less,
+// it tells me "$5.00 left".
+agent Budget {
+  uses files, notify
+  fn main() {
+    let budget = parse_money(files.read("budget.txt").trim()) else $0
+    var spent = $0
+    for line in files.read("spent.txt").lines() {
+      spent += parse_money(line.trim()) else $0
+    }
+    if spent > budget {
+      notify.tell("Over budget by {spent - budget}")
+    } else {
+      notify.tell("{budget - spent} left")
+    }
+  }
+}
+// ---- hidden tests ----
+test "over" {
+  trial.file("budget.txt", "$200.00")
+  trial.file("spent.txt", "$150.00\n$65.00")
+  Budget.run()
+  expect trial.did("notify.tell \"Over budget by $15.00\"")
+}
+test "exactly" {
+  trial.file("budget.txt", "$200.00")
+  trial.file("spent.txt", "$150.00\n$50.00")
+  Budget.run()
+  expect trial.did("notify.tell \"$0.00 left\"")
+}

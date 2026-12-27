@@ -1,0 +1,22 @@
+// Make an agent called Counter. It counts the files in the folder "inbox"
+// and tells me the number, like "3 files in inbox". If the folder isn't
+// there, it tells me "0 files in inbox".
+agent Counter {
+  uses files, notify
+  fn main() {
+    let all = files.list("inbox") else []
+    notify.tell("{all.len()} files in inbox")
+  }
+}
+// ---- hidden tests ----
+test "counts" {
+  trial.file("inbox/a.txt", "x")
+  trial.file("inbox/b.txt", "y")
+  trial.file("other/c.txt", "z")
+  Counter.run()
+  expect trial.did("notify.tell \"2 files in inbox\"")
+}
+test "no folder" {
+  Counter.run()
+  expect trial.did("notify.tell \"0 files in inbox\"")
+}

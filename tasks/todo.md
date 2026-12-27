@@ -46,4 +46,5 @@ Goal: a bigger language, more agents, and agents that can build and improve agen
 - [x] Try a new version on runs that already happened
 - [x] Coach offers a version only if it did better, and worse on none
 - [ ] Coach improves three real agents, each better on runs it never saw
-- [ ] 60 jobs with hidden tests, to see which model writes the best Astac
+- [x] 60 jobs with hidden tests, to see which model writes the best Astac (`jobs/`)
+- [ ] The same 60 with models from other companies, and Astacor

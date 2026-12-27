@@ -193,7 +193,7 @@ pub fn lex(src: &str, file: usize, base: usize) -> Result<Vec<Token>, Diag> {
                                     i += 1;
                                 }
                                 if i >= b.len() {
-                                    return Err(Diag::new("This text is missing its closing \".", sp(start, i)));
+                                    return Err(Diag::new("This { in the text is never closed.", sp(es - 1, es)).help("Write \\{ for a real brace."));
                                 }
                             }
                             _ => {}
@@ -203,7 +203,7 @@ pub fn lex(src: &str, file: usize, base: usize) -> Result<Vec<Token>, Diag> {
                         }
                     }
                     if i >= b.len() {
-                        return Err(Diag::new("This {… in the text is never closed.", sp(es - 1, i)));
+                        return Err(Diag::new("This { in the text is never closed.", sp(es - 1, es)).help("Write \\{ for a real brace."));
                     }
                     let inner: String = b[es..i].iter().collect();
                     parts.push(TextPart::Expr(inner, base + offs[es]));

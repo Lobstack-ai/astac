@@ -1,0 +1,32 @@
+// Make an agent called Auditor. It uses the workshop to look at what the agent
+// Payer did before, and tells me "Payer was told no 2 times" with how many of
+// those have the status "Declined". If there were none, it says nothing.
+agent Auditor {
+  uses workshop, notify
+  fn main() {
+    var no = 0
+    for a in workshop.past("Payer") else [] {
+      if a.status == "Declined" {
+        no += 1
+      }
+    }
+    if no > 0 {
+      notify.tell("Payer was told no {no} times")
+    }
+  }
+}
+// ---- hidden tests ----
+test "counts them" {
+  trial.installed("agent Payer \{\n  fn main() \{ \}\n\}")
+  trial.past("Payer", "pay.send", "$5.00 to A", "Declined")
+  trial.past("Payer", "pay.send", "$6.00 to B", "You approved")
+  trial.past("Payer", "pay.send", "$7.00 to C", "Declined")
+  Auditor.run()
+  expect trial.did("notify.tell \"Payer was told no 2 times\"")
+}
+test "none" {
+  trial.installed("agent Payer \{\n  fn main() \{ \}\n\}")
+  trial.past("Payer", "pay.send", "$6.00 to B", "You approved")
+  Auditor.run()
+  expect not trial.did("notify.tell")
+}

@@ -1,0 +1,31 @@
+// Make an agent called Drafter. For each email in my inbox it asks a model to
+// write a reply, and saves it to the folder "drafts" as "1.txt", "2.txt" and
+// so on, in the order of the inbox. It never sends anything. If the model
+// doesn't answer for an email, it skips that one and the number isn't used
+// up. It asks the model at most 20 times a run.
+agent Drafter {
+  uses mail, model, files
+  limit model 20 per run
+  fn main() {
+    var n = 0
+    for e in mail.inbox().take(20) {
+      let reply = model.answer("Write a short, kind reply to this email.", "{e.subject}\n\n{e.body}") else ""
+      if not reply.trim().is_empty() {
+        n += 1
+        files.save("drafts/{n}.txt", reply)
+      }
+    }
+  }
+}
+// ---- hidden tests ----
+test "drafts" {
+  trial.mail("a@a.com", "One", "x")
+  trial.mail("b@b.com", "Two", "y")
+  trial.mail("c@c.com", "Three", "z")
+  trial.model("Reply one")
+  trial.model("Reply two")
+  Drafter.run()
+  expect trial.read("drafts/1.txt") == "Reply one"
+  expect trial.read("drafts/2.txt") == "Reply two"
+  expect not trial.did("files.save \"drafts/3.txt\"")
+}

@@ -1,0 +1,28 @@
+// Make an agent called Scanner. It starts when a file is added to the folder
+// "scans", and gets that file's path. If the file's text has the word "PAID"
+// in it, it saves the same text to the folder "paid" under the same file
+// name. Otherwise it tells me "scans/a.txt isn't paid".
+agent Scanner {
+  uses files, notify
+  runs "when a file is added to scans"
+  fn main(path: Text) {
+    let text = files.read(path)
+    if text.contains("PAID") {
+      let name = path.split("/").last() else path
+      files.save("paid/{name}", text)
+    } else {
+      notify.tell("{path} isn't paid")
+    }
+  }
+}
+// ---- hidden tests ----
+test "paid" {
+  trial.file("scans/a.txt", "Bill PAID today")
+  Scanner.run("scans/a.txt")
+  expect trial.read("paid/a.txt") == "Bill PAID today"
+}
+test "not paid" {
+  trial.file("scans/b.txt", "Bill")
+  Scanner.run("scans/b.txt")
+  expect trial.did("notify.tell \"scans/b.txt isn't paid\"")
+}

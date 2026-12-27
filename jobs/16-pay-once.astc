@@ -1,0 +1,40 @@
+// Make an agent called Once. Each file in "due" has who to pay on the first
+// line and the amount on the second. It asks before each payment, and
+// remembers what it paid, by file name, so running it again never pays or
+// asks about the same file twice. One I say no to is asked about again next
+// time. At most $1000 a run. Its main gives back how many it paid.
+agent Once {
+  uses files, pay, memory
+  limit spend $1000 per run
+  fn main() -> Int {
+    var paid = 0
+    for f in files.list("due") {
+      if memory.names().contains(f) {
+        continue
+      }
+      let lines = files.read("due/{f}").lines()
+      let amount = parse_money(lines[1]) else $0
+      if amount > $0 {
+        ask "Pay {lines[0]} {amount}?" {
+          pay.send!(lines[0], amount, f)
+          memory.save(f, "paid")
+          paid += 1
+        }
+      }
+    }
+    paid
+  }
+}
+// ---- hidden tests ----
+test "never twice" {
+  trial.file("due/a.txt", "Figma\n$45.00")
+  trial.file("due/b.txt", "AWS\n$10.00")
+  trial.yes()
+  trial.no()
+  expect Once.run() == 1
+  trial.yes()
+  trial.yes()
+  expect Once.run() == 1
+  expect trial.did("pay.send $10.00 to AWS")
+  expect Once.run() == 0
+}

@@ -1,0 +1,29 @@
+// Make an agent called Rates. The page https://bank.example.com/rate has a
+// line like "EUR: 1.08" among others. It gives back, from main, the text
+// after "EUR:" without spaces around it, or "unknown" if the page can't be
+// opened or has no such line.
+import "astac/text"
+agent Rates {
+  uses web
+  sites "bank.example.com"
+  fn main() -> Text {
+    let page = web.read("https://bank.example.com/rate") else ""
+    let rate = field(page, "EUR")
+    if rate.is_empty() {
+      return "unknown"
+    }
+    rate
+  }
+}
+// ---- hidden tests ----
+test "reads it" {
+  trial.page("https://bank.example.com/rate", "Rates today\nGBP: 0.86\nEUR: 1.08\n")
+  expect Rates.run() == "1.08"
+}
+test "no line" {
+  trial.page("https://bank.example.com/rate", "Closed")
+  expect Rates.run() == "unknown"
+}
+test "no page" {
+  expect Rates.run() == "unknown"
+}

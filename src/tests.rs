@@ -295,6 +295,32 @@ fn else_is_only_for_things_that_might_not_work() {
 }
 
 #[test]
+fn a_loop_can_say_what_to_go_through_instead() {
+    let src = "agent A {\n  uses files\n  fn main() {\n    for f in files.list(\"gone\") else [] {\n      print(f)\n    }\n    for f in files.list(\"gone\") else [\"none\"] {\n      print(f)\n    }\n  }\n}";
+    let r = run(src, &temp("for-else"), vec![]);
+    assert_eq!((r.out, r.err), (vec!["none".to_string()], None));
+    assert!(errors("fn main() { for i in 0..3 else [] { print(i) } }").contains("Expected '{'"));
+    assert!(errors("agent A {\n  uses files\n  fn main() { for f in files.list(\"a\") else 3 { print(f) } }\n}").contains("the else gives Int"));
+}
+
+#[test]
+fn an_else_covers_the_whole_chain() {
+    let src = "agent A {\n  uses files\n  fn main() {\n    print(files.list(\"gone\").sort().len() else 7)\n    print(files.read(\"gone\").trim().lower() else \"none\")\n    for f in files.list(\"gone\").sort() else [] { print(f) }\n  }\n}";
+    let r = run(src, &temp("else-chain"), vec![]);
+    assert_eq!((r.out, r.err), (vec!["7".to_string(), "none".to_string()], None));
+    // Nothing here could fail, so an else would only hide a mistake.
+    assert!(errors("fn main() { print([1].sort().len() else 3) }").contains("might not work out"));
+    // Something that might not work out inside the brackets has an else of its own.
+    assert!(errors("agent A {\n  uses files\n  fn main() { print([files.read(\"a\")].len() else 3) }\n}").contains("might not work out"));
+}
+
+#[test]
+fn a_stray_brace_in_text_says_so() {
+    assert!(errors("fn main() { print(\"agent {\") }").contains("Write \\{ for a real brace"));
+    assert!(errors("fn main() { print(\"agent {").contains("Write \\{ for a real brace"));
+}
+
+#[test]
 fn going_over_the_limit_is_not_something_else_can_hide() {
     let r = run("agent A {\n  uses files\n  fn main() { print(files.read(\"../x\") else \"hidden\") }\n}", &temp("esc"), vec![]);
     assert!(r.err.unwrap().contains("outside this program's folder"));

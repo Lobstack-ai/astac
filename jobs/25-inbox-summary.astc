@@ -1,0 +1,33 @@
+// Make an agent called Senders. It counts how many emails in my inbox came
+// from each address and saves "senders.txt", in order of address, like
+// "ana@a.com 2", one on each line. With an empty inbox it saves nothing.
+agent Senders {
+  uses mail, files
+  fn main() {
+    var counts = Map[Text, Int]
+    for e in mail.inbox() {
+      let n = counts.get(e.from) else 0
+      counts.set(e.from, n + 1)
+    }
+    var out: List[Text] = []
+    for who in counts.names().sort() {
+      let n = counts.get(who) else 0
+      out.push("{who} {n}")
+    }
+    if not out.is_empty() {
+      files.save("senders.txt", out.join("\n"))
+    }
+  }
+}
+// ---- hidden tests ----
+test "counts" {
+  trial.mail("zed@z.com", "1", "")
+  trial.mail("ana@a.com", "2", "")
+  trial.mail("zed@z.com", "3", "")
+  Senders.run()
+  expect trial.read("senders.txt") == "ana@a.com 1\nzed@z.com 2"
+}
+test "empty" {
+  Senders.run()
+  expect not trial.did("files.save")
+}
