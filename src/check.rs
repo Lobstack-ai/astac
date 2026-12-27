@@ -282,8 +282,14 @@ impl Checker {
                 _ if self.types.contains_key(n) => Ty::Record(n.clone()),
                 _ if self.enums.contains_key(n) => Ty::Enum(n.clone()),
                 _ => {
-                    self.err(Diag::new(format!("There's no type called {}.", n), *s)
-                        .help("Built-in types are Int, Float, Text, Bool, Money, List[…] and Map[…]. Declare your own with type Name { … } or enum Name { … }."));
+                    self.err(Diag::new(format!("There's no type called {}.", n), *s).help(match n.as_str() {
+                        "Date" | "Day" => "A day is Text, like \"2026-12-31\". Days compare and sort in order as they are.",
+                        "Time" => "A time is Text, like \"09:41\". Times compare and sort in order as they are.",
+                        "String" | "str" | "string" => "It's Text.",
+                        "Integer" | "Number" | "int" => "A whole number is Int, and one with a part is Float.",
+                        "Boolean" | "bool" => "It's Bool.",
+                        _ => "Built-in types are Int, Float, Text, Bool, Money, List[…] and Map[…]. Declare your own with type Name { … } or enum Name { … }.",
+                    }));
                     Ty::Unknown
                 }
             },
@@ -1269,7 +1275,9 @@ impl Checker {
                 let sig = ctx.agent.as_ref().and_then(|a| self.agent_fns[a].get(n).cloned()).or_else(|| self.fns.get(n).cloned());
                 let Some(sig) = sig else {
                     let mut d = Diag::new(format!("There's no function called {}.", n), *s);
-                    if let Some(h) = self.similar(n, ctx) {
+                    if let Some(h) = habit(n) {
+                        d = d.help(h);
+                    } else if let Some(h) = self.similar(n, ctx) {
                         d = d.help(format!("Did you mean {}?", h));
                     }
                     self.err(d);
@@ -1410,12 +1418,12 @@ impl Checker {
             (Ty::Text, "split") => (vec![t("by", Ty::Text)], Ty::List(Box::new(Ty::Text))),
             _ => {
                 let have = match ot {
-                    Ty::List(i) if matches!(**i, Ty::Int | Ty::Float | Ty::Money) => "len, is_empty, contains, push, first, last, take, reverse, unique, sort, sum",
-                    Ty::List(i) if **i == Ty::Text => "len, is_empty, contains, push, first, last, take, reverse, unique, sort, join",
-                    Ty::List(i) if matches!(**i, Ty::Record(_)) => "len, is_empty, contains, push, first, last, take, reverse, unique, sort_by",
-                    Ty::List(_) => "len, is_empty, contains, push, first, last, take, reverse, unique",
+                    Ty::List(i) if matches!(**i, Ty::Int | Ty::Float | Ty::Money) => "len, is_empty, contains, push, first, last, take, drop, reverse, unique, sort, sum",
+                    Ty::List(i) if **i == Ty::Text => "len, is_empty, contains, push, first, last, take, drop, reverse, unique, sort, join",
+                    Ty::List(i) if matches!(**i, Ty::Record(_)) => "len, is_empty, contains, push, first, last, take, drop, reverse, unique, sort_by",
+                    Ty::List(_) => "len, is_empty, contains, push, first, last, take, drop, reverse, unique",
                     Ty::Map(..) => "get, set, has, remove, names, values, len, is_empty",
-                    Ty::Text => "len, is_empty, contains, starts_with, ends_with, upper, lower, trim, lines, split, replace, take",
+                    Ty::Text => "len, is_empty, contains, starts_with, ends_with, upper, lower, trim, lines, split, replace, take, drop",
                     _ => "",
                 };
                 let mut d = Diag::new(format!("{} has no action called {}.", ot, m), span);
@@ -1500,4 +1508,20 @@ fn edit_distance(a: &str, b: &str) -> usize {
         prev = cur;
     }
     prev[b.len()]
+}
+
+/// What to write in Astac for a function other languages have. People and models both reach for these.
+fn habit(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "today" | "now" | "date" => "Put clock on the uses line and call clock.today() or clock.time().",
+        "max" | "min" => "Compare them yourself: if a > b { a } else { b }.",
+        "len" | "length" | "count" | "size" => "It comes after the value: names.len().",
+        "str" | "string" | "to_text" | "to_string" | "text" | "format" => "Put the value in text: \"{x}\".",
+        "int" | "parse_number" => "To read a number from text, write parse_int(text) else 0.",
+        "tell" | "notify" => "Put notify on the uses line and call notify.tell(text).",
+        "Map" => "A new map is Map[Text, Int], with the types you need and nothing after it.",
+        "List" => "An empty list is [], with its type on the variable: var names: List[Text] = [].",
+        "sum" | "sort" | "reverse" | "join" | "unique" => "It comes after the list, like list.sort().",
+        _ => return None,
+    })
 }
