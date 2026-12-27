@@ -119,6 +119,12 @@ pub fn remember_run(fs: &mut Fs, name: &str, day: &str, rs: &[Receipt]) -> std::
     fs.append(&format!("{}/receipts.txt", dir(name)), &lines)
 }
 
+/// Notes that a run broke off, and where. What it was reading at the time stays out of it.
+pub fn remember_stop(fs: &mut Fs, name: &str, day: &str, time: &str, line: Option<usize>) -> std::io::Result<()> {
+    let at = line.map(|n| format!("line {}", n)).unwrap_or_default();
+    fs.append(&format!("{}/receipts.txt", dir(name)), &format!("{}\t{}\t{}\trun\t{}\tStopped\n", day, time, name, at))
+}
+
 /// A program somebody wants to install, checked and tested.
 pub struct Candidate {
     pub now: Powers,
@@ -281,7 +287,9 @@ impl<'p> Runtime<'p> {
                 let rs: Vec<Val> = s.lines().map(|l| {
                     let mut f: Vec<&str> = l.split('\t').collect();
                     // Another agent's details can hold names, amounts and subjects it was never given.
-                    if !mine && f.len() > 4 {
+                    // Where a program stopped is about the program, not about what was in the run.
+                    let where_ = f.len() > 5 && f[5] == "Stopped" && f[4].strip_prefix("line ").is_some_and(|n| n.parse::<u32>().is_ok());
+                    if !mine && !where_ && f.len() > 4 {
                         f[4] = "";
                     }
                     receipt_val(&f)

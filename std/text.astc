@@ -6,7 +6,7 @@ fn field(text: Text, label: Text) -> Text {
   for line in text.lines() {
     let clean = line.trim()
     if clean.lower().starts_with("{want}:") {
-      return clean.split(":").reverse().take(clean.split(":").len() - 1).reverse().join(":").trim()
+      return clean.split(":").drop(1).join(":").trim()
     }
   }
   ""
@@ -18,7 +18,7 @@ fn between(text: Text, start: Text, end: Text) -> Text {
     return ""
   }
   let parts = text.split(start)
-  let after = parts.reverse().take(parts.len() - 1).reverse().join(start)
+  let after = parts.drop(1).join(start)
   if not after.contains(end) {
     return ""
   }
@@ -33,7 +33,7 @@ fn code_in(answer: Text) -> Text {
   let block = between(answer, "```", "```")
   let lines = block.split("\n")
   // The first line only names the language.
-  lines.reverse().take(lines.len() - 1).reverse().join("\n").trim()
+  lines.drop(1).join("\n").trim()
 }
 
 // The lines that aren't empty, without the spaces around them.

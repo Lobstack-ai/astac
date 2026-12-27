@@ -37,6 +37,11 @@ impl Diag {
     pub fn json(&self, s: &Sources) -> String {
         self.json_as(s, "error")
     }
+    /// The line of the program this is about, unless it's in something that comes with Astac.
+    pub fn line(&self, s: &Sources) -> Option<usize> {
+        let (name, src) = s.files.get(self.span.file).filter(|_| self.span.file >= 1 && self.span != Span::default())?;
+        (!name.starts_with("astac/")).then(|| src[..self.span.start.min(src.len())].matches('\n').count() + 1)
+    }
     pub fn json_as(&self, s: &Sources, kind: &str) -> String {
         let (name, src) = &s.files[self.span.file.min(s.files.len() - 1)];
         let (line, col, end) = if self.span.file >= 1 && self.span != Span::default() {

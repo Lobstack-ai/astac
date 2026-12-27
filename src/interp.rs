@@ -1114,6 +1114,7 @@ impl<'p> Runtime<'p> {
                 v.reverse();
                 Val::List(v)
             }
+            (Val::List(v), "drop") => Val::List(v.into_iter().skip(count(&args[0])).collect()),
             (Val::List(v), "take") => Val::List(v.into_iter().take(count(&args[0])).collect()),
             (Val::List(v), "unique") => {
                 let mut out: Vec<Val> = Vec::new();
@@ -1155,6 +1156,7 @@ impl<'p> Runtime<'p> {
                 self.room(t.len() + t.matches(from.as_str()).count() * to.len(), span)?;
                 Val::Text(t.replace(from.as_str(), &to))
             }
+            (Val::Text(t), "drop") => Val::Text(t.chars().skip(count(&args[0])).collect()),
             (Val::Text(t), "take") => Val::Text(t.chars().take(count(&args[0])).collect()),
             (Val::Text(t), "contains") => Val::Bool(t.contains(&args[0].to_string())),
             (Val::Text(t), "starts_with") => Val::Bool(t.starts_with(&args[0].to_string())),
