@@ -1,3 +1,12 @@
+<p align="center">
+  <a href="https://www.lobstack.ai/docs/astac">
+    <picture>
+      <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Lobstack-ai/astac/main/docs/banner-light.png">
+      <img src="https://raw.githubusercontent.com/Lobstack-ai/astac/main/docs/banner-dark.png" alt="Astac. The language where agents have to ask." width="900">
+    </picture>
+  </a>
+</p>
+
 # Astac
 
 The language of LobstackOS. An Astac program can't do anything that can't be undone (send email, move money, delete a file) until a person says yes, and everything it does leaves a receipt.
@@ -26,7 +35,7 @@ cargo test
 
 Version 0.6. The checker, the runtime, the receipts, the tests and the workshop all work, here and in the browser.
 
-From the command line, mail, payments, websites, the calendar and code are files in the folder you give it, so every effect is safe to try. The model can be real: `--model "<command>"`. For everything else to be real, the program runs inside the Lobstack app, which does each thing it asks for. See "Pretend and real" in `SPEC.md`.
+From the command line, mail, payments, websites, the calendar and code are files in the folder you give it, so every effect is safe to try. The model can be real: `--model "<command>"`. For everything else to be real, the program runs inside LobstackOS, which does each thing it asks for. See "Pretend and real" in `SPEC.md`.
 
 To build the version for the browser, and the one that runs programs for real:
 
