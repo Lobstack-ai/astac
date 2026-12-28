@@ -1427,3 +1427,84 @@ fn habits_from_other_languages_get_the_astac_way() {
         assert!(e.contains(says), "{} gave: {}", line, e);
     }
 }
+
+/// Every test inside this program passes.
+fn passes(src: &str) {
+    let u = load("t.astc", src).unwrap_or_else(|e| panic!("{}", e));
+    for r in crate::interp::run_tests(&u.prog, 0) {
+        assert!(r.problem.is_none(), "{}: {}", r.name, r.problem.unwrap().msg);
+    }
+}
+
+/// "per run" means each run, also when a test starts several.
+#[test]
+fn a_test_can_run_an_agent_again_with_its_limits_fresh() {
+    let p = r#"agent A {
+  uses model
+  limit model 1 per run
+  fn main() -> Text { model.answer("a", "b") else "none" }
+}
+test "twice" {
+  trial.model("1")
+  trial.model("2")
+  expect A.run() == "1"
+  expect A.run() == "2"
+}"#;
+    passes(p);
+}
+
+/// Within one run a limit still holds, however often the lead hands work on.
+#[test]
+fn handing_work_on_does_not_start_a_limit_over() {
+    let p = r#"agent B {
+  uses model
+  limit model 1 per run
+  fn main() -> Text { model.answer("a", "b") }
+}
+agent A {
+  uses model
+  team B
+  fn main() -> Text {
+    B.run()
+    B.run()
+  }
+}
+test "twice" {
+  trial.model("1")
+  trial.model("2")
+  expect stop "which is its limit" { A.run() }
+}"#;
+    passes(p);
+}
+
+#[test]
+fn small_things_the_guide_promises() {
+    let p = r#"agent A {
+  uses files
+  fn main() -> Text {
+    if files.exists("a") else false { return "there" }
+    match files.read("a") else "" {
+      "" { "nothing" }
+      else { "something" }
+    }
+  }
+}
+test "values" {
+  expect A.run() == "nothing"
+  expect 7 / 2 == 3 and 7 % 2 == 1
+  expect "2026-03-20" < "2026-04-01"
+  expect (parse_money("-$5.00") else $0) == $0 - $5
+  expect (parse_money("{$0 - $5}") else $0) == $0 - $5
+  expect (parse_money("--5") else $1) == $1
+  var n = 0
+  for i in 0..10 { n += 1 }
+  expect n == 10
+  var m = Map[Text, Int]
+  m.set("b", 2)
+  m.set("a", 1)
+  expect m.names() == ["a", "b"] and m.values() == [1, 2]
+  expect trial.receipts().is_empty()
+}"#;
+    passes(p);
+}
+

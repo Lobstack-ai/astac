@@ -91,9 +91,9 @@ match state {
 
 **Built-in actions on values**
 
-- On lists: `len`, `is_empty`, `contains`, `push`, `first`, `last`, `take`, `reverse`, `unique`, `sort`, `sort_by`, `sum` and `join`.
+- On lists: `len`, `is_empty`, `contains`, `push`, `first`, `last`, `take`, `drop`, `reverse`, `unique`, `sort`, `sort_by`, `sum` and `join`.
 - On maps: `get`, `set`, `has`, `remove`, `names`, `values`, `len` and `is_empty`.
-- On text: `len`, `is_empty`, `contains`, `starts_with`, `ends_with`, `upper`, `lower`, `trim`, `lines`, `split`, `replace` and `take`.
+- On text: `len`, `is_empty`, `contains`, `starts_with`, `ends_with`, `upper`, `lower`, `trim`, `lines`, `split`, `replace`, `take` and `drop`.
 - Functions: `print(x)`, `parse_money(text)`, `parse_int(text)`, `float(n)` and `round(x)`.
 
 ## 4. Agents

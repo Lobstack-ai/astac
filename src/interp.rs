@@ -522,6 +522,9 @@ impl<'p> Runtime<'p> {
         // A test starts an agent the way it would start itself.
         let was_on = self.starts_on.clone();
         if self.trial && self.frames.len() == 1 {
+            // Each run a test starts is a run of its own, so its limits start again.
+            self.spent.clear();
+            self.asked.clear();
             self.starts_on = starts_on(a);
         }
         self.frames.push(Frame::of(a));
@@ -1484,7 +1487,12 @@ impl<'p> Runtime<'p> {
 }
 
 pub fn parse_money(t: &str) -> Option<i64> {
-    let s: String = t.trim().trim_start_matches('$').chars().filter(|c| *c != ',').collect();
+    let t = t.trim();
+    if let Some(rest) = t.strip_prefix('-') {
+        // Written the way Astac writes it: -$5.00.
+        return if rest.starts_with(['-', ' ']) { None } else { parse_money(rest).map(|c| -c) };
+    }
+    let s: String = t.trim_start_matches('$').chars().filter(|c| *c != ',').collect();
     let (w, c) = match s.split_once('.') {
         Some((w, c)) if c.len() == 2 => (w, c),
         Some(_) => return None,

@@ -447,7 +447,7 @@ impl Parser {
             }
             Tok::While => {
                 let s = self.bump().span;
-                let cond = self.expr_no_record()?;
+                let cond = self.before_block()?;
                 let body = self.block()?;
                 Ok(Stmt::While { cond, span: s.to(body.span), body })
             }
@@ -455,13 +455,7 @@ impl Parser {
                 let s = self.bump().span;
                 let (var, _) = self.ident("a name for each item")?;
                 self.expect(&Tok::In, "in")?;
-                let mut iter = self.expr_no_record()?;
-                // A for has no else of its own, so this one is the list's: for f in files.list("a") else [] { … }
-                if matches!(iter, Expr::Call { .. }) && self.eat(&Tok::Else) {
-                    let other = self.expr_no_record()?;
-                    let span = iter.span().to(other.span());
-                    iter = Expr::Or { try_: Box::new(iter), other: Box::new(other), span };
-                }
+                let iter = self.before_block()?;
                 let body = self.block()?;
                 Ok(Stmt::For { var, iter, span: s.to(body.span), body })
             }
@@ -510,6 +504,17 @@ impl Parser {
             let o = self.or(false)?;
             let span = e.span().to(o.span());
             return Ok(Expr::Or { try_: Box::new(e), other: Box::new(o), span });
+        }
+        Ok(e)
+    }
+    /// What if, while, for and match start with. An else before the block is the value's own:
+    /// for f in files.list("a") else [] { … }
+    fn before_block(&mut self) -> R<Expr> {
+        let e = self.expr_no_record()?;
+        if matches!(e, Expr::Call { .. }) && self.eat(&Tok::Else) {
+            let other = self.expr_no_record()?;
+            let span = e.span().to(other.span());
+            return Ok(Expr::Or { try_: Box::new(e), other: Box::new(other), span });
         }
         Ok(e)
     }
@@ -748,7 +753,7 @@ impl Parser {
             }
             Tok::If => {
                 self.bump();
-                let cond = self.expr_no_record()?;
+                let cond = self.before_block()?;
                 let then = self.block()?;
                 let els = if self.eat(&Tok::Else) {
                     if self.at(&Tok::If) {
@@ -772,7 +777,7 @@ impl Parser {
             }
             Tok::Match => {
                 self.bump();
-                let subject = self.expr_no_record()?;
+                let subject = self.before_block()?;
                 self.expect(&Tok::LBrace, "'{'")?;
                 let saved = self.depth;
                 self.depth = 0;
