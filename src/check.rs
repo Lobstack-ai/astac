@@ -753,6 +753,7 @@ impl Checker {
                 let item = match it {
                     Ty::List(t) => *t,
                     Ty::Unknown => Ty::Unknown,
+                    _ if matches!(iter, Expr::Ident(n, _) if n == crate::parser::FROM) => Ty::Unknown,
                     other => {
                         self.err(Diag::new(format!("for goes through a list, but this is {}.", other), iter.span()));
                         Ty::Unknown
@@ -1357,6 +1358,10 @@ impl Checker {
 
     fn method(&mut self, ot: &Ty, obj: &Expr, m: &str, args: &[Expr], span: Span, ctx: &mut Ctx) -> Ty {
         let t = |n: &str, ty: Ty| (n.to_string(), ty);
+        if matches!(obj, Expr::Ident(n, _) if n == crate::parser::FROM) && !matches!(ot, Ty::List(_) | Ty::Unknown) {
+            self.err(Diag::new(format!("filter keeps some of a list, but this is {}.", ot), obj.span()));
+            return Ty::List(Box::new(Ty::Unknown));
+        }
         let (params, ret): (Vec<(String, Ty)>, Ty) = match (ot, m) {
             (Ty::Unknown, _) => {
                 for a in args {
@@ -1420,10 +1425,10 @@ impl Checker {
             (Ty::Text, "split") => (vec![t("by", Ty::Text)], Ty::List(Box::new(Ty::Text))),
             _ => {
                 let have = match ot {
-                    Ty::List(i) if matches!(**i, Ty::Int | Ty::Float | Ty::Money) => "len, is_empty, contains, push, first, last, take, drop, reverse, unique, sort, sum",
-                    Ty::List(i) if **i == Ty::Text => "len, is_empty, contains, push, first, last, take, drop, reverse, unique, sort, join",
-                    Ty::List(i) if matches!(**i, Ty::Record(_)) => "len, is_empty, contains, push, first, last, take, drop, reverse, unique, sort_by",
-                    Ty::List(_) => "len, is_empty, contains, push, first, last, take, drop, reverse, unique",
+                    Ty::List(i) if matches!(**i, Ty::Int | Ty::Float | Ty::Money) => "len, is_empty, contains, push, first, last, take, drop, filter, reverse, unique, sort, sum",
+                    Ty::List(i) if **i == Ty::Text => "len, is_empty, contains, push, first, last, take, drop, filter, reverse, unique, sort, join",
+                    Ty::List(i) if matches!(**i, Ty::Record(_)) => "len, is_empty, contains, push, first, last, take, drop, filter, reverse, unique, sort_by",
+                    Ty::List(_) => "len, is_empty, contains, push, first, last, take, drop, filter, reverse, unique",
                     Ty::Map(..) => "get, set, has, remove, names, values, len, is_empty",
                     Ty::Text => "len, is_empty, contains, starts_with, ends_with, upper, lower, trim, lines, split, replace, take, drop",
                     _ => "",

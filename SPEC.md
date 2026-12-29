@@ -76,6 +76,15 @@ fn total(items: List[Item]) -> Money {
 
 **Control flow.** `if` and `else` work as expressions (`if n == 1 { "item" } else { "items" }`). There are `while` loops and `for x in list` loops. Comparisons don't chain: write `a < b and b < c`.
 
+**Filter** (new in 0.6.7). `names.filter(n => n != "")` is a new list of the ones that fit. It is short for this loop, and is read as that loop, so every rule for a loop holds inside it:
+
+```astac
+var kept = names.take(0)
+for n in names { if n != "" { kept.push(n) } }
+```
+
+It is the only call that takes a condition written on the spot. There are no functions as values.
+
 **Brackets you can leave off** (new in 0.6.5). `names.len` is `names.len()`. That goes for the actions on a value that take nothing, change nothing and always work out: `len is_empty upper lower trim lines sort reverse unique names values`. Everything else needs its `( )`. A field with the same name, in a type of your own, comes first.
 
 **Match** (new in 0.3). It has to cover every choice, or end with `else`. The checker names the ones that are missing.
@@ -93,7 +102,7 @@ match state {
 
 **Built-in actions on values**
 
-- On lists: `len`, `is_empty`, `contains`, `push`, `first`, `last`, `take`, `drop`, `reverse`, `unique`, `sort`, `sort_by`, `sum` and `join`.
+- On lists: `len`, `is_empty`, `contains`, `push`, `first`, `last`, `take`, `drop`, `filter`, `reverse`, `unique`, `sort`, `sort_by`, `sum` and `join`.
 - On maps: `get`, `set`, `has`, `remove`, `names`, `values`, `len` and `is_empty`.
 - On text: `len`, `is_empty`, `contains`, `starts_with`, `ends_with`, `upper`, `lower`, `trim`, `lines`, `split`, `replace`, `take` and `drop`.
 - Functions: `print(x)`, `parse_money(text)`, `parse_int(text)`, `float(n)` and `round(x)`.

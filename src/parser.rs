@@ -23,6 +23,10 @@ pub fn parse(src: &str, file: usize) -> R<Program> {
     parse_all(src, file).map_err(|mut v| v.remove(0))
 }
 
+/// What a filter goes through and what it has kept so far. The space means no program can use these names.
+pub const FROM: &str = "filter from";
+pub const KEPT: &str = "filter kept";
+
 /// Reads a whole file. When a part of it can't be read, it goes on with the next one, so somebody
 /// fixing a program hears about each part at once instead of one per try.
 pub fn parse_all(src: &str, file: usize) -> Result<Program, Vec<Diag>> {
@@ -714,7 +718,7 @@ impl Parser {
         let arrow = matches!(self.peek(), Tok::Eq) && matches!(self.peek_at(1), Tok::Gt);
         if matches!(args.last(), Some(Expr::Ident(..))) && (arrow || self.at(&Tok::Colon)) {
             return Err(Diag::new("Astac doesn't have functions written inside a call.", self.span())
-                .help("There are no lambdas. Go through the list with for x in list { … }, and push what you want to keep."));
+                .help("To keep some of a list, write names.filter(n => n != \"\"). For anything else, go through it with for x in list { … }, and push what you want."));
         }
         let e = self.expect(&Tok::RParen, "')' or ','")?;
         Ok((args, e))
@@ -746,12 +750,48 @@ impl Parser {
                 Tok::Dot => {
                     self.bump();
                     let (f, fs) = self.any_word("a field or action name after '.'")?;
+                    let picks = f == "filter" && matches!((self.peek(), self.peek_at(1), self.peek_at(2), self.peek_at(3)), (Tok::LParen, Tok::Ident(_), Tok::Eq, Tok::Gt));
+                    if picks {
+                        e = self.deeper(|p| p.filter(e.clone()))?;
+                        continue;
+                    }
                     e = Expr::Field(Box::new(e.clone()), f, e.span().to(fs));
                 }
                 _ => break,
             }
         }
         Ok(e)
+    }
+
+    /// `names.filter(n => n != "")` is short for the loop that keeps those, and is read as that loop.
+    /// So every rule about loops holds inside it, and what a yes allows is listed the same way.
+    fn filter(&mut self, list: Expr) -> R<Expr> {
+        self.bump();
+        self.depth += 1;
+        let Tok::Ident(each) = self.bump().tok else { unreachable!("looked at before") };
+        self.bump();
+        self.bump();
+        let cond = self.expr()?;
+        self.depth -= 1;
+        let end = self.expect(&Tok::RParen, "')'")?;
+        let (at, span) = (list.span(), list.span().to(end));
+        let name = |n: &str| Box::new(Expr::Ident(n.to_string(), at));
+        let call = |on: &str, action: &str, arg: Expr| Expr::Call {
+            callee: Box::new(Expr::Field(name(on), action.to_string(), at)),
+            bang: false,
+            args: vec![arg],
+            span,
+            empty: Default::default(),
+        };
+        let keep = Block { stmts: vec![Stmt::Expr(call(KEPT, "push", Expr::Ident(each.clone(), at)))], span };
+        let body = Block { stmts: vec![Stmt::Expr(Expr::If { cond: Box::new(cond), then: keep, els: None, span })], span };
+        let stmts = vec![
+            Stmt::Let { name: FROM.into(), mutable: false, ty: None, value: list, span },
+            Stmt::Let { name: KEPT.into(), mutable: true, ty: None, value: call(FROM, "take", Expr::Int(0, at)), span },
+            Stmt::For { var: each, iter: *name(FROM), body, span },
+            Stmt::Expr(*name(KEPT)),
+        ];
+        Ok(Expr::Block(Block { stmts, span }))
     }
 
     fn primary(&mut self, nr: bool) -> R<Expr> {

@@ -77,11 +77,11 @@ fn say(s: State) -> Text {
 - A `match` has to cover every choice, or end with `else { … }`. On Text, Int, Money or Bool it compares with plain values and needs the `else`.
 - `if x > 3 { … } else { … }`, `while …`, `for x in list { … }`, `for f in files.list("a") else [] { … }`, `for i in 0..10 { … }` (0 to 9), `break`, `continue`, `return`.
 - `and`, `or`, `not`. Comparisons don't chain: write `a < b and b < c`.
-- The last line of a function is what it gives back. An `ask` with an `else` can be that line too: `ask "Go?" { …` then `"yes"` as the last line of each part. There are no lambdas, and no functions inside functions.
+- The last line of a function is what it gives back. An `ask` with an `else` can be that line too: `ask "Go?" { …` then `"yes"` as the last line of each part. There are no functions inside functions.
 - Without an `else`, a call that doesn't work out stops the program. A broken rule, like going over a limit, always stops it. After `else` comes a value to use instead, or a way out: `else return`, `else continue`, or `else { … }` with either on its last line. `call(…) else value` is for things that might not work out: any capability action without `!`, `parse_money`, `parse_int`, `map.get`, `list.first`, `list.last`, looking something up in `Data`, and `Agent.run`. It covers the whole chain before it: `files.list("a").sort() else []`. It belongs to that one call, so `if notes.get(k) else "" == "yes" { … }` compares what it got. Before `+ - * /`, put it in brackets: `(owed.get(k) else 0) + 1`. The value has to be of the same type, and there's no empty `Data`, so go on to the part you need first, or leave with `else return`.
 
 ## Actions on values
-- List: `len is_empty contains push first last take(n) drop(n) reverse unique sort sum join(text) sort_by("field")`. `drop(1)` is everything after the first. `push` changes the list. The others leave it alone and give back a new one, and sorting is lowest first.
+- List: `len is_empty contains push first last take(n) drop(n) reverse unique sort sum join(text) sort_by("field")`. `drop(1)` is everything after the first. `names.filter(n => n != "")` keeps the ones that fit. `push` changes the list. The others leave it alone and give back a new one, and sorting is lowest first.
 - Map: `get(k) set(k, v) has(k) remove(k) names values len is_empty`. `names` comes in order of the alphabet, and `values` in the same order.
 - Text: `len is_empty contains starts_with ends_with upper lower trim lines split(by) replace(from, to) take(n) drop(n)`
 - Data, which is what an app sends: `text(name) int(name) float(name) bool(name) list(name) get(name) has(name) items() names() words()`. A name can go deeper: `issue.text("user.login")`. `list` and `items` give `List[Data]`, and `words` gives all of it as text. A part that isn't there doesn't work out, so use `else`: `issue.text("body") else ""`.
@@ -131,7 +131,7 @@ A test runs in a made-up world. Nothing in it is real, an `ask` with no answer s
 - Leaving the quotes off `runs "every hour"`.
 - Calling a `!` action outside `ask`. The checker refuses the program.
 - Writing `String`. It's `Text`.
-- `names.filter(…)` or `names.map(…)`. There aren't any: go through the list with `for`, and `push` onto a `var` list.
+- `names.map(…)`, or any other function inside a call. Only `filter` works that way: `names.filter(n => n != "")`. For the rest, go through the list with `for`, and `push` onto a `var` list.
 - An `ask` around something that isn't a `!` action.
 - A program inside `"…"` in a test. Put it between `"""` and `"""`, so its `{` and `"` are left alone.
 - Two statements on one line.
