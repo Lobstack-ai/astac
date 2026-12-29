@@ -282,7 +282,7 @@ pub fn lex(src: &str, file: usize, base: usize) -> Result<Vec<Token>, Diag> {
                     return Err(match (c, b.get(i + 1).copied().unwrap_or(' ')) {
                         ('&', _) => d.help("Write and between two conditions: a > 1 and b > 2."),
                         ('|', '|') => d.help("Write or between two conditions: a > 1 or b > 2."),
-                        ('|', _) => d.help("There are no lambdas. Go through the list with for x in list { … }, and push what you want to keep."),
+                        ('|', _) => d.help("To keep some of a list, write names.filter(n => n != \"\"). For anything else, go through it with for x in list { … }, and push what you want."),
                         ('?', _) => d.help("To pick one of two values, write if a > 1 { x } else { y }. For a call that might not work out, write else after it. There's no null either: use \"\", [] or a Bool to say there's nothing yet."),
                         ('\'', _) => d.help("Text goes in double quotes: \"like this\"."),
                         (';', _) => d.help("A statement ends at the end of its line."),

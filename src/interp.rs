@@ -609,7 +609,7 @@ impl<'p> Runtime<'p> {
         let mut seen: Vec<&String> = vec![];
         let mut vars = vec![];
         for scope in env.iter().rev() {
-            let mut names: Vec<&String> = scope.keys().filter(|n| !seen.contains(n)).collect();
+            let mut names: Vec<&String> = scope.keys().filter(|n| !seen.contains(n) && !n.contains(' ')).collect();
             names.sort();
             for n in names {
                 seen.push(n);

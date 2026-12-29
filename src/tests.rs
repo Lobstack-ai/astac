@@ -1413,7 +1413,7 @@ fn habits_from_other_languages_get_the_astac_way() {
         ("let a = true && false", "Write and between"),
         ("let a = true || false", "Write or between"),
         ("let a = true ? 1 : 2", "if a > 1 { x } else { y }"),
-        ("let a = [1].filter(|x| x)", "There are no lambdas"),
+        ("let a = [1].filter(|x| x)", "names.filter(n =>"),
         ("let a = 'x'", "double quotes"),
         ("let a = today()", "clock.today()"),
         ("let a = max(1, 2)", "if a > b { a } else { b }"),
@@ -1619,7 +1619,7 @@ test "with and without" {
 
 #[test]
 fn every_part_that_cannot_be_read_is_told_at_once() {
-    let e = errors("agent A {\n  fn main() {\n    let x = = 1\n  }\n}\n\nfn b() {\n  let match = 2\n}\n\nfn fine() {}\n\ntest \"t\" {\n  A.run(names.filter(n => n))\n}");
+    let e = errors("agent A {\n  fn main() {\n    let x = = 1\n  }\n}\n\nfn b() {\n  let match = 2\n}\n\nfn fine() {}\n\ntest \"t\" {\n  A.run(names.map(n => n))\n}");
     assert!(e.contains("3 problems found") && e.contains("found 'match'") && e.contains("for x in list"), "{}", e);
 }
 
@@ -1654,4 +1654,50 @@ test "never fixed" {
   let d = B.run()
   expect not d.ok and d.problems != "" and d.program.contains("nope")
 }"#);
+}
+
+#[test]
+fn filter_is_the_loop_it_stands_for() {
+    passes(r#"type Bill { who: Text  due: Money }
+agent A {
+  uses files, notify
+  fn main() -> Text {
+    let bills = [Bill { who: "a", due: $5 }, Bill { who: "b", due: $0 }]
+    let owing = bills.filter(b => b.due > $0)
+    var words = "x,,y, z".split(",").filter(w => w != "").filter(w =>
+      not w.contains("y"))
+    words.push("end")
+    let odd = [1, 2, 3].filter(n => [n].filter(n => n % 2 == 1).len == 1)
+    let numbers = ["4", "x", "9"].filter(t => (parse_int(t) else continue) > 5)
+    let kept = files.list("d").filter(f => files.read("d/{f}") else "" == "keep")
+    if owing.filter(b => b.who == "a").is_empty { return "none" }
+    "{owing.len} {words.join("|")} {odd} {numbers} {kept.len}"
+  }
+}
+test "keeps what fits" {
+  trial.file("d/1", "keep")
+  trial.file("d/2", "no")
+  expect A.run() == "1 x| z|end [1, 3] [\"9\"] 1"
+}"#);
+    for (what, why) in [
+        ("\"abc\".filter(c => c == \"a\")", "keeps some of a list, but this is Text"),
+        ("Map[Text, Int].filter(c => true)", "keeps some of a list, but this is Map"),
+        ("[\"a\"].filter(c => c)", "yes/no"),
+        ("[\"a\"].map(c => c)", "names.filter(n =>"),
+        ("[\"a\"].filter(|c| c)", "names.filter(n =>"),
+        ("[\"a\"].filter(c => mail.send!(\"a\", \"b\", \"c\"))", "mail"),
+    ] {
+        let e = errors(&format!("fn main() {{\n  print({})\n}}", what));
+        assert!(e.contains(why) && e.contains("1 problem") || e.contains("mail"), "{}\n{}", what, e);
+    }
+}
+
+/// Nothing can hide in one: a permanent action still needs its ask, and is still listed for whoever installs it.
+#[test]
+fn a_filter_hides_nothing() {
+    let agent = |main: &str| format!("agent A {{\n  uses files\n  fn main() {{\n    {}\n  }}\n}}", main);
+    let e = errors(&agent("let l = [\"a\"].filter(f => gone(f))\n  }\n  fn gone(f: Text) -> Bool {\n    files.delete!(f)\n    true"));
+    assert!(e.contains("ask"), "{}", e);
+    let bare = errors(&agent("for f in [\"a\"] { files.delete!(f) }"));
+    assert!(bare.contains("ask"), "{}", bare);
 }
