@@ -10,6 +10,7 @@ mod json;
 mod lexer;
 mod parser;
 mod program;
+mod trace;
 mod vfs;
 
 use interp::{run_tests, Approver, Runtime};
@@ -20,7 +21,7 @@ fn oops(msg: &str) -> String {
     format!("{{\"ok\":false,\"problems\":[{{\"kind\":\"error\",\"line\":0,\"col\":0,\"end\":0,\"msg\":{},\"help\":null}}]}}", q(msg))
 }
 
-/// mode: "check", "run", "test", "explain" or "guide". Answers are "y"/"n" for the asks so far.
+/// mode: "check", "run", "debug", "test", "explain" or "guide". "debug" is "run" that also says every line it went through. Answers are "y"/"n" for the asks so far.
 fn go(mode: &str, src: &str, answers: &str, day: &str, time: &str, agent: &str, files: &[(String, String)]) -> String {
     if mode == "guide" {
         return format!("{{\"ok\":true,\"guide\":{}}}", q(program::GUIDE));
@@ -52,7 +53,7 @@ fn go(mode: &str, src: &str, answers: &str, day: &str, time: &str, agent: &str, 
             let text = target.map(|a| explain::powers(prog, a).text()).unwrap_or_default();
             return format!("{{\"ok\":true,\"agents\":[{}],\"problems\":[],\"text\":{}}}", agents, q(&text));
         }
-        "run" => {}
+        "run" | "debug" => {}
         _ => return format!("{{\"ok\":true,\"agents\":[{}],\"problems\":[]}}", agents),
     }
     if target.is_none() && !prog.fns.iter().any(|f| f.name == "main") {
@@ -61,6 +62,7 @@ fn go(mode: &str, src: &str, answers: &str, day: &str, time: &str, agent: &str, 
     let ans: Vec<bool> = answers.chars().filter(|c| *c == 'y' || *c == 'n').map(|c| c == 'y').collect();
     let mut rt = Runtime::new(prog, target, Approver::Pause(ans), Fs::Mem(files.iter().cloned().collect(), 0));
     rt.echo = false;
+    rt.trace = (mode == "debug").then(trace::Trace::default);
     rt.fixed_clock(day, time);
     let args = match rt.give(&give) {
         Ok(a) => a,
@@ -76,8 +78,9 @@ fn go(mode: &str, src: &str, answers: &str, day: &str, time: &str, agent: &str, 
         Err(d) if d.msg == interp::WAITING => ("null".to_string(), "null".to_string(), q(rt.waiting.as_deref().unwrap_or(""))),
         Err(d) => ("null".to_string(), d.json_as(&u.sources, "stopped"), "null".to_string()),
     };
-    format!("{{\"ok\":true,\"ran\":true,\"agents\":[{}],\"problems\":[],\"who\":{},\"out\":{},\"receipts\":[{}],\"gave\":{},\"waiting\":{},\"asker\":{},\"acts\":{},\"allActs\":{},\"stops\":{},\"allows\":{},\"stopped\":{},\"files\":[{}]}}",
-        agents, q(rt.agent.as_deref().unwrap_or("This program")), json::list(&rt.out), rs.join(","), gave, waiting, json::maybe(rt.waiting_who.as_deref()), json::list(&rt.waiting_acts.iter().map(|a| a.words()).collect::<Vec<_>>()), rt.waiting_all, json::maybe(rt.waiting_stops.as_deref()), json::list(&rt.waiting_allows), stopped, fs.join(","))
+    format!("{{\"ok\":true,\"ran\":true,\"agents\":[{}],\"problems\":[],\"who\":{},\"out\":{},\"receipts\":[{}],\"gave\":{},\"waiting\":{},\"asker\":{},\"acts\":{},\"allActs\":{},\"stops\":{},\"allows\":{},\"stopped\":{},\"files\":[{}]{}}}",
+        agents, q(rt.agent.as_deref().unwrap_or("This program")), json::list(&rt.out), rs.join(","), gave, waiting, json::maybe(rt.waiting_who.as_deref()), json::list(&rt.waiting_acts.iter().map(|a| a.words()).collect::<Vec<_>>()), rt.waiting_all, json::maybe(rt.waiting_stops.as_deref()), json::list(&rt.waiting_allows), stopped, fs.join(","),
+        rt.trace.as_ref().map(|t| format!(",\"trace\":{}", t.json(&u.sources))).unwrap_or_default())
 }
 
 /// What a paused run is waiting for, as the outside reads it.
@@ -230,7 +233,7 @@ pub extern "C" fn lob_free(p: *mut u8, n: usize) {
     unsafe { drop(Vec::from_raw_parts(p, 0, n)); }
 }
 
-/// Input: fields split by \x01: mode ("check", "run", "test", "explain", "guide", "step"), source, answers, day, time, agent, then path\x02content pairs.
+/// Input: fields split by \x01: mode ("check", "run", "debug", "test", "explain", "guide", "step"), source, answers, day, time, agent, then path\x02content pairs.
 #[unsafe(no_mangle)]
 pub extern "C" fn lob_call(p: *const u8, n: usize) -> *const u8 {
     let input = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n)) };

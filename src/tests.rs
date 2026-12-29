@@ -1508,3 +1508,41 @@ test "values" {
     passes(p);
 }
 
+
+#[test]
+fn a_debugger_can_walk_every_line() {
+    let src = "import \"astac/text\"\n\nfn double(n: Int) -> Int {\n  let twice = n * 2\n  twice\n}\n\nagent A {\n  uses files\n  fn main() {\n    let name = \"Dana\"\n    var sum = 0\n    for n in [1, 2] {\n      sum += double(n)\n    }\n    print(\"{name} {sum}\")\n    ask \"Save it?\" { files.write!(\"a.txt\", \"x\") }\n    print(\"after\")\n  }\n}\n";
+    let l = load("test.astc", src).unwrap_or_else(|e| panic!("{}", e));
+    let agent = pick_agent(&l.prog, None).unwrap();
+    let go = |trace: bool| {
+        let mut rt = Runtime::new(&l.prog, agent, Approver::Pause(vec![]), temp("trace"));
+        rt.echo = false;
+        rt.trace = trace.then(crate::trace::Trace::default);
+        assert_eq!(rt.run_main().unwrap_err().msg, crate::interp::WAITING);
+        (rt.out.clone(), rt.trace.map(|t| t.json(&l.sources)))
+    };
+    let (out, trace) = go(true);
+    assert_eq!((out, None), go(false));
+    let j = crate::json::Json::parse(&trace.unwrap()).unwrap();
+    let steps = j.get("steps").list().to_vec();
+    let lines: Vec<String> = steps.iter().map(|s| s.get("line").to_string()).collect();
+    // Into the function and back for each turn of the loop, and it ends at the ask: working out what a yes would do isn't a line it ran.
+    assert_eq!(lines.join(" "), "11 12 13 14 4 5 14 4 5 16 17");
+    let inside = steps[5].to_string();
+    assert!(inside.contains("[\"A.main\",\"double\"]") && inside.contains("[\"twice\",\"2\"]") && !inside.contains("\"name\""), "{}", inside);
+    let last = steps.last().unwrap().to_string();
+    assert!(last.contains("[\"sum\",\"6\"]") && last.contains("Dana") && last.contains("\"out\":1"), "{}", last);
+}
+
+#[test]
+fn a_long_run_keeps_only_so_much_for_the_debugger() {
+    let src = "fn main() {\n  var i = 0\n  while i < 200000 {\n    i += 1\n  }\n  print(i)\n}\n";
+    let l = load("test.astc", src).unwrap_or_else(|e| panic!("{}", e));
+    let mut rt = Runtime::new(&l.prog, None, Approver::Pause(vec![]), temp("trace-long"));
+    rt.echo = false;
+    rt.trace = Some(Default::default());
+    assert!(rt.run_main().is_ok());
+    assert_eq!(rt.out, vec!["200000"]);
+    let t = rt.trace.unwrap().json(&l.sources);
+    assert!(t.ends_with("\"full\":true}") && t.len() < 6_000_000, "{}", t.len());
+}
