@@ -20,9 +20,33 @@ const MAX_CHAIN: usize = 400;
 type R<T> = Result<T, Diag>;
 
 pub fn parse(src: &str, file: usize) -> R<Program> {
-    let toks = lex(src, file, 0)?;
+    parse_all(src, file).map_err(|mut v| v.remove(0))
+}
+
+/// Reads a whole file. When a part of it can't be read, it goes on with the next one, so somebody
+/// fixing a program hears about each part at once instead of one per try.
+pub fn parse_all(src: &str, file: usize) -> Result<Program, Vec<Diag>> {
+    let toks = lex(src, file, 0).map_err(|d| vec![d])?;
     let mut p = Parser { toks, pos: 0, depth: 0, file, nest: 0 };
-    p.program()
+    let mut prog = Program::default();
+    let mut bad = Vec::new();
+    while !p.at(&Tok::Eof) {
+        let from = p.pos;
+        if let Err(d) = p.part(&mut prog) {
+            bad.push(d);
+            if bad.len() == 8 {
+                break;
+            }
+            // Only a line that starts at the margin with one of these words begins the next part.
+            p.pos = p.pos.max(from + 1).min(p.toks.len() - 1);
+            p.depth = 0;
+            p.nest = 0;
+            while !p.at(&Tok::Eof) && !p.starts_part(src) {
+                p.bump();
+            }
+        }
+    }
+    if bad.is_empty() { Ok(prog) } else { Err(bad) }
 }
 
 fn tok_name(t: &Tok) -> String {
@@ -134,11 +158,19 @@ impl Parser {
         Ok(())
     }
 
-    fn program(&mut self) -> R<Program> {
-        let mut p = Program::default();
-        loop {
+    fn starts_part(&self, src: &str) -> bool {
+        let at = self.span().start;
+        (at == 0 || src.as_bytes().get(at - 1) == Some(&b'\n'))
+            && match self.peek() {
+                Tok::Fn | Tok::Type | Tok::Agent => true,
+                Tok::Ident(w) => matches!(w.as_str(), "app" | "enum" | "import" | "test"),
+                _ => false,
+            }
+    }
+
+    fn part(&mut self, p: &mut Program) -> R<()> {
+        {
             match self.peek() {
-                Tok::Eof => break,
                 Tok::Fn => p.fns.push(self.fn_decl()?),
                 Tok::Type => p.types.push(self.type_decl()?),
                 Tok::Agent => p.agents.push(self.agent_decl()?),
@@ -164,7 +196,7 @@ impl Parser {
                 }
             }
         }
-        Ok(p)
+        Ok(())
     }
 
     fn map_types(&mut self) -> R<(TypeExpr, TypeExpr, Span)> {
@@ -447,7 +479,7 @@ impl Parser {
             }
             Tok::While => {
                 let s = self.bump().span;
-                let cond = self.before_block()?;
+                let cond = self.expr_no_record()?;
                 let body = self.block()?;
                 Ok(Stmt::While { cond, span: s.to(body.span), body })
             }
@@ -455,7 +487,7 @@ impl Parser {
                 let s = self.bump().span;
                 let (var, _) = self.ident("a name for each item")?;
                 self.expect(&Tok::In, "in")?;
-                let iter = self.before_block()?;
+                let iter = self.expr_no_record()?;
                 let body = self.block()?;
                 Ok(Stmt::For { var, iter, span: s.to(body.span), body })
             }
@@ -498,26 +530,9 @@ impl Parser {
     }
 
     fn expr(&mut self) -> R<Expr> {
-        let e = self.or(false)?;
-        if matches!(e, Expr::Call { .. }) && self.at(&Tok::Else) && !self.line_ends() {
-            self.bump();
-            let o = self.or(false)?;
-            let span = e.span().to(o.span());
-            return Ok(Expr::Or { try_: Box::new(e), other: Box::new(o), span });
-        }
-        Ok(e)
+        self.or(false)
     }
-    /// What if, while, for and match start with. An else before the block is the value's own:
-    /// for f in files.list("a") else [] { … }
-    fn before_block(&mut self) -> R<Expr> {
-        let e = self.expr_no_record()?;
-        if matches!(e, Expr::Call { .. }) && self.eat(&Tok::Else) {
-            let other = self.expr_no_record()?;
-            let span = e.span().to(other.span());
-            return Ok(Expr::Or { try_: Box::new(e), other: Box::new(other), span });
-        }
-        Ok(e)
-    }
+    /// What if, while, for and match start with: no `Name { … }`, because the block comes next.
     fn expr_no_record(&mut self) -> R<Expr> {
         self.or(true)
     }
@@ -632,7 +647,56 @@ impl Parser {
             let e = self.deeper(|p| p.unary(nr))?;
             return Ok(Expr::Un(UnOp::Neg, Box::new(e.clone()), s.to(e.span())));
         }
-        self.postfix(nr)
+        let e = self.postfix(nr)?;
+        if matches!(e, Expr::Call { .. }) && self.at(&Tok::Else) && !self.line_ends() {
+            self.bump();
+            let other = self.deeper(|p| p.instead(nr))?;
+            let span = e.span().to(other.span());
+            return Ok(Expr::Or { try_: Box::new(e), other: Box::new(other), span });
+        }
+        Ok(e)
+    }
+    /// What comes after a call's else. It belongs to that call alone, so `notes.get(k) else "" == "yes"`
+    /// compares whichever of the two it got. It can also leave: `else return`, or `else { … }`.
+    fn instead(&mut self, nr: bool) -> R<Expr> {
+        let start = self.span();
+        let leaves = match self.peek() {
+            Tok::Return => true,
+            Tok::Ident(w) => (w == "break" || w == "continue") && !matches!(self.peek_at(1), Tok::Dot | Tok::LParen | Tok::LBracket),
+            _ => false,
+        };
+        if leaves {
+            let st = match self.peek() {
+                Tok::Ident(w) => {
+                    let stop = w == "break";
+                    let s = self.bump().span;
+                    if stop { Stmt::Break(s) } else { Stmt::Continue(s) }
+                }
+                _ => self.stmt()?,
+            };
+            let span = start.to(self.prev_span());
+            return Ok(Expr::Block(Block { stmts: vec![st], span }));
+        }
+        if self.at(&Tok::LBrace) {
+            return Ok(Expr::Block(self.block()?));
+        }
+        if self.at(&Tok::Not) {
+            return self.not(nr);
+        }
+        let from = self.pos;
+        let other = self.unary(nr)?;
+        if self.line_ends() || !matches!(self.peek(), Tok::Plus | Tok::Minus | Tok::Star | Tok::Slash | Tok::Percent | Tok::DotDot) {
+            return Ok(other);
+        }
+        // `owed.get(name) else 0 + 1` nearly always means one more than what's owed. It never did, so ask.
+        let plain = matches!(other, Expr::Int(..) | Expr::Float(..) | Expr::Money(..) | Expr::Text(..) | Expr::List(..));
+        if plain && !self.at(&Tok::DotDot) {
+            return Err(Diag::new("This could be read two ways, so it needs ( ) around the call and its else.", self.span())
+                .help("Write (owed.get(name) else 0) + 1. Without them it could also mean else (0 + 1)."));
+        }
+        // `else score - 1` is a value worked out on the spot.
+        self.pos = from;
+        self.range(nr)
     }
 
     fn args(&mut self) -> R<(Vec<Expr>, Span)> {
@@ -646,6 +710,12 @@ impl Parser {
             }
         }
         self.depth -= 1;
+        // names.filter(n => n != "") and names.filter(n: n != ""), from other languages.
+        let arrow = matches!(self.peek(), Tok::Eq) && matches!(self.peek_at(1), Tok::Gt);
+        if matches!(args.last(), Some(Expr::Ident(..))) && (arrow || self.at(&Tok::Colon)) {
+            return Err(Diag::new("Astac doesn't have functions written inside a call.", self.span())
+                .help("There are no lambdas. Go through the list with for x in list { … }, and push what you want to keep."));
+        }
         let e = self.expect(&Tok::RParen, "')' or ','")?;
         Ok((args, e))
     }
@@ -753,7 +823,7 @@ impl Parser {
             }
             Tok::If => {
                 self.bump();
-                let cond = self.before_block()?;
+                let cond = self.expr_no_record()?;
                 let then = self.block()?;
                 let els = if self.eat(&Tok::Else) {
                     if self.at(&Tok::If) {
@@ -777,7 +847,7 @@ impl Parser {
             }
             Tok::Match => {
                 self.bump();
-                let subject = self.before_block()?;
+                let subject = self.expr_no_record()?;
                 self.expect(&Tok::LBrace, "'{'")?;
                 let saved = self.depth;
                 self.depth = 0;

@@ -498,6 +498,12 @@ impl<'p> Runtime<'p> {
                 let f = format!(".astac/notes/{}/{}.txt", slug_name(&text(0)), slug_name(&text(0)));
                 self.fs.append(&f, &format!("{}\t{}\n", pack(&text(1)), pack(&text(2)))).expect(mem);
             }
+            "remembered" => {
+                let f = format!(".astac/notes/{}/{}.txt", slug_name(&text(0)), slug_name(&text(0)));
+                let kept = self.fs.read(&f).unwrap_or_default();
+                let found = kept.lines().filter_map(|l| l.split_once('\t')).filter(|(k, _)| unpack(k) == text(1)).last().map(|(_, v)| unpack(v));
+                return found.map(t).ok_or_else(|| Ctrl::Miss(Diag::new(format!("{} has no note called \"{}\".", text(0), text(1)), span)));
+            }
             "installed" => {
                 let day = (self.clock)().0;
                 if let Err(m) = consider(&self.fs, &text(0), self.nest).and_then(|c| keep(&mut self.fs, &c.now.name, &text(0), &day, "You", "Installed for this test").map_err(|e| e.to_string())) {

@@ -384,10 +384,6 @@ impl Checker {
                     self.err(Diag::new(format!("There's no capability called {}.", n), *s).help(format!("Available: {}.", known)));
                 }
             }
-            if a.spend_limit.is_some() && !uses.iter().any(|u| u == "pay") {
-                self.err(Diag::new("This agent has a spend limit but can't pay anyone.", a.spend_limit.unwrap().1)
-                    .help("Add pay to its uses line, or remove the limit."));
-            }
             let web = uses.iter().any(|u| u == "web");
             if web && a.sites.is_empty() {
                 let at = a.uses.iter().find(|(n, _)| n == "web").unwrap().1;
@@ -426,7 +422,7 @@ impl Checker {
                     for (n, s) in fu {
                         if !uses.contains(n) {
                             self.err(Diag::new(format!("{} can't use {}. It was only given: {}.", a.name, n, list_or_none(&uses)), *s)
-                                .help(format!("If {} really needs it, add {} to the agent's uses line, where it's visible to whoever installs the agent.", a.name, n)));
+                                .help(format!("If {} really needs it, make the agent's line: uses {}. Whoever installs it sees that line.", a.name, with(&uses, n))));
                         }
                     }
                 }
@@ -520,11 +516,6 @@ impl Checker {
             } else if !self.caps.contains_key(n) {
                 let known = self.known_caps();
                 self.err(Diag::new(format!("There's no capability called {}.", n), *s).help(format!("Available: {}.", known)));
-            }
-        }
-        if let Some((_, s)) = a.model_limit {
-            if !uses.iter().any(|u| u == "model") {
-                self.err(Diag::new("This agent has a model limit but can't ask a model.", s).help("Add model to its uses line, or remove the limit."));
             }
         }
     }
@@ -696,6 +687,9 @@ impl Checker {
                     None => self.err(Diag::new("You can only change a variable, its fields, or its list items.", target.span())),
                 }
                 let tt = self.expr(target, ctx);
+                if self.is_answer(target, ctx) {
+                    self.err(Diag::new("This is worked out from the value, so it can't be set.", target.span()));
+                }
                 match op {
                     AssignOp::Set => {
                         if !fits(&tt, &vt) {
@@ -876,6 +870,8 @@ impl Checker {
                         }
                     }
                     Ty::Unknown => Ty::Unknown,
+                    // A plain question about a value reads the same with or without the ( ).
+                    _ if plain_question(f) => self.method(&ot, obj, f, &[], *s, ctx),
                     other => {
                         self.err(Diag::new(format!("{} has no field called {}. If it's an action, call it with ( ).", other, f), *s));
                         Ty::Unknown
@@ -947,6 +943,8 @@ impl Checker {
                                 d = d.help("Turn the Int into a Float first with float(…).");
                             } else if lt == Ty::Money && rt == Ty::Money && *op == BinOp::Mul {
                                 d = d.help("Money can be multiplied by an Int, like price * 3.");
+                            } else if matches!((&lt, &rt), (Ty::Money, Ty::Int) | (Ty::Int, Ty::Money)) {
+                                d = d.help("To turn a number into money, multiply: days * $1 is that many dollars, and cents * $0.01 that many cents.");
                             } else if lt == Ty::Text || rt == Ty::Text {
                                 d = d.help("To put values into text, use {…}: \"Total: {amount}\"");
                             }
@@ -1004,7 +1002,11 @@ impl Checker {
                     self.err(Diag::new("else after a call is for things that might not work out, like web.read(…), files.read(…) or prices.get(…).", *span)
                         .help("A ! action that's refused already stops at ask, so it doesn't take an else."));
                 } else if !fits(&t, &o) {
-                    self.err(Diag::new(format!("This gives {}, but the else gives {}.", t, o), other.span()));
+                    let mut d = Diag::new(format!("This gives {}, but the else gives {}.", t, o), other.span());
+                    if matches!(&**other, Expr::Block(_)) {
+                        d = d.help(format!("End it with a {} to use instead, or leave with return, break or continue.", t));
+                    }
+                    self.err(d);
                     return t;
                 }
                 join(t, o)
@@ -1219,7 +1221,7 @@ impl Checker {
                 let d = match &ctx.agent {
                     Some(a) if !self.agent_uses[a].contains(u) => Diag::new(
                         format!("{} can't use {}. It was only given: {}.", a, u, list_or_none(&self.agent_uses[a])), span)
-                        .help(format!("If {} really needs it, add {} to the agent's uses line, where it's visible to whoever installs the agent.", a, u)),
+                        .help(format!("If {} really needs it, make the agent's line: uses {}. Whoever installs it sees that line.", a, with(&self.agent_uses[a], u))),
                     Some(_) => Diag::new(format!("{} uses {}, but {} doesn't list it.", display, u, ctx.who()), span)
                         .help(format!("Add {} to the uses after {}'s parameters, or leave uses off to get all of the agent's.", u, ctx.fn_name)),
                     None => Diag::new(format!("{} uses {}, but {} doesn't say so.", display, u, ctx.who()), span)
@@ -1441,8 +1443,23 @@ impl Checker {
         ret
     }
 
-    fn needs_var(&mut self, why: &str, obj: &Expr, ctx: &Ctx) {
-        if assign_root(obj).map(|(n, _)| ctx.lookup(&n).map(|v| v.1).unwrap_or(false)) != Some(true) {
+    /// `names.sort` is a new list, not a place inside names, so nothing can be put into it.
+    fn is_answer(&mut self, e: &Expr, ctx: &mut Ctx) -> bool {
+        match e {
+            Expr::Field(o, f, _) => {
+                let told = self.errors.len();
+                let t = self.expr(o, ctx);
+                self.errors.truncate(told);
+                (plain_question(f) && !matches!(t, Ty::Record(_) | Ty::Unknown)) || self.is_answer(o, ctx)
+            }
+            Expr::Index(o, _, _) => self.is_answer(o, ctx),
+            _ => false,
+        }
+    }
+
+    fn needs_var(&mut self, why: &str, obj: &Expr, ctx: &mut Ctx) {
+        let changes = assign_root(obj).map(|(n, _)| ctx.lookup(&n).map(|v| v.1).unwrap_or(false)) == Some(true);
+        if !changes || self.is_answer(obj, ctx) {
             self.err(Diag::new(why, obj.span()));
         }
     }
@@ -1491,6 +1508,11 @@ pub fn assign_root(e: &Expr) -> Option<(String, Span)> {
     }
 }
 
+/// The uses line with one more on it.
+fn with(uses: &[String], more: &str) -> String {
+    uses.iter().map(|u| u.as_str()).chain([more]).collect::<Vec<_>>().join(", ")
+}
+
 fn list_or_none(v: &[String]) -> String {
     if v.is_empty() { "nothing".into() } else { v.join(", ") }
 }
@@ -1510,6 +1532,11 @@ fn edit_distance(a: &str, b: &str) -> usize {
     prev[b.len()]
 }
 
+/// Actions that take nothing, change nothing and always work out, so `name.len` can stand for `name.len()`.
+fn plain_question(m: &str) -> bool {
+    matches!(m, "len" | "is_empty" | "upper" | "lower" | "trim" | "lines" | "sort" | "reverse" | "unique" | "names" | "values")
+}
+
 /// What to write in Astac for a function other languages have. People and models both reach for these.
 fn habit(name: &str) -> Option<&'static str> {
     Some(match name {
@@ -1521,6 +1548,9 @@ fn habit(name: &str) -> Option<&'static str> {
         "tell" | "notify" => "Put notify on the uses line and call notify.tell(text).",
         "Map" => "A new map is Map[Text, Int], with the types you need and nothing after it.",
         "List" => "An empty list is [], with its type on the variable: var names: List[Text] = [].",
+        "field" | "between" | "code_in" | "real_lines" => "It comes with Astac, but has to be asked for. Put this line at the top: import \"astac/text\"",
+        "mark" | "best_of" => "It comes with Astac, but has to be asked for. Put this line at the top: import \"astac/judge\"",
+        "write_agent" | "improve_agent" | "improve_on_past" => "It comes with Astac, but has to be asked for. Put this line at the top: import \"astac/build\"",
         "sum" | "sort" | "reverse" | "join" | "unique" => "It comes after the list, like list.sort().",
         _ => return None,
     })

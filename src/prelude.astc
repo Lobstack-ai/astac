@@ -168,6 +168,8 @@ capability trial {
   fn no()
   fn today(day: Text)
   fn remember(who: Text, name: Text, text: Text)
+  // What an agent has saved with memory.save.
+  fn remembered(who: Text, name: Text) -> Text
   // An agent that's already installed.
   fn installed(program: Text)
   // Something it did on an earlier run, for workshop.past.

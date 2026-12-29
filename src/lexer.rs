@@ -193,7 +193,7 @@ pub fn lex(src: &str, file: usize, base: usize) -> Result<Vec<Token>, Diag> {
                                     i += 1;
                                 }
                                 if i >= b.len() {
-                                    return Err(Diag::new("This { in the text is never closed.", sp(es - 1, es)).help("Write \\{ for a real brace."));
+                                    return Err(Diag::new("This { in the text is never closed.", sp(es - 1, es)).help("Write \\{ for a real brace. For a whole program or JSON as text, put it between \"\"\" and \"\"\", where nothing needs a \\."));
                                 }
                             }
                             _ => {}
@@ -203,7 +203,7 @@ pub fn lex(src: &str, file: usize, base: usize) -> Result<Vec<Token>, Diag> {
                         }
                     }
                     if i >= b.len() {
-                        return Err(Diag::new("This { in the text is never closed.", sp(es - 1, es)).help("Write \\{ for a real brace."));
+                        return Err(Diag::new("This { in the text is never closed.", sp(es - 1, es)).help("Write \\{ for a real brace. For a whole program or JSON as text, put it between \"\"\" and \"\"\", where nothing needs a \\."));
                     }
                     let inner: String = b[es..i].iter().collect();
                     parts.push(TextPart::Expr(inner, base + offs[es]));
@@ -283,7 +283,7 @@ pub fn lex(src: &str, file: usize, base: usize) -> Result<Vec<Token>, Diag> {
                         ('&', _) => d.help("Write and between two conditions: a > 1 and b > 2."),
                         ('|', '|') => d.help("Write or between two conditions: a > 1 or b > 2."),
                         ('|', _) => d.help("There are no lambdas. Go through the list with for x in list { … }, and push what you want to keep."),
-                        ('?', _) => d.help("To pick one of two values, write if a > 1 { x } else { y }. For a call that might not work out, write else after it."),
+                        ('?', _) => d.help("To pick one of two values, write if a > 1 { x } else { y }. For a call that might not work out, write else after it. There's no null either: use \"\", [] or a Bool to say there's nothing yet."),
                         ('\'', _) => d.help("Text goes in double quotes: \"like this\"."),
                         (';', _) => d.help("A statement ends at the end of its line."),
                         ('#', _) => d.help("A comment starts with //."),

@@ -1546,3 +1546,112 @@ fn a_long_run_keeps_only_so_much_for_the_debugger() {
     let t = rt.trace.unwrap().json(&l.sources);
     assert!(t.ends_with("\"full\":true}") && t.len() < 6_000_000, "{}", t.len());
 }
+
+/// What people and models write on the first try, and what Astac makes of it.
+#[test]
+fn else_belongs_to_its_call() {
+    passes(r#"agent A {
+  uses files, memory
+  fn main(f: Text) -> Text {
+    if memory.read("k") else "" == "yes" { return "seen" }
+    if not memory.read("k") else "" == "" or files.exists("stop") { return "odd" }
+    let page = files.read(f) else return "no file"
+    let n = parse_int(page) else {
+      memory.save("bad", page)
+      return "no number"
+    }
+    var sum = 0
+    for w in ["1", "x", "2", "end", "9"] {
+      if w == "end" { break }
+      sum += parse_int(w) else continue
+    }
+    let first = files.read("a1") else files.read("a2") else "none"
+    memory.save("k", "yes")
+    let less = parse_int("z") else n - 1
+    "{n} {sum} {first} {(parse_int("z") else 1) + 1} {less}"
+  }
+}
+test "each way out" {
+  expect A.run("f") == "no file"
+  trial.file("f", "x")
+  expect A.run("f") == "no number"
+  expect trial.remembered("A", "bad") == "x"
+  expect trial.remembered("A", "nope") else "" == ""
+  trial.file("f", "7")
+  trial.file("a2", "two")
+  expect A.run("f") == "7 3 two 2 6"
+  expect A.run("f") == "seen"
+}"#);
+    let e = errors("fn main() {\n  let n = parse_int(\"1\") else 0 + 1\n}");
+    assert!(e.contains("two ways") && e.contains("(owed.get(name) else 0) + 1"), "{}", e);
+    let e = errors("fn main() {\n  let n = parse_int(\"1\") else { print(\"no\") }\n}");
+    assert!(e.contains("leave with return"), "{}", e);
+    let e = errors("fn main() {\n  let n = parse_int(\"1\") else break\n}");
+    assert!(e.contains("inside a loop"), "{}", e);
+}
+
+#[test]
+fn plain_questions_need_no_brackets() {
+    passes(r#"type Box { len: Text  items: List[Text] }
+fn main() {}
+test "with and without" {
+  var names = ["b", "a", "b"]
+  expect names.len == 3 and names.unique.sort == ["a", "b"] and " Hi ".trim.lower == "hi"
+  expect not names.is_empty and "a\nb".lines.len == 2
+  let b = Box { len: "own", items: names }
+  expect b.len == "own" and b.items.len == 3
+  var m = Map[Text, Int]
+  m.set("z", 1)
+  expect m.names == ["z"] and m.len == 1
+}"#);
+    // What's worked out from a value isn't a place to put something.
+    for (line, why) in [
+        ("names.len = 3", "can't be set"),
+        ("names.sort[0] = \"x\"", "can't be set"),
+        ("names.sort.push(\"x\")", "push changes the list"),
+        ("print(names.push)", "no field called push"),
+        ("print(names.first)", "no field called first"),
+    ] {
+        let e = errors(&format!("fn main() {{\n  var names = [\"a\"]\n  {}\n}}", line));
+        assert!(e.contains(why), "{}\n{}", line, e);
+    }
+}
+
+#[test]
+fn every_part_that_cannot_be_read_is_told_at_once() {
+    let e = errors("agent A {\n  fn main() {\n    let x = = 1\n  }\n}\n\nfn b() {\n  let match = 2\n}\n\nfn fine() {}\n\ntest \"t\" {\n  A.run(names.filter(n => n))\n}");
+    assert!(e.contains("3 problems found") && e.contains("found 'match'") && e.contains("for x in list"), "{}", e);
+}
+
+#[test]
+fn messages_say_what_to_write() {
+    let e = errors("agent A {\n  uses files\n  fn main() {\n    print(clock.today())\n    print(field(\"a\", \"b\"))\n    print($1 + 1)\n  }\n}");
+    assert!(e.contains("uses files, clock") && e.contains("import \"astac/text\"") && e.contains("cents * $0.01"), "{}", e);
+    // A limit on something it can't do anyway does no harm.
+    passes("agent A {\n  uses files\n  limit model 5 per run\n  limit spend $1 per run\n  fn main() {}\n}\ntest \"t\" { A.run() }");
+}
+
+#[test]
+fn a_model_that_repeats_itself_is_told() {
+    passes(r#"import "astac/build"
+agent B {
+  uses model, workshop
+  fn main() -> Draft { write_agent("x", "nothing", 3) }
+}
+test "the same again, then right" {
+  trial.model("fn main() \{ print(nope) }")
+  trial.model("fn main() \{ print(nope) }")
+  trial.model("""agent Z {
+  fn main() {}
+}
+test "t" { Z.run() }""")
+  let d = B.run()
+  expect d.ok and d.tries == 3
+}
+test "never fixed" {
+  trial.model("fn main() \{ print(nope) }")
+  trial.model("fn main() \{ print(nope) }")
+  let d = B.run()
+  expect not d.ok and d.problems != "" and d.program.contains("nope")
+}"#);
+}

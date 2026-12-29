@@ -49,9 +49,9 @@ pub fn no_files(_: &str) -> Result<String, String> {
 
 fn read_all(name: &str, src: &str, find: Finder) -> Result<(Sources, Program), Refused> {
     let mut sources = Sources { files: vec![("<LobstackOS>".into(), PRELUDE.into()), (name.into(), src.into())] };
-    let mut prog = match parser::parse(src, 1) {
+    let mut prog = match parser::parse_all(src, 1) {
         Ok(p) => p,
-        Err(d) => return Err(Refused { sources, problems: vec![d] }),
+        Err(problems) => return Err(Refused { sources, problems }),
     };
     let mut todo = std::mem::take(&mut prog.imports);
     let mut have: Vec<String> = Vec::new();
