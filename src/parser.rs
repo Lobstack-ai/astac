@@ -683,20 +683,20 @@ impl Parser {
         if self.at(&Tok::Not) {
             return self.not(nr);
         }
+        let from = self.pos;
         let other = self.unary(nr)?;
-        if self.line_ends() {
+        if self.line_ends() || !matches!(self.peek(), Tok::Plus | Tok::Minus | Tok::Star | Tok::Slash | Tok::Percent | Tok::DotDot) {
             return Ok(other);
         }
-        if self.eat(&Tok::DotDot) {
-            let r = self.add(nr)?;
-            let span = other.span().to(r.span());
-            return Ok(Expr::Range(Box::new(other), Box::new(r), span));
-        }
-        if matches!(self.peek(), Tok::Plus | Tok::Minus | Tok::Star | Tok::Slash | Tok::Percent) {
+        // `owed.get(name) else 0 + 1` nearly always means one more than what's owed. It never did, so ask.
+        let plain = matches!(other, Expr::Int(..) | Expr::Float(..) | Expr::Money(..) | Expr::Text(..) | Expr::List(..));
+        if plain && !self.at(&Tok::DotDot) {
             return Err(Diag::new("This could be read two ways, so it needs ( ) around the call and its else.", self.span())
                 .help("Write (owed.get(name) else 0) + 1. Without them it could also mean else (0 + 1)."));
         }
-        Ok(other)
+        // `else score - 1` is a value worked out on the spot.
+        self.pos = from;
+        self.range(nr)
     }
 
     fn args(&mut self) -> R<(Vec<Expr>, Span)> {

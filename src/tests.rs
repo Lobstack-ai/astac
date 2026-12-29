@@ -1528,7 +1528,8 @@ fn else_belongs_to_its_call() {
     }
     let first = files.read("a1") else files.read("a2") else "none"
     memory.save("k", "yes")
-    "{n} {sum} {first} {(parse_int("z") else 1) + 1}"
+    let less = parse_int("z") else n - 1
+    "{n} {sum} {first} {(parse_int("z") else 1) + 1} {less}"
   }
 }
 test "each way out" {
@@ -1539,7 +1540,7 @@ test "each way out" {
   expect trial.remembered("A", "nope") else "" == ""
   trial.file("f", "7")
   trial.file("a2", "two")
-  expect A.run("f") == "7 3 two 2"
+  expect A.run("f") == "7 3 two 2 6"
   expect A.run("f") == "seen"
 }"#);
     let e = errors("fn main() {\n  let n = parse_int(\"1\") else 0 + 1\n}");
