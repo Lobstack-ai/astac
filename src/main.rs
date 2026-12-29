@@ -12,6 +12,7 @@ mod json;
 mod lexer;
 mod parser;
 mod program;
+mod trace;
 mod vfs;
 
 #[cfg(test)]

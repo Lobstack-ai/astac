@@ -136,7 +136,13 @@ impl fmt::Display for Val {
             Val::Data(j) => write!(f, "{}", j),
             Val::Choice(n, v) if v.is_empty() => write!(f, "{}", n),
             Val::Choice(n, v) => write!(f, "{}({})", n, v.iter().map(quoted).collect::<Vec<_>>().join(", ")),
-            Val::Map(m) => write!(f, "[{}]", m.iter().map(|(k, v)| format!("{}: {}", k.val(), quoted(v))).collect::<Vec<_>>().join(", ")),
+            Val::Map(m) => {
+                write!(f, "[")?;
+                for (i, (k, v)) in m.iter().enumerate() {
+                    write!(f, "{}{}: {}", if i > 0 { ", " } else { "" }, k.val(), quoted(v))?;
+                }
+                write!(f, "]")
+            }
         }
     }
 }
@@ -283,6 +289,8 @@ pub struct Runtime<'p> {
     app_answers: HashMap<String, std::collections::VecDeque<String>>,
     nest: usize,
     depth: usize,
+    /// Kept for a debugger, when one asked. See trace.rs.
+    pub trace: Option<crate::trace::Trace>,
 }
 
 pub struct TestResult {
@@ -412,6 +420,7 @@ impl<'p> Runtime<'p> {
             app_answers: HashMap::new(),
             nest: 0,
             depth: 0,
+            trace: None,
             waiting_who: None,
             waiting_acts: vec![],
             waiting_all: false,
@@ -560,7 +569,19 @@ impl<'p> Runtime<'p> {
             scope.insert(p.name.clone(), a);
         }
         let mut env = vec![scope];
-        match self.block(&f.body, &mut env) {
+        if self.trace.is_some() {
+            let own = self.agent_fns.get(&f.name).is_some_and(|x| std::ptr::eq(*x, f));
+            let name = match &self.agent {
+                Some(a) if own => format!("{}.{}", a, f.name),
+                _ => f.name.clone(),
+            };
+            self.trace.as_mut().unwrap().stack.push(name);
+        }
+        let r = self.block(&f.body, &mut env);
+        if let Some(t) = self.trace.as_mut() {
+            t.stack.pop();
+        }
+        match r {
             Ok(v) => Ok(if f.ret.is_some() { v } else { Val::Nothing }),
             Err(Ctrl::Return(v)) => Ok(v),
             Err(e) => Err(e),
@@ -583,8 +604,33 @@ impl<'p> Runtime<'p> {
         Ok(last)
     }
 
+    /// The names that can be seen here, the nearest first. An inner one hides an outer one with its name.
+    fn keep_step(&mut self, span: Span, env: &Env) {
+        let mut seen: Vec<&String> = vec![];
+        let mut vars = vec![];
+        for scope in env.iter().rev() {
+            let mut names: Vec<&String> = scope.keys().filter(|n| !seen.contains(n)).collect();
+            names.sort();
+            for n in names {
+                seen.push(n);
+                let v = match &scope[n] {
+                    Val::Text(s) => format!("\"{}\"", crate::trace::brief(s)),
+                    v => crate::trace::brief(v),
+                };
+                vars.push((n.clone(), v));
+            }
+        }
+        let (out, receipts) = (self.out.len(), self.receipts.len());
+        if let Some(t) = self.trace.as_mut() {
+            t.step(span, vars.into_iter(), out, receipts);
+        }
+    }
+
     fn stmt(&mut self, s: &'p Stmt, env: &mut Env) -> R<Val> {
         self.charge(0, s.span())?;
+        if self.trace.as_ref().is_some_and(|t| t.open()) && self.ahead.is_none() {
+            self.keep_step(s.span(), env);
+        }
         match s {
             Stmt::Let { name, value, .. } => {
                 let v = self.expr(value, env)?;
