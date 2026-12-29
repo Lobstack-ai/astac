@@ -45,6 +45,7 @@ fn work_on(task: Text, about: Text, tries: Int) -> Draft uses model, workshop {
   let guide = workshop.guide()
   var program = ""
   var problems = "Nothing was written."
+  var same = false
   var n = 0
   while n < tries {
     n += 1
@@ -52,11 +53,17 @@ fn work_on(task: Text, about: Text, tries: Int) -> Draft uses model, workshop {
     if n > 1 {
       ask_about = "{about}\n\nYour last try:\n{program}\n\nWhat was wrong with it:\n{problems}\n\nHow Astac works:\n{guide}"
     }
+    if same {
+      ask_about += "\n\nYou gave back the same program twice, so nothing was fixed. Go to each line named above and write it another way."
+    }
     let answer = model.answer(task, ask_about) else ""
     if answer.is_empty() {
       return Draft { ok: false, program: program, problems: "The model didn't answer.", tries: n }
     }
-    program = code_in(answer)
+    let next = code_in(answer)
+    same = n > 1 and next == program
+    if same { continue }
+    program = next
     let review = workshop.check(program)
     if review.ok {
       let report = workshop.test(program)

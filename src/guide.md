@@ -3,10 +3,12 @@
 Astac is a small language for writing agents. Files end in `.astc`. Statements end at the line break, so there are no semicolons. Comments start with `//`.
 
 ## The rules that matter most
-1. An agent can only touch what its `uses` line lists.
+1. An agent can only touch what its `uses` line lists. Easy to forget: `clock` for today's date, `notify` to tell the person something, `model` for `model.answer` and `write_agent`. With `web`, it also needs a `sites` line that names each website.
 2. An action that can't be undone ends in `!`, and you write the `!` when you call it: `mail.send!(…)`.
 3. A `!` action only works inside `ask "question" { … }`, where a person says yes or no. Each `ask` should say exactly what will happen.
-4. Every agent needs a `fn main()`. Every program needs tests.
+4. Only `!` actions need an `ask`. Anything else just happens, like `files.save` for a new file, `notify.tell` or `calendar.add`. An `ask` nobody answers is a no, so one you don't need means the work isn't done.
+5. "Save" and "make" a file mean `files.save`. Use `files.write!` only to change or replace a file that's already there.
+6. Every agent needs a `fn main()`. Every program needs tests.
 
 ## A whole program
 ```astac
@@ -42,19 +44,19 @@ test "pays only after a yes" {
 - `sites "ecb.europa.eu"`: the only websites it can open. Required with `web`.
 - `limit spend $500 per run`: required if another agent is going to install it and it uses `pay`.
 - `limit model 20 per run`: the most questions it can ask a model. Without this line it's 100.
-- `runs "every weekday at 8:00"`: when it starts by itself, always in quotes. Also `runs "every day at 7:30"`, `runs "every Friday at 16:00"`, `runs "every hour"`. Or when something happens, and then `main` can take what happened:
+- `runs "every weekday at 8:00"`: when it starts by itself, always in quotes. Leave it out unless the job says when. Also `runs "every day at 7:30"`, `runs "every Friday at 16:00"`, `runs "every hour"`. Or when something happens, and then `main` can take what happened:
   - `runs "when mail arrives"` with `fn main(email: Email)`. Put `mail` on the `uses` line
   - `runs "when a file is added to invoices"` with `fn main(path: Text)`, like `"invoices/a.txt"`
   - `runs "when a row is added to Leads"`, a table in Lobstack, with `fn main(row: Data)`
   - `runs "when https://ecb.europa.eu/rates changes"`, a page on its `sites`, with `fn main(page: Text)`. Put `web` on the `uses` line
 
-  It can't save into the folder that starts it.
+  It can't save into the folder that starts it. Going through what's already there is different: then `main` takes nothing, and calls `mail.inbox()` or `files.list(…)` itself.
 - `team Reader, Writer`: agents it can hand work to with `Reader.run(…)`. This agent's own `uses` and `sites` must include everything theirs do. A yes given to this agent doesn't count for them: each one asks for itself.
 - `builds with files, notify`: the most it can give to agents it builds with `workshop`.
 
 ## Values
 `Int` `42`, `Float` `3.5`, `Money` `$12.50`, `Text` `"Hi {name}"`, `Bool` `true`, `List[Text]` `["a", "b"]`, `Map[Text, Money]`, and your own.
-- `let` can't change, `var` can: `var total = $0` then `total += $5`.
+- `let` can't change, `var` can: `var total = $0` then `total += $5`. Anything you set again later, or push to, needs `var`.
 - An empty list needs its type: `var names: List[Text] = []`. A new map is `var owed = Map[Text, Money]`.
 - Int and Float don't mix: use `float(n)` and `round(x)`. `7 / 2` is `3`, and `7 % 2` is `1`, what's left over. Money goes with `+` and `-`, and with `*` and `/` by an Int, where a part of a cent is dropped: `$10 / 3` is `$3.33`.
 - `<` and `>` work on Text too, in the order of the alphabet. Days and times are Text, so that's how to compare them: `"2026-03-20" < "2026-04-01"`. There's no way to add days to a day.
@@ -76,14 +78,14 @@ fn say(s: State) -> Text {
 - `if x > 3 { … } else { … }`, `while …`, `for x in list { … }`, `for f in files.list("a") else [] { … }`, `for i in 0..10 { … }` (0 to 9), `break`, `continue`, `return`.
 - `and`, `or`, `not`. Comparisons don't chain: write `a < b and b < c`.
 - The last line of a function is what it gives back. An `ask` with an `else` can be that line too: `ask "Go?" { …` then `"yes"` as the last line of each part. There are no lambdas, and no functions inside functions.
-- Without an `else`, a call that doesn't work out stops the program. A broken rule, like going over a limit, always stops it. `call(…) else value` is for things that might not work out: any capability action without `!`, `parse_money`, `parse_int`, `map.get`, `list.first`, `list.last`, looking something up in `Data`, and `Agent.run`. It covers the whole chain before it: `files.list("a").sort() else []`. The value has to be of the same type, and there's no empty `Data`, so go on to the part you need first.
+- Without an `else`, a call that doesn't work out stops the program. A broken rule, like going over a limit, always stops it. After `else` comes a value to use instead, or a way out: `else return`, `else continue`, or `else { … }` with either on its last line. `call(…) else value` is for things that might not work out: any capability action without `!`, `parse_money`, `parse_int`, `map.get`, `list.first`, `list.last`, looking something up in `Data`, and `Agent.run`. It covers the whole chain before it: `files.list("a").sort() else []`. It belongs to that one call, so `if notes.get(k) else "" == "yes" { … }` compares what it got. Before `+ - * /`, put it in brackets: `(owed.get(k) else 0) + 1`. The value has to be of the same type, and there's no empty `Data`, so go on to the part you need first, or leave with `else return`.
 
 ## Actions on values
 - List: `len is_empty contains push first last take(n) drop(n) reverse unique sort sum join(text) sort_by("field")`. `drop(1)` is everything after the first. `push` changes the list. The others leave it alone and give back a new one, and sorting is lowest first.
 - Map: `get(k) set(k, v) has(k) remove(k) names values len is_empty`. `names` comes in order of the alphabet, and `values` in the same order.
 - Text: `len is_empty contains starts_with ends_with upper lower trim lines split(by) replace(from, to) take(n) drop(n)`
 - Data, which is what an app sends: `text(name) int(name) float(name) bool(name) list(name) get(name) has(name) items() names() words()`. A name can go deeper: `issue.text("user.login")`. `list` and `items` give `List[Data]`, and `words` gives all of it as text. A part that isn't there doesn't work out, so use `else`: `issue.text("body") else ""`.
-- `parse_money` and `parse_int` read text that is only the amount or number, like `"$45.00"`. For an amount inside a sentence, cut it out first with `split` or `between`, or ask the model for the amount only.
+- `parse_money` and `parse_int` read text that is only the amount or number, like `"$45.00"`. To go the other way, `n * $0.01` is `n` cents. For an amount inside a sentence, cut it out first with `split` or `between`, or ask the model for the amount only.
 - Functions: `print(x) parse_money(text) parse_int(text) float(n) round(x)`
 
 ## Capabilities
@@ -117,7 +119,7 @@ A test runs in a made-up world. Nothing in it is real, an `ask` with no answer s
 - Each `X.run()` in a test is a run of its own: its limits start again, and what it saved is still there.
 - Run the agent: `Ledger.run()`, with whatever its `main` takes, like `Urgent.run(Email { from: "ana@a.com", subject: "Hi", body: "" })`. It gives back what `main` gives back.
 - `trial.did` looks at how what was done starts, so `"pay.send $1.00 to An"` fits a payment to Ana too.
-- Look: `expect a == b`, `expect trial.did("mail.send to ana@a.com")`, `expect not trial.did("pay.send")`, `expect trial.did("notify.tell \"Lunch at 12\"")`, `expect trial.read(path) == "…"`, `expect trial.did("files.save \"out.txt\"")`, `expect trial.did("calendar.add \"Lunch\", 2026-05-05 12:00")`, `expect trial.printed("…")`, `trial.receipts()`, `expect stop "over this agent's limit" { Ledger.run() }`
+- Look: `expect a == b`, `expect trial.did("mail.send to ana@a.com")`, `expect not trial.did("pay.send")`, `expect trial.did("notify.tell \"Lunch at 12\"")`, `expect trial.read(path) == "…"`, `expect trial.remembered("Ledger", "last") == "…"`, `expect trial.did("files.save \"out.txt\"")`, `expect trial.did("calendar.add \"Lunch\", 2026-05-05 12:00")`, `expect trial.printed("…")`, `trial.receipts()`, `expect stop "over this agent's limit" { Ledger.run() }`
 
 ## Imports
 `import "shared/invoices.astc"` reads a file beside this one. These come with Astac:
@@ -129,6 +131,9 @@ A test runs in a made-up world. Nothing in it is real, an `ask` with no answer s
 - Leaving the quotes off `runs "every hour"`.
 - Calling a `!` action outside `ask`. The checker refuses the program.
 - Writing `String`. It's `Text`.
+- `names.filter(…)` or `names.map(…)`. There aren't any: go through the list with `for`, and `push` onto a `var` list.
+- An `ask` around something that isn't a `!` action.
+- A program inside `"…"` in a test. Put it between `"""` and `"""`, so its `{` and `"` are left alone.
 - Two statements on one line.
 - Using a capability that isn't on the `uses` line, or having a team member who does.
 - `let xs = []` without a type.

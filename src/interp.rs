@@ -795,9 +795,9 @@ impl<'p> Runtime<'p> {
                 Val::Record(name.clone(), fs)
             }
             Expr::Field(o, f, _) if self.is_choice(o, env) => Val::Choice(f.clone(), vec![]),
-            Expr::Field(o, f, _) => match self.expr(o, env)? {
+            Expr::Field(o, f, s) => match self.expr(o, env)? {
                 Val::Record(_, fs) => fs.into_iter().find(|(k, _)| k == f).unwrap().1,
-                _ => unreachable!(),
+                v => self.ask_value(v, f, vec![], *s)?,
             },
             Expr::Index(o, i, s) => {
                 let Val::List(items) = self.expr(o, env)? else { unreachable!() };
@@ -1088,6 +1088,11 @@ impl<'p> Runtime<'p> {
             return Ok(Val::Nothing);
         }
         let o = self.expr(obj, env)?;
+        self.ask_value(o, m, args, span)
+    }
+
+    /// An action that only reads the value it's called on.
+    fn ask_value(&mut self, o: Val, m: &str, mut args: Vec<Val>, span: Span) -> R<Val> {
         Ok(match (o, m) {
             (Val::List(v), "len") => Val::Int(v.len() as i64),
             (Val::Text(t), "len") => Val::Int(t.chars().count() as i64),

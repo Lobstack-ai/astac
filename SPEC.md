@@ -76,6 +76,8 @@ fn total(items: List[Item]) -> Money {
 
 **Control flow.** `if` and `else` work as expressions (`if n == 1 { "item" } else { "items" }`). There are `while` loops and `for x in list` loops. Comparisons don't chain: write `a < b and b < c`.
 
+**Brackets you can leave off** (new in 0.6.5). `names.len` is `names.len()`. That goes for the actions on a value that take nothing, change nothing and always work out: `len is_empty upper lower trim lines sort reverse unique names values`. Everything else needs its `( )`. A field with the same name, in a type of your own, comes first.
+
 **Match** (new in 0.3). It has to cover every choice, or end with `else`. The checker names the ones that are missing.
 
 ```astac
@@ -123,7 +125,7 @@ An agent is a named program with a `uses` line, an optional spend limit, and a `
 
 An agent can't start itself: saving into the folder it watches stops it.
 
-**When something doesn't work** (new in 0.2). Put `else` after a call to say what to use instead: `let page = web.read(address) else ""`. It covers the whole chain before it, so `files.list("a").sort() else []` works too, and so does `for f in files.list("a") else [] { … }` (0.6.1). It covers ordinary misses, such as a website that doesn't answer. It never covers a broken rule: a refused site or a payment over the limit still stops the program.
+**When something doesn't work** (new in 0.2). Put `else` after a call to say what to use instead: `let page = web.read(address) else ""`. It covers the whole chain before it, so `files.list("a").sort() else []` works too, and so does `for f in files.list("a") else [] { … }` (0.6.1). The `else` belongs to that one call, so `if notes.get(k) else "" == "yes" { … }` compares what it got (0.6.5; before, the `==` was read as part of the `else`). Next to `+ - * / %` it needs brackets, `(owed.get(k) else 0) + 1`, because it could be read two ways. Instead of a value it can leave: `else return`, `else break`, `else continue`, or a block (0.6.5). It covers ordinary misses, such as a website that doesn't answer. It never covers a broken rule: a refused site or a payment over the limit still stops the program.
 
 ### Teams (new in 0.3)
 
@@ -136,7 +138,7 @@ An agent can't start itself: saving into the folder it watches stops it.
 
 ### Tests (new in 0.3)
 
-`test "…" { … }` sits in the same file. It runs in a made-up world held in memory, so nothing in it can be real, and it always finishes. `trial.…` sets the world up and `expect` checks it. An `ask` with no answer set up is a no.
+`test "…" { … }` sits in the same file. It runs in a made-up world held in memory, so nothing in it can be real, and it always finishes. `trial.…` sets the world up and `expect` checks it. An `ask` with no answer set up is a no. `trial.remembered(agent, name)` reads what the agent saved with `memory.save` (0.6.5).
 
 ### Agents that build agents, and improve themselves (new in 0.3)
 
