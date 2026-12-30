@@ -1278,7 +1278,7 @@ impl Checker {
                 let sig = ctx.agent.as_ref().and_then(|a| self.agent_fns[a].get(n).cloned()).or_else(|| self.fns.get(n).cloned());
                 let Some(sig) = sig else {
                     let mut d = Diag::new(format!("There's no function called {}.", n), *s);
-                    if let Some(h) = habit(n) {
+                    if let Some(h) = habit(&crate::diag::bare(n)) {
                         d = d.help(h);
                     } else if let Some(h) = self.similar(n, ctx) {
                         d = d.help(format!("Did you mean {}?", h));

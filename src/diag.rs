@@ -15,6 +15,43 @@ impl Span {
     }
 }
 
+/// A name with a hidden mark saying which package it's from. No program can write these two letters in a name.
+const FROM: char = '\u{E000}';
+const TO: char = '\u{E001}';
+
+pub fn mark(from: &str, name: &str) -> String {
+    format!("{}{}{}{}", FROM, from, TO, name)
+}
+
+/// The same words with every mark taken out, as a person wrote them.
+pub fn bare(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(a) = rest.find(FROM) {
+        let Some(b) = rest[a..].find(TO) else { break };
+        // Only a mark of ours. Somebody's text can hold these two letters, and none of it may go missing.
+        let ours = by_name(&rest[a + FROM.len_utf8()..a + b]) || &rest[a + FROM.len_utf8()..a + b] == crate::packages::OLD_TESTS;
+        out.push_str(if ours { &rest[..a] } else { &rest[..a + b + TO.len_utf8()] });
+        rest = &rest[a + b + TO.len_utf8()..];
+    }
+    out + rest
+}
+
+/// The same, but when two things from different places have one name, it says which is which.
+fn apart(s: &str) -> String {
+    if !s.contains(FROM) {
+        return s.to_string();
+    }
+    let marks: Vec<(&str, &str)> = s.split(FROM).skip(1).filter_map(|p| p.split_once(TO)).map(|(from, r)| (from, &r[..r.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(r.len())])).collect();
+    let mut s = s.to_string();
+    for (from, name) in &marks {
+        if marks.iter().any(|m| m.1 == *name && m.0 != *from) && by_name(from) {
+            s = s.replace(&mark(from, name), &format!("the {} of {}", name, crate::packages::plain(from)));
+        }
+    }
+    bare(&s)
+}
+
 #[derive(Debug, Clone)]
 pub struct Diag {
     pub msg: String,
@@ -24,10 +61,10 @@ pub struct Diag {
 
 impl Diag {
     pub fn new(msg: impl Into<String>, span: Span) -> Self {
-        Diag { msg: msg.into(), span, help: None }
+        Diag { msg: apart(&msg.into()), span, help: None }
     }
     pub fn help(mut self, h: impl Into<String>) -> Self {
-        self.help = Some(h.into());
+        self.help = Some(bare(&h.into()));
         self
     }
 }
@@ -37,10 +74,10 @@ impl Diag {
     pub fn json(&self, s: &Sources) -> String {
         self.json_as(s, "error")
     }
-    /// The line of the program this is about, unless it's in something that comes with Astac.
+    /// The line of the program this is about, unless it's in something it imports by name.
     pub fn line(&self, s: &Sources) -> Option<usize> {
         let (name, src) = s.files.get(self.span.file).filter(|_| self.span.file >= 1 && self.span != Span::default())?;
-        (!name.starts_with("astac/")).then(|| src[..self.span.start.min(src.len())].matches('\n').count() + 1)
+        (!by_name(name)).then(|| src[..self.span.start.min(src.len())].matches('\n').count() + 1)
     }
     pub fn json_as(&self, s: &Sources, kind: &str) -> String {
         let (name, src) = &s.files[self.span.file.min(s.files.len() - 1)];
@@ -57,6 +94,11 @@ impl Diag {
         format!("{{\"kind\":{},\"file\":{},\"line\":{},\"col\":{},\"end\":{},\"msg\":{},\"help\":{}}}",
             json::q(kind), json::q(name), line, col, end, json::q(&self.msg), json::maybe(self.help.as_deref()))
     }
+}
+
+/// Whether a file is a part that comes with Astac, or a package.
+pub fn by_name(file: &str) -> bool {
+    file.starts_with("astac/") || crate::packages::id(file).is_some()
 }
 
 pub struct Sources {

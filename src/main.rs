@@ -10,6 +10,7 @@ mod explain;
 mod interp;
 mod json;
 mod lexer;
+mod packages;
 mod parser;
 mod program;
 mod trace;
@@ -34,6 +35,12 @@ fn beside(file: &str) -> impl Fn(&str) -> Result<String, String> {
     move |p: &str| {
         let fs = Fs::Disk(dir.clone());
         fs.real(p).ok_or(format!("\"{}\" leads outside this folder.", p))?;
+        // Packages can also be where `astac add` puts them.
+        if p.starts_with("packages/") && !fs.exists(p) {
+            if let Ok(t) = fs.read(&format!(".astac/{}", p)) {
+                return Ok(t);
+            }
+        }
         fs.read(p).map_err(|e| format!("Couldn't open \"{}\": {}.", p, e.to_string().to_lowercase()))
     }
 }
@@ -111,6 +118,11 @@ Install
   astac agents                   What's installed
   astac history <Name>           Every version, who made it and why
   astac restore <Name> <n>       Go back to version n
+
+Packages: shared parts, by name and exact version
+  astac add <file>               Put a package where the agents in this folder can use it.
+                                 It's checked, and its tests have to pass
+  astac packages                 What's here, and what each one gives
 
 Payments without asking
   astac allow                    What you've allowed
@@ -230,6 +242,15 @@ fn go() -> ExitCode {
         }
         "history" => history(&o),
         "restore" => restore(&o),
+        "add" => add(&o),
+        "packages" => {
+            let all = workshop::shelf(&Fs::Disk(o.folder.clone()));
+            match packages::shelf(all.iter().map(|p| p.1.as_str())) {
+                s if s.is_empty() => println!("There are no packages in {}.", o.folder.display()),
+                s => print!("{}", interp::calm(&s).trim_start()),
+            }
+            Ok(())
+        }
         "allow" => allow_cmd(&o),
         "rules" => rules_cmd(&o),
         "disallow" => disallow(&o),
@@ -405,12 +426,35 @@ fn install(o: &Opts) -> Out {
     put_in(o, &whole, o.why.as_deref().unwrap_or("Installed by hand"))
 }
 
+fn add(o: &Opts) -> Out {
+    let (file, src) = the_file(o, "add")?;
+    let u = load(&file, &src).map_err(|m| (1, m))?;
+    let bad = run_tests(&u.prog, 0).into_iter().filter(|t| t.problem.is_some()).count();
+    if bad > 0 {
+        return Err((1, format!("{} of its tests failed, so nothing was added. See: astac test {}", bad, file)));
+    }
+    // What it imports goes first, so whoever writes an agent here finds that too.
+    let mut left = program::carried(&program::whole(&file, &src, &beside(&file)).map_err(|r| (1, r.text()))?);
+    let mut fs = Fs::Disk(o.folder.clone());
+    while !left.is_empty() {
+        let n = left.len();
+        let mut why = String::new();
+        left.retain(|(n, t)| workshop::add_package(&mut fs, t).map_err(|m| why = format!("It needs {}. {}", n, m)).is_err());
+        if left.len() == n {
+            return Err((1, why));
+        }
+    }
+    let id = workshop::add_package(&mut fs, &src).map_err(|m| (1, m))?;
+    println!("Added {}. Use it with: import \"{}\"", id, id);
+    Ok(())
+}
+
 fn put_in(o: &Opts, src: &str, why: &str) -> Out {
     if !o.folder.is_dir() {
         return Err((2, format!("The folder {} doesn't exist.", o.folder.display())));
     }
     let mut fs = Fs::Disk(o.folder.clone());
-    let c = workshop::consider(&fs, src, 0).map_err(|m| (1, format!("This can't be installed. {}", m)))?;
+    let c = workshop::consider(&fs, src, 0, true).map_err(|m| (1, format!("This can't be installed. {}", m)))?;
     print!("{}", c.now.text());
     if c.old.is_some() {
         println!("  New since the installed version: {}.", if c.more.is_empty() { "nothing it can do".into() } else { c.more.join("; ") });

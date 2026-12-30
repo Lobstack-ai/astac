@@ -111,7 +111,11 @@ pub struct AgentDecl {
 
 #[derive(Debug, Clone, Default)]
 pub struct Program {
-    pub imports: Vec<(String, Span)>,
+    /// `package "dates@1.0.0"`: this file is one. See packages.rs.
+    pub package: Option<(String, Span)>,
+    pub imports: Vec<Import>,
+    /// Once it's put together: every package in it, and what each one may touch.
+    pub packages: Vec<(String, Vec<String>)>,
     pub types: Vec<TypeDecl>,
     pub enums: Vec<EnumDecl>,
     pub caps: Vec<CapDecl>,
@@ -119,6 +123,19 @@ pub struct Program {
     pub agents: Vec<AgentDecl>,
     pub tests: Vec<TestDecl>,
     pub rules: Vec<RuleDecl>,
+}
+
+/// `import "invoices@1.2.0" only total uses files`
+#[derive(Debug, Clone)]
+pub struct Import {
+    pub path: String,
+    pub at: Span,
+    /// The only names it takes. None is all of them.
+    pub only: Option<Vec<(String, Span)>>,
+    /// What a package may touch.
+    pub uses: Vec<(String, Span)>,
+    /// The whole line.
+    pub span: Span,
 }
 
 /// `rule "…" { on mail.send(to)  refuse when … }`: only in a workspace's rules. See rules.rs.

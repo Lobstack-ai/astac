@@ -167,7 +167,7 @@ impl Parser {
         (at == 0 || src.as_bytes().get(at - 1) == Some(&b'\n'))
             && match self.peek() {
                 Tok::Fn | Tok::Type | Tok::Agent => true,
-                Tok::Ident(w) => matches!(w.as_str(), "app" | "enum" | "import" | "test" | "rule"),
+                Tok::Ident(w) => matches!(w.as_str(), "app" | "enum" | "import" | "package" | "test" | "rule"),
                 _ => false,
             }
     }
@@ -182,8 +182,19 @@ impl Parser {
                 Tok::Ident(w) if w == "app" => p.caps.push(self.cap_decl(true)?),
                 Tok::Ident(w) if w == "enum" => p.enums.push(self.enum_decl()?),
                 Tok::Ident(w) if w == "import" => {
-                    self.bump();
-                    p.imports.push(self.plain_text("a file in quotes, like \"shared/invoices.astc\" or \"astac/text\"")?);
+                    p.imports.push(self.import()?);
+                }
+                Tok::Ident(w) if w == "package" && matches!(self.peek_at(1), Tok::Text(_)) => {
+                    let first = self.pos == 0;
+                    let s = self.bump().span;
+                    let (id, at) = self.plain_text("a name and a version, like \"dates@1.0.0\"")?;
+                    if !first {
+                        return Err(Diag::new("A package starts with this line. Nothing goes before it.", s.to(at)));
+                    }
+                    if crate::packages::id(&id).is_none() {
+                        return Err(Diag::new(format!("\"{}\" isn't a package's name and version.", id), at).help("Small letters, numbers and dashes, then @ and three numbers, like \"dates@1.0.0\"."));
+                    }
+                    p.package = Some((id, s.to(at)));
                 }
                 Tok::Ident(w) if w == "rule" => p.rules.push(self.rule_decl()?),
                 Tok::Ident(w) if w == "test" => {
@@ -202,6 +213,33 @@ impl Parser {
             }
         }
         Ok(())
+    }
+
+    fn import(&mut self) -> R<Import> {
+        let start = self.bump().span;
+        let (path, at) = self.plain_text("a name in quotes, like \"astac/text\", \"dates@1.0.0\" or \"shared/invoices.astc\"")?;
+        let mut only = None;
+        if self.word("only") {
+            self.bump();
+            only = Some(self.words_after("a name it has")?);
+        }
+        let mut uses = Vec::new();
+        if self.at(&Tok::Uses) {
+            let s = self.bump().span;
+            uses = self.words_after("what it may use, like files")?;
+            if crate::packages::id(&path).is_none() {
+                return Err(Diag::new("Only a package needs to be told what it may use.", s).help("Take uses off this line."));
+            }
+        }
+        Ok(Import { path, at, only, uses, span: start.to(self.prev_span()) })
+    }
+
+    fn words_after(&mut self, what: &str) -> R<Vec<(String, Span)>> {
+        let mut v = vec![self.any_word(what)?];
+        while self.eat(&Tok::Comma) {
+            v.push(self.any_word(what)?);
+        }
+        Ok(v)
     }
 
     fn rule_decl(&mut self) -> R<RuleDecl> {

@@ -93,4 +93,17 @@ assert.equal(i.files.length, 0)
 i = call("install", { source, files: [], by: "You", why: "x", day: "2026-12-26", install: true })
 assert.ok(i.files.some(([p]) => p === ".astac/agents/R/v1.astc"))
 assert.equal(call("install", { source: source.replace("ask \"Reply to {e.from}?\" { mail", "if true { mail"), files: [] }).ok, false)
+// Packages: found among what LobstackOS keeps, carried inside the agent, and run from there with nothing else around.
+const dates = 'package "dates@1.0.0"\n// Dates.\n\n// The day after.\nfn next(day: Text) -> Text { "{day}+1" }\n'
+const shelf = [[".astac/packages/dates@1.0.0.astc", dates]]
+const uses = 'import "dates@1.0.0"\nagent P {\n  uses clock\n  fn main() { print(next(clock.today())) }\n}\ntest "t" { P.run()\n expect trial.printed("2026-01-05+1") }\n'
+assert.match(call("install", { source: uses, files: [] }).problems[0].msg, /isn't here/)
+i = call("install", { source: uses, files: shelf, by: "Smith", why: "x", day: "2026-12-26" })
+assert.match(i.question, /built with dates 1\.0\.0, which can't touch anything itself/)
+assert.deepEqual(i.agent.packages, [{ name: "dates@1.0.0", uses: [], asksFirst: [] }])
+n = call("step", { source: i.source, day: "2026-12-26", time: "09:00", give: {}, files: [], journal: [{ do: "clock.today", args: [], ok: true, value: "2026-12-26" }] })
+assert.deepEqual([n.state, n.out], ["done", ["2026-12-26+1"]], JSON.stringify(n))
+assert.equal(call("install", { source: i.source.replace("+1", "+2"), files: shelf }).ok, false)
+assert.equal(astac("check", uses, "", "", { "packages/dates@1.0.0.astc": dates }).ok, true, "beside the file")
+assert.equal(astac("check", uses, "", "", { ".astac/packages/dates@1.0.0.astc": dates }).ok, true)
 console.log("The browser build works.")

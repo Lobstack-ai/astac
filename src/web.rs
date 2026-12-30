@@ -8,6 +8,7 @@ mod explain;
 mod interp;
 mod json;
 mod lexer;
+mod packages;
 mod parser;
 mod program;
 mod trace;
@@ -24,12 +25,13 @@ fn oops(msg: &str) -> String {
 /// mode: "check", "run", "debug", "test", "explain" or "guide". "debug" is "run" that also says every line it went through. Answers are "y"/"n" for the asks so far.
 fn go(mode: &str, src: &str, answers: &str, day: &str, time: &str, agent: &str, files: &[(String, String)]) -> String {
     if mode == "guide" {
-        return format!("{{\"ok\":true,\"guide\":{}}}", q(if src == "rules" { program::RULES_GUIDE } else { program::GUIDE }));
+        // With the packages in `files`, how to use those too.
+        return format!("{{\"ok\":true,\"guide\":{}}}", q(&if src == "rules" { program::RULES_GUIDE.to_string() } else { interp::workshop::guide(&Fs::Mem(files.iter().cloned().collect(), 0)) }));
     }
     // A name starting with give: is something the agent needs, not a file.
     let (give, files): (Vec<_>, Vec<_>) = files.iter().cloned().partition(|f| f.0.starts_with("give:"));
     let give: Vec<(String, String)> = give.into_iter().map(|(k, v)| (k[5..].to_string(), v)).collect();
-    let find = |p: &str| files.iter().find(|f| f.0 == p).map(|f| f.1.clone()).ok_or(format!("Couldn't find \"{}\".", p));
+    let find = |p: &str| files.iter().find(|f| f.0 == p || (p.starts_with("packages/") && f.0.strip_prefix(".astac/") == Some(p))).map(|f| f.1.clone()).ok_or(format!("Couldn't find \"{}\".", p));
     let u = match program::load("program.astc", src, &find) {
         Ok(u) => u,
         Err(r) => return format!("{{\"ok\":false,\"problems\":[{}]}}", r.problems.iter().map(|d| d.json(&r.sources)).collect::<Vec<_>>().join(",")),
@@ -178,22 +180,23 @@ fn step(input: &str, host: Option<interp::live::Host>) -> String {
 
 /// Looks at a program somebody wants to install, by the same rules as `astac install`.
 ///   { source, files, by, why }  →  the question to ask, and with `install: true` the files after.
+/// `kept`: it's the program of an installed agent, looked at again, so the packages in it were let in already.
 fn install(input: &str) -> String {
     let Some(i) = json::Json::parse(input) else { return oops("That isn't JSON.") };
     let s = |k: &str| i.get(k).str().unwrap_or("").to_string();
     let mut fs = Fs::Mem(i.get("files").list().iter().filter_map(|f| Some((f.list().first()?.str()?.to_string(), f.list().get(1)?.str()?.to_string()))).collect(), 0);
-    let c = match interp::workshop::consider(&fs, &s("source"), 0) {
+    let c = match interp::workshop::consider(&fs, &s("source"), 0, *i.get("kept") == json::Json::Bool(true)) {
         Ok(c) => c,
         Err(m) => return oops(&m),
     };
-    let ask = interp::workshop::question(&c, &s("source"), &s("by"), &s("why"));
+    let ask = interp::workshop::question(&c, &c.source, &s("by"), &s("why"));
     if *i.get("install") == json::Json::Bool(true) {
-        if let Err(m) = interp::workshop::keep(&mut fs, &c.now.name, &s("source"), &s("day"), &s("by"), &s("why")) {
+        if let Err(m) = interp::workshop::keep(&mut fs, &c.now.name, &c.source, &s("day"), &s("by"), &s("why")) {
             return oops(&m.to_string());
         }
     }
     let files: Vec<String> = fs.dump().iter().map(|(p, s)| format!("[{},{}]", q(p), q(s))).collect();
-    format!("{{\"ok\":true,\"agent\":{},\"more\":{},\"new\":{},\"question\":{},\"files\":[{}]}}", c.now.json(), json::list(&c.more), c.old.is_none(), q(&ask), files.join(","))
+    format!("{{\"ok\":true,\"agent\":{},\"more\":{},\"new\":{},\"question\":{},\"source\":{},\"files\":[{}]}}", c.now.json(), json::list(&c.more), c.old.is_none(), q(&ask), q(&c.source), files.join(","))
 }
 
 /// Tries a program on kept runs, newest first, and says how it would have gone.

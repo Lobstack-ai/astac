@@ -195,6 +195,14 @@ pub fn a_yes_allows(b: &Block, own: &Fns, shared: &Fns, apps: &Apps) -> Vec<Stri
     w.found.iter().map(|(s, n)| if *n > 1 { format!("{}, possibly more than once", s) } else { s.clone() }).collect()
 }
 
+/// A package in a program: what it may touch, and what it does that can't be undone.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pack {
+    pub id: String,
+    pub uses: Vec<String>,
+    pub asks: Vec<String>,
+}
+
 /// Everything an agent could ever do, including through its team.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Powers {
@@ -211,6 +219,8 @@ pub struct Powers {
     pub tests: usize,
     /// What it has to be given to start: the names main takes.
     pub needs: Vec<String>,
+    /// The packages it's made with, and what each may touch.
+    pub packages: Vec<Pack>,
     /// What it reads from connected apps, by app: every action it declares without a `!`.
     pub reads: Vec<(String, Vec<String>)>,
     /// The connected apps among `uses`, and every action declared for each: its name, whether it's permanent, and what it's given.
@@ -262,6 +272,14 @@ pub fn powers(prog: &Program, a: &AgentDecl) -> Powers {
         permanent: permanent.into_iter().collect(),
         team,
         tests: prog.tests.len(),
+        packages: prog.packages.iter().map(|(id, uses)| {
+            let own: Fns = Fns::new();
+            let mut w = Walk { own: &own, shared: &shared, apps: &apps, all: true, seen: HashMap::new(), found: vec![] };
+            let mark = crate::diag::mark(id, "");
+            prog.fns.iter().filter(|f| f.name.starts_with(&mark)).for_each(|f| w.block(&f.body, false));
+            let asks: BTreeSet<String> = w.found.into_iter().map(|f| f.0).collect();
+            Pack { id: id.clone(), uses: uses.clone(), asks: asks.into_iter().collect() }
+        }).collect(),
         needs: a.fns.iter().find(|f| f.name == "main").map(|f| f.params.iter().map(|p| p.name.clone()).collect()).unwrap_or_default(),
         reads: mine().map(|c| (c.name.clone(), c.ops.iter().filter(|o| !o.irreversible).map(|o| o.name.clone()).collect())).collect(),
         apps: mine().map(|c| (c.name.clone(), c.ops.iter().map(|o| (o.name.clone(), o.irreversible, o.params.iter().map(|p| p.name.clone()).collect())).collect())).collect(),
@@ -368,6 +386,17 @@ impl Powers {
         }).collect()
     }
 
+    /// The packages it's made with and what each may touch, in words. With `old`, says which are new.
+    pub fn built_with(&self, old: Option<&Powers>) -> Option<String> {
+        let all: Vec<String> = self.packages.iter().map(|p| {
+            let new = if old.is_some_and(|o| !o.packages.contains(p)) { " (new)" } else { "" };
+            let can: Vec<String> = p.uses.iter().map(|u| able_or_app(u)).chain(p.asks.iter().map(|a| format!("{} (asks first)", a))).collect();
+            let may = if can.is_empty() { "can't touch anything itself".to_string() } else { format!("can {}", can.join(", ")) };
+            format!("{}{}, which {}", crate::packages::plain(&p.id), new, may)
+        }).collect();
+        (!all.is_empty()).then(|| all.join("; "))
+    }
+
     pub fn text(&self) -> String {
         let mut s = format!("{}\n", self.name);
         let can = self.can();
@@ -382,6 +411,9 @@ impl Powers {
         if !self.builds.is_empty() {
             s.push_str(&format!("  Can build agents that: {}. Anything permanent still asks first.\n", self.builds.iter().map(|b| able_or_app(b)).collect::<Vec<_>>().join("; ")));
         }
+        if let Some(b) = self.built_with(None) {
+            s.push_str(&format!("  Built with: {}.\n", b));
+        }
         s.push_str(&format!("  Runs: {}.\n", self.runs.as_deref().unwrap_or("only when you start it")));
         s.push_str(&format!("  Tests: {}.\n", if self.tests == 0 { "none".into() } else { self.tests.to_string() }));
         s
@@ -390,11 +422,12 @@ impl Powers {
     /// The same facts for the Store listing and the install screen.
     pub fn json(&self) -> String {
         let when = self.runs.as_deref().and_then(crate::check::when);
-        format!("{{\"name\":{},\"uses\":{},\"can\":{},\"asksFirst\":{},\"sites\":{},\"limit\":{},\"modelLimit\":{},\"team\":{},\"builds\":{},\"runs\":{},\"cron\":{},\"tests\":{},\"needs\":{},\"on\":{},\"apps\":[{}]}}",
+        format!("{{\"name\":{},\"uses\":{},\"can\":{},\"asksFirst\":{},\"sites\":{},\"limit\":{},\"modelLimit\":{},\"team\":{},\"builds\":{},\"runs\":{},\"cron\":{},\"tests\":{},\"needs\":{},\"on\":{},\"packages\":[{}],\"apps\":[{}]}}",
             json::q(&self.name), json::list(&self.uses), json::list(&self.can()), json::list(&self.permanent), json::list(&self.sites),
             json::maybe(self.spend.map(money).as_deref()), self.model, json::list(&self.team), json::list(&self.builds),
             json::maybe(self.runs.as_deref()), json::maybe(match &when { Some(When::Time(c)) => Some(c.as_str()), _ => None }), self.tests, json::list(&self.needs),
             when.as_ref().map(|w| w.json()).unwrap_or("null".into()),
+            self.packages.iter().map(|p| format!("{{\"name\":{},\"uses\":{},\"asksFirst\":{}}}", json::q(&p.id), json::list(&p.uses), json::list(&p.asks))).collect::<Vec<_>>().join(","),
             self.apps.iter().map(|(n, ops)| format!("{{\"name\":{},\"actions\":[{}]}}", json::q(n), ops.iter().map(|(o, bang, ps)| format!("{{\"name\":{},\"permanent\":{},\"with\":{}}}", json::q(o), bang, json::list(ps))).collect::<Vec<_>>().join(","))).collect::<Vec<_>>().join(","))
     }
 }
