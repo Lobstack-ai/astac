@@ -127,6 +127,12 @@ A test runs in a made-up world. Nothing in it is real, an `ask` with no answer s
 - `import "astac/judge"`: `mark(work, goal) best_of(options, goal)`
 - `import "astac/build"`: `write_agent(job, may_use, tries) improve_agent(program, wish, tries) improve_on_past(name, wish, tries)`, each giving a `Draft` (`ok`, `program`, `problems`, `tries`)
 
+A package is shared code with a name and an exact version: `import "dates@1.0.0"`. The packages you can use are listed at the end of this page. If none are, there are none, so don't guess at one.
+- Its functions are called by name: `add_days("2026-12-31", 1)`.
+- One that touches something says so on the import: `import "bills@2.1.0" uses files`. Your agent needs the same on its own `uses` line.
+- If two packages have a function with the same name, take only what you need from one: `import "tables@1.0.0" only table, cell`. Your own functions come before a package's.
+- To write one, start the file with `package "dates@1.0.0"`, then the functions, each with a `//` line above it that says what it does, and tests. It can't have an agent.
+
 ## Common mistakes
 - Leaving the quotes off `runs "every hour"`.
 - Calling a `!` action outside `ask`. The checker refuses the program.

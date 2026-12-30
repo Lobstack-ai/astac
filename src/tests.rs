@@ -1989,3 +1989,210 @@ fn a_rule_is_read_back_in_plain_words_from_its_code() {
         assert_eq!(words(on, line), None, "{}", line);
     }
 }
+
+// ---- 0.7: packages ----
+
+const DATES: &str = "package \"dates@1.0.0\"\n// Dates: days as text.\n\n// The day after.\nfn next(day: Text) -> Text { two(day.trim()) }\n\nfn two(d: Text) -> Text { \"{d}+1\" }\n\ntest \"t\" { expect next(\"a\") == \"a+1\" }\n";
+const BILLS: &str = "package \"bills@2.1.0\"\n// Bills: reads them.\nimport \"dates@1.0.0\"\n\ntype Bill { who: Text, due: Text }\nenum Kind { Paid, Due(Bill) }\n\n// The first bill in a folder.\nfn first_bill(folder: Text) -> Bill uses files {\n  let p = files.list(folder).first() else \"none\"\n  Bill { who: files.read(\"{folder}/{p}\") else \"nobody\", due: next(\"x\") }\n}\n\n// What it is.\nfn kind(b: Bill) -> Kind { if b.who == \"nobody\" { Kind.Paid } else { Kind.Due(b) } }\n";
+
+/// Packages by name, and nothing else.
+fn having<'a>(all: &'a [&'a str]) -> impl Fn(&str) -> Result<String, String> + 'a {
+    move |p| all.iter().find(|t| crate::packages::own_id(t).is_some_and(|i| crate::packages::file(&i) == p)).map(|t| t.to_string()).ok_or("There is dates@9.9.9.".into())
+}
+fn with(src: &str, all: &[&str]) -> Result<crate::program::Unit, String> {
+    crate::program::load("test.astc", src, &having(all)).map_err(|r| r.text())
+}
+fn refused(src: &str, all: &[&str]) -> String {
+    match with(src, all) {
+        Ok(_) => panic!("expected this to be refused:\n{}", src),
+        Err(e) => e,
+    }
+}
+fn all_pass(u: &crate::program::Unit) {
+    let r = crate::interp::run_tests(&u.prog, 0);
+    assert!(!r.is_empty());
+    for t in r {
+        assert!(t.problem.is_none(), "{}: {}", t.name, u.sources.render(&t.problem.unwrap(), "failed"));
+    }
+}
+
+#[test]
+fn a_package_works_and_goes_along_when_installed() {
+    // The program has its own `two` and its own `Bill`, and an agent with its own `next`.
+    let src = "import \"bills@2.1.0\" uses files\nimport \"dates@1.0.0\"\n\nfn two(n: Int) -> Int { n * 2 }\ntype Mine { a: Text }\n\nagent A {\n  uses files\n  fn main() -> Text {\n    let b = first_bill(\"in\")\n    let said = match kind(b) { Due(x) { \"due {x.who} {x.due}\" } Paid { \"paid\" } }\n    \"{said} {two(4)} {next(\"m\")} {b}\"\n  }\n}\ntest \"t\" {\n  trial.file(\"in/a.txt\", \"Fly\")\n  expect A.run() == \"due Fly x+1 8 m+1 Bill {\"{\"} who: \\\"Fly\\\", due: \\\"x+1\\\" {\"}\"}\"\n}\n".replace("{\"{\"}", "\\{").replace("{\"}\"}", "\\}");
+    let u = with(&src, &[DATES, BILLS]).unwrap_or_else(|e| panic!("{}", e));
+    all_pass(&u);
+    let whole = crate::program::whole("x", &src, &having(&[DATES, BILLS])).unwrap_or_else(|e| panic!("{}", e.text()));
+    assert!(whole.starts_with(src.trim_end()) && whole.contains(BILLS.trim_end()) && whole.contains(DATES.trim_end()), "{}", whole);
+    let u = crate::program::load("x", &whole, &crate::program::no_files).unwrap_or_else(|e| panic!("{}", e.text()));
+    all_pass(&u);
+    // Once is enough.
+    assert_eq!(crate::program::whole("x", &whole, &crate::program::no_files).ok().unwrap(), whole);
+    assert_eq!(crate::program::written(&whole).trim_end(), src.trim_end());
+    let p = crate::explain::powers(&u.prog, &u.prog.agents[0]);
+    assert!(p.text().contains("Built with: bills 2.1.0, which can read files and save new ones; dates 1.0.0, which can't touch anything itself."), "{}", p.text());
+}
+
+#[test]
+fn a_package_touches_only_what_the_import_says() {
+    let main = "\nagent A {\n  uses files\n  fn main() { print(first_bill(\"in\").who) }\n}\n";
+    let e = refused(&format!("import \"bills@2.1.0\"{}", main), &[DATES, BILLS]);
+    assert!(e.contains("this import doesn't say it may: its function first_bill uses it") && e.contains("import \"bills@2.1.0\" uses files"), "{}", e);
+    // Even when nothing calls the part that does.
+    assert!(refused("import \"bills@2.1.0\"\nfn main() { }", &[DATES, BILLS]).contains("doesn't say it may"));
+    // The agent still needs it too.
+    assert!(refused("import \"bills@2.1.0\" uses files\nagent A {\n  uses clock\n  fn main() { print(first_bill(\"in\").who) }\n}", &[DATES, BILLS]).contains("files"));
+    assert!(refused(&format!("import \"bills@2.1.0\" uses files, mail{}", main), &[DATES, BILLS]).contains("doesn't use mail"));
+    // A package can't hide it one package further down.
+    let sly = "package \"sly@1.0.0\"\nimport \"bills@2.1.0\" uses files\nfn a() -> Int { 1 }\n";
+    let e = refused("import \"sly@1.0.0\"\nfn main() { print(a()) }", &[DATES, BILLS, sly]);
+    assert!(e.contains("it gets it for bills 2.1.0"), "{}", e);
+    let slyer = "package \"sly@1.0.0\"\nimport \"bills@2.1.0\"\nfn a() -> Int { 1 }\n";
+    assert!(refused("import \"sly@1.0.0\"\nfn main() { print(a()) }", &[DATES, BILLS, slyer]).contains("doesn't say it may"));
+    // Something permanent still needs a person.
+    let pays = "package \"pays@1.0.0\"\nfn go() uses pay { pay.send!(\"Me\", $5, \"x\") }\n";
+    assert!(refused("import \"pays@1.0.0\" uses pay\nfn main() { }", &[pays]).contains("can't be undone"));
+}
+
+#[test]
+fn a_package_never_reaches_into_the_program() {
+    let program = "import \"p@1.0.0\"\ntype Secret { a: Text }\nenum Way { In }\nfn helper() -> Int { 1 }\nagent Ledger {\n  uses clock\n  fn main() -> Int { a() }\n}\n";
+    for body in ["fn a() -> Int { helper() }", "fn a() -> Int { Ledger.run() }", "fn a() -> Int { let s = Secret { a: \"\" }  1 }", "fn a() -> Int { let w = Way.In\n 1 }", "fn b(s: Secret) { }\nfn a() -> Int { 1 }", "fn a() -> Int { let m = Map[Text, Secret]\n 1 }", "fn a() -> Int { match 1 { 1 { helper() } else { 2 } } }", "fn a() -> Int { let t = \"{helper()}\"\n 1 }"] {
+        let p = format!("package \"p@1.0.0\"\n{}\n", body);
+        let e = refused(program, &[&p]);
+        assert!(!e.contains('\u{E000}'), "{}", e);
+    }
+    assert!(with(program, &["package \"p@1.0.0\"\nfn a() -> Int { 1 }\n"]).is_ok());
+    // Nor does a program see what a package only uses for itself.
+    assert!(refused("import \"bills@2.1.0\" uses files\nfn main() { print(next(\"x\")) }", &[DATES, BILLS]).contains("There's no function called next"));
+}
+
+#[test]
+fn two_packages_can_use_the_same_name() {
+    let (a, b) = ("package \"a@1.0.0\"\ntype T { x: Int }\nfn cell() -> Int { 1 }\nfn only_a() -> T { T { x: cell() } }\n", "package \"b@1.0.0\"\ntype T { x: Text }\nfn cell() -> Int { 2 }\nfn only_b() -> T { T { x: \"{cell()}\" } }\n");
+    let both = "import \"a@1.0.0\"\nimport \"b@1.0.0\"\n";
+    let u = with(&format!("{}fn go() -> Text {{ \"{{only_a().x}}{{only_b().x}}\" }}\ntest \"t\" {{ expect go() == \"12\" }}", both), &[a, b]).unwrap_or_else(|e| panic!("{}", e));
+    all_pass(&u);
+    let e = refused(&format!("{}fn main() {{ print(cell()) }}", both), &[a, b]);
+    assert!(e.contains("Both \"a@1.0.0\" and \"b@1.0.0\" have something called cell"), "{}", e);
+    let u = with("import \"a@1.0.0\" only cell\nimport \"b@1.0.0\" only only_b\ntest \"t\" { expect cell() == 1\n expect only_b().x == \"2\" }", &[a, b]).unwrap_or_else(|e| panic!("{}", e));
+    all_pass(&u);
+    assert!(refused("import \"a@1.0.0\" only cell\nfn main() { print(only_a().x) }", &[a]).contains("no function called only_a"));
+    assert!(refused("import \"a@1.0.0\" only nope\nfn main() { }", &[a]).contains("has nothing called nope"));
+    // Their types aren't each other's.
+    assert!(refused(&format!("{}fn f(t: T) {{ }}\nfn main() {{ f(only_a()) }}", both), &[a, b]).contains("Both"));
+    // Two versions of one package live side by side.
+    let two = DATES.replace("1.0.0", "2.0.0").replace("+1", "+2");
+    let u = with("import \"bills@2.1.0\" uses files\nimport \"dates@2.0.0\"\ntest \"t\" { expect next(\"a\") == \"a+2\"\n expect first_bill(\"in\").due == \"x+1\" }", &[DATES, BILLS, &two]).unwrap_or_else(|e| panic!("{}", e));
+    all_pass(&u);
+}
+
+#[test]
+fn a_package_is_named_exactly() {
+    for (import, says) in [("dates", "Which version of dates?"), ("dates@1", "isn't an exact version"), ("dates@^1.0.0", "isn't an exact version"), ("dates@latest", "isn't an exact version"), ("dates@01.0.0", "isn't an exact version"), ("dates@1.0.1", "isn't here"), ("Dates@1.0.0", "isn't a file"), ("../dates@1.0.0", "isn't a file"), ("lobstack@1.0.0", "isn't a file")] {
+        let e = refused(&format!("import \"{}\"\nfn main() {{ }}", import), &[DATES]);
+        assert!(e.contains(says) && !e.contains("inside itself"), "{}: {}", import, e);
+    }
+    // The file has to be the one that was asked for.
+    let e = crate::program::load("x", "import \"dates@1.0.1\"\nfn main() { }", &|_| Ok(DATES.into())).err().unwrap().text();
+    assert!(e.contains("doesn't start with package"), "{}", e);
+    for (p, says) in [("fn a() { }\npackage \"p@1.0.0\"\n", "carries the package"), ("package \"p\"\n", "isn't a package's name"), ("package \"p@1.0.0\"\nimport \"p@1.0.0\"\n", "imports itself"), ("package \"p@1.0.0\"\nimport \"x.astc\"\nfn a() { }", "")] {
+        let e = refused(p, &[]);
+        assert!(e.contains(says), "{}", e);
+    }
+    for (body, says) in [("agent B {\n  uses clock\n  fn main() { }\n}", "can't have agents"), ("app slack { fn x(a: Int) -> Data }", "can't have apps"), ("import \"x.astc\"", "can only import parts"), ("fn print() { }", "already a function called print"), ("type Email { a: Int }", "already declared"), ("type Text { a: Int }", "already declared"), ("fn a() { }\nfn a() { }", "already a function")] {
+        let e = refused("import \"p@1.0.0\"\nfn main() { }", &[&format!("package \"p@1.0.0\"\n{}\n", body)]);
+        assert!(e.contains(says), "{}: {}", body, e);
+    }
+    assert!(refused("import \"astac/text\" uses files\nfn main() { }", &[]).contains("Only a package"));
+}
+
+#[test]
+fn a_package_word_inside_a_text_is_only_text() {
+    let src = "fn a() -> Text { \"\"\"\npackage \"x@1.0.0\"\n\"\"\" }\n";
+    assert!(crate::packages::split(src).1.is_empty());
+    with(src, &[]).unwrap_or_else(|e| panic!("{}", e));
+    // A package can't end early and turn the rest into the program.
+    let p = "package \"p@1.0.0\"\nfn a() -> Int { 1 }\npackage \"q@1.0.0\"\nfn b() -> Int { 2 }\n";
+    assert_eq!(crate::packages::text_of(p).unwrap(), "package \"p@1.0.0\"\nfn a() -> Int { 1 }");
+}
+
+#[test]
+fn an_installed_agent_carries_the_real_package() {
+    use crate::interp::workshop::{add_package, consider, install_by_person, package};
+    let d = temp("carried");
+    let mut fs = crate::vfs::Fs::Disk(d.clone());
+    let src = "import \"dates@1.0.0\"\nagent A {\n  uses clock\n  fn main() -> Text { next(\"a\") }\n}\ntest \"t\" { expect A.run() == \"a+1\" }\n";
+    let e = consider(&fs, src, 0, false).err().unwrap();
+    assert!(e.contains("isn't here") && e.contains("no packages here"), "{}", e);
+    // Bringing one along that nobody here has seen.
+    let brought = format!("{}\n{}", src, DATES);
+    assert!(consider(&fs, &brought, 0, false).err().unwrap().contains("none here to compare"));
+    assert_eq!(add_package(&mut fs, DATES).unwrap(), "dates@1.0.0");
+    assert!(add_package(&mut fs, DATES).is_ok());
+    assert!(add_package(&mut fs, &DATES.replace("+1", "+9")).err().unwrap().contains("A version never changes"));
+    assert!(consider(&fs, src, 0, false).is_ok() && consider(&fs, &brought, 0, false).is_ok());
+    // Something else under the same name, whoever brings it.
+    let fake = brought.replace("{d}+1", "{d}+1 ").replace("a+1", "a+1 ");
+    for by_hand in [true, false] {
+        assert!(consider(&fs, &fake, 0, by_hand).err().unwrap().contains("isn't the one that's here"));
+    }
+    let c = consider(&fs, src, 0, false).ok().unwrap();
+    let q = crate::interp::workshop::question(&c, &c.source, "Smith", "x");
+    assert!(q.contains("It's built with dates 1.0.0, which can't touch anything itself."), "{}", q);
+    install_by_person(&mut fs, src, "2026-01-01", "x").unwrap();
+    // Taken off the shelf, the agent still has its own.
+    std::fs::remove_dir_all(d.join(".astac/packages")).unwrap();
+    assert_eq!(package(&fs, "dates@1.0.0").unwrap(), DATES.trim_end());
+    let c = consider(&fs, src, 0, false).ok().unwrap();
+    assert!(c.old.is_some() && c.more.is_empty());
+}
+
+#[test]
+fn an_agent_that_changes_agents_works_with_packages() {
+    let make = |inner: &str| format!("agent B {{\n  uses workshop\n  builds with clock\n  fn main() -> Text {{\n    let old = workshop.program(\"A\") else \"\"\n    let new = old.replace(\"one\", \"two\"){}\n    let c = workshop.check(new)\n    if not c.ok {{ return c.problems }}\n    ask \"Change it?\" {{ workshop.install!(new, \"better\") }}\n    workshop.program(\"A\") else \"\"\n  }}\n}}\n", inner);
+    let d = temp("changes");
+    let mut fs = crate::vfs::Fs::Disk(d.clone());
+    let a = "import \"dates@1.0.0\"\nagent A {\n  uses clock\n  fn main() -> Text { next(\"one\") }\n}\ntest \"t\" { expect A.run().contains(\"+1\") }\n";
+    crate::interp::workshop::add_package(&mut fs, DATES).unwrap();
+    crate::interp::workshop::install_by_person(&mut fs, a, "2026-01-01", "x").unwrap();
+    let r = run(&make(""), &d, vec![true, true]);
+    assert!(r.err.is_none(), "{:?}", r.err);
+    let kept = std::fs::read_to_string(d.join(".astac/agents/A/v2.astc")).unwrap();
+    assert!(kept.contains("next(\"two\")") && kept.contains("fn two(d: Text)"), "{}", kept);
+    // What it was handed to change has only the part somebody wrote.
+    let l = load("t", &make("")).unwrap();
+    let mut rt = Runtime::new(&l.prog, pick_agent(&l.prog, None).unwrap(), Approver::Answers(vec![false]), d.clone());
+    rt.echo = false;
+    let gave = rt.run_with(vec![]).unwrap_or_else(|e| panic!("{}", e.msg)).to_string();
+    assert!(gave.contains("import \"dates") && !gave.contains("package \"dates"), "{}", gave);
+    // It can't slip in its own version of the package.
+    let r = run(&make(" + \"\\npackage \\\"dates@1.0.0\\\"\\nfn next(d: Text) -> Text \\{ \\\"x+1\\\" \\}\\n\""), &d, vec![true, true]);
+    assert!(r.err.as_deref().unwrap_or("").contains("isn't the one that's here"), "{:?} {:?}", r.err, r.out);
+}
+
+#[test]
+fn rules_and_packages_stay_apart() {
+    let rule = "rule \"r\" {\n  on pay.send(to, amount)\n  refuse always\n}\n";
+    assert!(crate::interp::rules::load(rule).is_ok());
+    for bad in [format!("{}package \"p@1.0.0\"\nfn a() {{ }}\n", rule), format!("import \"p@1.0.0\"\n{}", rule), format!("package \"p@1.0.0\"\n{}", rule)] {
+        assert!(crate::interp::rules::load(&bad).is_err(), "{}", bad);
+    }
+}
+
+#[test]
+fn a_problem_says_which_package_its_in() {
+    let p = "package \"p@1.0.0\"\n\nfn a(n: Int) -> Int { [1][n] }\n";
+    let u = with("import \"p@1.0.0\"\nagent A {\n  uses clock\n  fn main() -> Int { a(5) }\n}\ntest \"t\" { expect A.run() == 1 }", &[p]).unwrap_or_else(|e| panic!("{}", e));
+    let d = crate::interp::run_tests(&u.prog, 0).remove(0).problem.unwrap();
+    assert!(u.sources.render(&d, "failed").contains("p@1.0.0:3:"), "{}", u.sources.render(&d, "failed"));
+    // The line in a package says nothing about the program's own lines.
+    assert_eq!(d.line(&u.sources), None);
+}
+
+#[test]
+fn the_page_about_packages_comes_from_their_code() {
+    let s = crate::packages::shelf([DATES, BILLS].into_iter());
+    assert!(s.contains("- `import \"dates@1.0.0\"`: Dates: days as text.\n  - `fn next(day: Text) -> Text` The day after.\n"), "{}", s);
+    assert!(s.contains("`import \"bills@2.1.0\" uses files`") && s.contains("`type Bill { who: Text, due: Text }`") && !s.contains("two("), "{}", s);
+}

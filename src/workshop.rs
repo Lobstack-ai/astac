@@ -15,6 +15,7 @@
 //   - Every version is kept, so any change can be put back.
 
 use super::*;
+use crate::packages;
 use crate::program::{self, load, no_files, with_tests_of};
 use crate::explain::{lead, powers, Powers};
 
@@ -125,8 +126,63 @@ pub fn remember_stop(fs: &mut Fs, name: &str, day: &str, time: &str, line: Optio
     fs.append(&format!("{}/receipts.txt", dir(name)), &format!("{}\t{}\t{}\trun\t{}\tStopped\n", day, time, name, at))
 }
 
+const SHELF: &str = ".astac/packages";
+
+/// The text of a package that's here: one put here, or one an installed agent carries.
+pub fn package(fs: &Fs, id: &str) -> Option<String> {
+    packages::id(id)?;
+    if let Some(t) = fs.read(&format!("{}/{}.astc", SHELF, id)).ok().filter(|t| packages::own_id(t).as_deref() == Some(id)) {
+        return packages::text_of(&t);
+    }
+    installed(fs).iter().flat_map(|n| (1..=version(fs, n)).rev().filter_map(|v| program_of(fs, n, v))).flat_map(|s| program::carried(&s)).find(|p| p.0 == id).map(|p| p.1)
+}
+
+/// The packages put in this folder.
+pub fn shelf(fs: &Fs) -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = fs.names(SHELF).unwrap_or_default().iter().filter_map(|n| n.strip_suffix(".astc")).filter(|n| packages::id(n).is_some())
+        .filter_map(|n| Some((n.to_string(), fs.read(&format!("{}/{}.astc", SHELF, n)).ok()?))).collect();
+    v.sort();
+    v
+}
+
+/// Puts a package where agents can find it. A version, once here, never changes.
+pub fn add_package(fs: &mut Fs, src: &str) -> Result<String, String> {
+    let (Some(id), Some(text)) = (packages::own_id(src), packages::text_of(src)) else {
+        return Err("This file isn't a package. One starts with a line like package \"dates@1.0.0\".".into());
+    };
+    match package(fs, &id) {
+        Some(t) if t != text => Err(format!("There's already a {} here, and it isn't the same. A version never changes, so give this one a new number.", packages::plain(&id))),
+        _ => fs.write(&format!("{}/{}.astc", SHELF, id), &format!("{}\n", text)).map(|_| id).map_err(|e| format!("Couldn't save it: {}.", e)),
+    }
+}
+
+/// Finds packages for a program that isn't beside any files.
+pub fn finder(fs: &Fs) -> impl Fn(&str) -> Result<String, String> + '_ {
+    move |path| {
+        let Some(id) = path.strip_prefix("packages/").and_then(|p| p.strip_suffix(".astc")) else { return no_files(path) };
+        package(fs, id).ok_or_else(|| {
+            let all = shelf(fs);
+            let ids = || all.iter().map(|p| p.0.as_str());
+            let name = packages::id(id).map(|i| i.0).unwrap_or("");
+            match packages::versions_of(ids(), name) {
+                v if !v.is_empty() => format!("There is {}.", v.join(", ")),
+                _ if all.is_empty() => "There are no packages here.".into(),
+                _ => format!("These are here: {}.", ids().collect::<Vec<_>>().join(", ")),
+            }
+        })
+    }
+}
+
+/// The page about the language, and the packages that are here.
+pub fn guide(fs: &Fs) -> String {
+    let all = shelf(fs);
+    format!("{}{}", program::GUIDE, packages::shelf(all.iter().map(|p| p.1.as_str())))
+}
+
 /// A program somebody wants to install, checked and tested.
 pub struct Candidate {
+    /// The program with the packages it uses inside it: what is tested, asked about and kept.
+    pub source: String,
     pub now: Powers,
     /// What it could do that the installed one can't. Everything, if it's new.
     pub more: Vec<String>,
@@ -134,10 +190,26 @@ pub struct Candidate {
 }
 
 /// Everything that has to be true whoever is installing it.
-pub fn consider(fs: &Fs, source: &str, nest: usize) -> Result<Candidate, String> {
+/// `by_hand`: a person has the packages on their own disk, so one that was never here before is theirs to bring.
+pub fn consider(fs: &Fs, source: &str, nest: usize, by_hand: bool) -> Result<Candidate, String> {
     if source.len() > MAX_PROGRAM {
         return Err("This program is too long to install.".into());
     }
+    let refused = |r: program::Refused| format!("It doesn't pass the checker.\n{}", r.text());
+    let source = program::whole("program.astc", source, &finder(fs)).map_err(refused)?;
+    if source.len() > MAX_PROGRAM {
+        return Err("With its packages, this program is too long to install.".into());
+    }
+    // It says it carries dates 1.0.0. That's only worth saying if it's the same one everybody else has.
+    for (id, text) in program::carried(&source) {
+        match package(fs, &id) {
+            Some(t) if t == text => {}
+            Some(_) => return Err(format!("The {} in this program isn't the one that's here. A version never changes, so a different one needs a new number.", packages::plain(&id))),
+            None if by_hand => {}
+            None => return Err(format!("This program brings its own {}, and there's none here to compare it with.", packages::plain(&id))),
+        }
+    }
+    let source = source.as_str();
     let unit = load("program.astc", source, &no_files).map_err(|r| format!("It doesn't pass the checker.\n{}", r.text()))?;
     let Some(a) = lead(&unit.prog).map_err(|l| format!("It has more than one agent to start from: {}. Put the others on a team, or install them one at a time.", l))? else {
         return Err("There's no agent in this program.".into());
@@ -161,13 +233,13 @@ pub fn consider(fs: &Fs, source: &str, nest: usize) -> Result<Candidate, String>
         Some((_, p, _)) => now.more_than(p),
         None => now.can(),
     };
-    Ok(Candidate { now, more, old })
+    Ok(Candidate { source: source.to_string(), now, more, old })
 }
 
 /// A person installs an agent themselves.
 pub fn install_by_person(fs: &mut Fs, source: &str, day: &str, why: &str) -> Result<(String, usize), String> {
-    let c = consider(fs, source, 0)?;
-    let n = keep(fs, &c.now.name, source, day, "You", why).map_err(|e| format!("Couldn't save it: {}.", e))?;
+    let c = consider(fs, source, 0, true)?;
+    let n = keep(fs, &c.now.name, &c.source, day, "You", why).map_err(|e| format!("Couldn't save it: {}.", e))?;
     Ok((c.now.name, n))
 }
 
@@ -261,7 +333,7 @@ impl<'p> Runtime<'p> {
                 self.receipt(&action, format!("\"{}\"", short(&text(0))), status);
                 Val::Nothing
             }
-            ("workshop", "guide") => t(program::GUIDE),
+            ("workshop", "guide") => t(guide(&self.fs)),
             ("workshop", "check") => {
                 let v = self.review(&text(0));
                 let ok = matches!(&v, Val::Record(_, f) if f[0].1 == Val::Bool(true));
@@ -278,7 +350,8 @@ impl<'p> Runtime<'p> {
                 let n = self.known(&text(0)).ok_or_else(|| miss(format!("There's no installed agent called {}.", short(&text(0)))))?;
                 let s = program_of(&self.fs, &n, version(&self.fs, &n)).ok_or_else(|| miss("That program can't be read.".into()))?;
                 self.receipt(&action, n, status);
-                t(s)
+                // Its packages aren't its author's to change, and they come back by themselves.
+                t(program::written(&s))
             }
             ("workshop", "past") => {
                 let n = self.known(&text(0)).ok_or_else(|| miss(format!("There's no installed agent called {}.", short(&text(0)))))?;
@@ -338,7 +411,7 @@ impl<'p> Runtime<'p> {
         if src.len() > MAX_PROGRAM {
             return made(false, "This program is too long.".into(), None);
         }
-        match load("program.astc", src, &no_files) {
+        match load("program.astc", src, &finder(&self.fs)) {
             Err(r) => made(false, r.text(), None),
             Ok(u) => match lead(&u.prog) {
                 Err(l) => made(false, format!("It has more than one agent to start from: {}. Put the others on a team.", l), None),
@@ -352,7 +425,7 @@ impl<'p> Runtime<'p> {
         if src.len() > MAX_PROGRAM {
             return (false, 0, 0, "This program is too long.".into());
         }
-        let u = match load("program.astc", src, &no_files) {
+        let u = match load("program.astc", src, &finder(&self.fs)) {
             Ok(u) => u,
             Err(r) => return (false, 0, 0, r.text()),
         };
@@ -368,10 +441,11 @@ impl<'p> Runtime<'p> {
     }
 
     fn install(&mut self, src: &str, why: &str, span: Span) -> R<bool> {
-        let c = match consider(&self.fs, src, self.nest) {
+        let c = match consider(&self.fs, src, self.nest, false) {
             Ok(c) => c,
             Err(m) => return self.refuse("a program", format!("This can't be installed. {}", m), span),
         };
+        let src = c.source.as_str();
         let name = c.now.name.clone();
         let me = self.agent.clone().unwrap_or_else(|| "This program".into());
         if c.now.tests == 0 {
@@ -506,7 +580,7 @@ impl<'p> Runtime<'p> {
             }
             "installed" => {
                 let day = (self.clock)().0;
-                if let Err(m) = consider(&self.fs, &text(0), self.nest).and_then(|c| keep(&mut self.fs, &c.now.name, &text(0), &day, "You", "Installed for this test").map_err(|e| e.to_string())) {
+                if let Err(m) = consider(&self.fs, &text(0), self.nest, true).and_then(|c| keep(&mut self.fs, &c.now.name, &c.source, &day, "You", "Installed for this test").map_err(|e| e.to_string())) {
                     return fail(m, span);
                 }
             }
@@ -541,7 +615,7 @@ pub fn question(c: &Candidate, src: &str, who: &str, why: &str) -> String {
     let first = match &c.old {
         None => format!("Install a new agent, {}, built by {}?", p.name, who),
         Some((v, _, old)) => {
-            let n = lines_changed(old, src);
+            let n = lines_changed(&program::written(old), &program::written(src));
             format!("Change {} from version {}? {} wrote it, and {} line{} different.", p.name, v, who, n, if n == 1 { " is" } else { "s are" })
         }
     };
@@ -552,8 +626,9 @@ pub fn question(c: &Candidate, src: &str, who: &str, why: &str) -> String {
         (None, false) => format!("It can: {}.", c.more.join("; ")),
     };
     let asks = if p.permanent.is_empty() { "It does nothing permanent.".to_string() } else { format!("It asks you first, every time, to: {}.", p.permanent.join(", ")) };
+    let built = p.built_with(c.old.as_ref().map(|o| &o.1)).map(|b| format!("\nIt's built with {}.", b)).unwrap_or_default();
     let runs = p.runs.as_ref().map(|r| format!(" It runs by itself {}.", r)).unwrap_or_default();
-    format!("{}\n{}\n{}{} It has {} test{}, and {}.\n{} says why: \"{}\"", first, what, asks, runs, p.tests, if p.tests == 1 { "" } else { "s" },
+    format!("{}\n{}{}\n{}{} It has {} test{}, and {}.\n{} says why: \"{}\"", first, what, built, asks, runs, p.tests, if p.tests == 1 { "" } else { "s" },
         if p.tests == 1 { "it passes" } else { "they all pass" }, who, short(why))
 }
 

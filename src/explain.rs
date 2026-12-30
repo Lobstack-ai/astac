@@ -211,6 +211,8 @@ pub struct Powers {
     pub tests: usize,
     /// What it has to be given to start: the names main takes.
     pub needs: Vec<String>,
+    /// The packages it's made with, and what each may touch.
+    pub packages: Vec<(String, Vec<String>)>,
     /// What it reads from connected apps, by app: every action it declares without a `!`.
     pub reads: Vec<(String, Vec<String>)>,
     /// The connected apps among `uses`, and every action declared for each: its name, whether it's permanent, and what it's given.
@@ -262,6 +264,7 @@ pub fn powers(prog: &Program, a: &AgentDecl) -> Powers {
         permanent: permanent.into_iter().collect(),
         team,
         tests: prog.tests.len(),
+        packages: prog.packages.clone(),
         needs: a.fns.iter().find(|f| f.name == "main").map(|f| f.params.iter().map(|p| p.name.clone()).collect()).unwrap_or_default(),
         reads: mine().map(|c| (c.name.clone(), c.ops.iter().filter(|o| !o.irreversible).map(|o| o.name.clone()).collect())).collect(),
         apps: mine().map(|c| (c.name.clone(), c.ops.iter().map(|o| (o.name.clone(), o.irreversible, o.params.iter().map(|p| p.name.clone()).collect())).collect())).collect(),
@@ -368,6 +371,16 @@ impl Powers {
         }).collect()
     }
 
+    /// The packages it's made with and what each may touch, in words. With `old`, says which are new.
+    pub fn built_with(&self, old: Option<&Powers>) -> Option<String> {
+        let all: Vec<String> = self.packages.iter().map(|p| {
+            let new = if old.is_some_and(|o| !o.packages.contains(p)) { " (new)" } else { "" };
+            let may = if p.1.is_empty() { "can't touch anything itself".to_string() } else { format!("can {}", p.1.iter().map(|u| able_or_app(u)).collect::<Vec<_>>().join(", ")) };
+            format!("{}{}, which {}", crate::packages::plain(&p.0), new, may)
+        }).collect();
+        (!all.is_empty()).then(|| all.join("; "))
+    }
+
     pub fn text(&self) -> String {
         let mut s = format!("{}\n", self.name);
         let can = self.can();
@@ -382,6 +395,9 @@ impl Powers {
         if !self.builds.is_empty() {
             s.push_str(&format!("  Can build agents that: {}. Anything permanent still asks first.\n", self.builds.iter().map(|b| able_or_app(b)).collect::<Vec<_>>().join("; ")));
         }
+        if let Some(b) = self.built_with(None) {
+            s.push_str(&format!("  Built with: {}.\n", b));
+        }
         s.push_str(&format!("  Runs: {}.\n", self.runs.as_deref().unwrap_or("only when you start it")));
         s.push_str(&format!("  Tests: {}.\n", if self.tests == 0 { "none".into() } else { self.tests.to_string() }));
         s
@@ -390,11 +406,12 @@ impl Powers {
     /// The same facts for the Store listing and the install screen.
     pub fn json(&self) -> String {
         let when = self.runs.as_deref().and_then(crate::check::when);
-        format!("{{\"name\":{},\"uses\":{},\"can\":{},\"asksFirst\":{},\"sites\":{},\"limit\":{},\"modelLimit\":{},\"team\":{},\"builds\":{},\"runs\":{},\"cron\":{},\"tests\":{},\"needs\":{},\"on\":{},\"apps\":[{}]}}",
+        format!("{{\"name\":{},\"uses\":{},\"can\":{},\"asksFirst\":{},\"sites\":{},\"limit\":{},\"modelLimit\":{},\"team\":{},\"builds\":{},\"runs\":{},\"cron\":{},\"tests\":{},\"needs\":{},\"on\":{},\"packages\":[{}],\"apps\":[{}]}}",
             json::q(&self.name), json::list(&self.uses), json::list(&self.can()), json::list(&self.permanent), json::list(&self.sites),
             json::maybe(self.spend.map(money).as_deref()), self.model, json::list(&self.team), json::list(&self.builds),
             json::maybe(self.runs.as_deref()), json::maybe(match &when { Some(When::Time(c)) => Some(c.as_str()), _ => None }), self.tests, json::list(&self.needs),
             when.as_ref().map(|w| w.json()).unwrap_or("null".into()),
+            self.packages.iter().map(|(n, u)| format!("{{\"name\":{},\"uses\":{}}}", json::q(n), json::list(u))).collect::<Vec<_>>().join(","),
             self.apps.iter().map(|(n, ops)| format!("{{\"name\":{},\"actions\":[{}]}}", json::q(n), ops.iter().map(|(o, bang, ps)| format!("{{\"name\":{},\"permanent\":{},\"with\":{}}}", json::q(o), bang, json::list(ps))).collect::<Vec<_>>().join(","))).collect::<Vec<_>>().join(","))
     }
 }

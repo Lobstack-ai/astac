@@ -123,7 +123,7 @@ impl fmt::Display for Val {
                 write!(f, "]")
             }
             Val::Record(n, fs) => {
-                write!(f, "{} {{ ", n)?;
+                write!(f, "{} {{ ", crate::diag::bare(n))?;
                 for (i, (k, v)) in fs.iter().enumerate() {
                     if i > 0 {
                         write!(f, ", ")?;

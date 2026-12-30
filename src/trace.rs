@@ -3,7 +3,7 @@
 // it does is real, so it can be kept whole and stepped through in any
 // direction.
 
-use crate::diag::{Sources, Span};
+use crate::diag::{bare, by_name, Sources, Span};
 use crate::json::q;
 use std::fmt::Write;
 
@@ -73,12 +73,12 @@ impl Trace {
     pub fn json(&self, s: &Sources) -> String {
         let steps: Vec<String> = self.steps.iter().filter_map(|x| {
             let (name, src) = s.files.get(x.span.file).filter(|_| x.span.file >= 1)?;
-            if name.starts_with("astac/") {
+            if by_name(name) {
                 return None;
             }
             let line = src.as_bytes()[..x.span.start.min(src.len())].iter().filter(|b| **b == b'\n').count() + 1;
             Some(format!("{{\"line\":{},\"stack\":[{}],\"vars\":[{}],\"out\":{},\"receipts\":{}}}", line,
-                x.stack.iter().map(|n| q(n)).collect::<Vec<_>>().join(","),
+                x.stack.iter().map(|n| q(&bare(n))).collect::<Vec<_>>().join(","),
                 x.vars.iter().map(|(n, v)| format!("[{},{}]", q(n), q(v))).collect::<Vec<_>>().join(","), x.out, x.receipts))
         }).collect();
         format!("{{\"steps\":[{}],\"full\":{}}}", steps.join(","), self.full)
