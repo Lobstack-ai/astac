@@ -98,7 +98,7 @@ match state {
 
 **Imports** (new in 0.3). `import "shared/invoices.astc"` reads a file beside this one, never above it. `astac/text`, `astac/judge` and `astac/build` come with Astac and are written in it. A program's own names come before the ones it imports.
 
-**Packages** (new in 0.7.1). A package is one file that starts with its name and exact version, `package "dates@1.0.0"`, and holds functions, types, enums and tests. `import "dates@1.0.0"` finds it at `packages/dates@1.0.0.astc` beside the program, or where `astac add` put it.
+**Packages** (new in 0.7.1). A package is one file that starts with its name and exact version, `package "dates@1.0.0"`, and holds functions, types, enums and tests. `import "dates@1.0.0"` finds it at `packages/dates@1.0.0.astc` beside the program, or where `astac add` put it. One from another maker has the maker in front, `import "rowan/bank-files@2.0.1"`, and sits in a folder with the maker's name (new in 0.7.2). A name with nothing in front is one that comes with LobstackOS, or your own.
 
 - **It can touch nothing unless the import says so:** `import "bills@2.1.0" uses files`. What it needs is worked out from its code and from the packages it imports, whether or not the program calls that part. Saying too little or too much is refused. The agent needs the same on its own `uses` line, and permanent actions still ask.
 - **Its names are its own.** It can't use anything of the program that imports it. Two packages, or two versions of one, can use the same name. If a program uses a name that two of them have, it says which it wants: `import "tables@1.0.0" only table, cell`.

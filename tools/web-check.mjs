@@ -107,3 +107,24 @@ assert.equal(call("install", { source: i.source.replace("+1", "+2"), files: shel
 assert.equal(astac("check", uses, "", "", { "packages/dates@1.0.0.astc": dates }).ok, true, "beside the file")
 assert.equal(astac("check", uses, "", "", { ".astac/packages/dates@1.0.0.astc": dates }).ok, true)
 console.log("The browser build works.")
+
+// What the Store says about something, read from its code.
+const agentOf = (uses, body, tests) => `agent P {\n  uses ${uses}\n  fn main() {\n${body}\n  }\n}\n${tests}`
+const one = agentOf("clock, notify", "notify.tell(clock.today())", 'test "says it" { P.run() }\n')
+const two = agentOf("clock, notify, mail", 'notify.tell(clock.today())\n ask "Send to a@b.co?" { mail.send!("a@b.co", "Hi", "x") }', 'test "says more" { trial.no()\n P.run() }\n')
+let l = call("listing", { source: one, files: [] })
+assert.deepEqual([l.ok, l.kind, l.id, l.tests, l.more, l.held], [true, "agent", "P", 1, [], null], JSON.stringify(l))
+l = call("listing", { source: two, files: [], old: one })
+assert.ok(l.ok && l.more.some((m) => /send email/i.test(m)), JSON.stringify(l))
+assert.deepEqual(l.held.tests, ["says it"])
+assert.equal(call("listing", { source: one.replace("agent P", "agent Q").replace("P.run", "Q.run"), files: [], old: one }).ok, false, "another agent isn't a new version")
+const pack = 'package "rowan/post@1.0.0"\n// Post.\n\n// Sends it.\nfn post!(to: Text) uses mail { mail.send!(to, "Hi", "x") }\n'
+l = call("listing", { source: pack, files: [] })
+assert.deepEqual([l.kind, l.id, l.uses, l.asksFirst, l.source], ["package", "rowan/post@1.0.0", ["mail"], ["send email"], pack.trimEnd()], JSON.stringify(l))
+l = call("listing", { source: pack.replace("1.0.0", "1.1.0").replace("uses mail {", 'uses mail, files { files.save("a", "b")\n '), files: [], old: pack })
+assert.deepEqual(l.more, ["read files and save new ones"], JSON.stringify(l))
+assert.equal(call("listing", { source: 'import "rowan/post@1.0.0" uses mail\n' + one, files: [] }).ok, false)
+assert.equal(call("listing", { source: 'import "rowan/post@1.0.0" uses mail\n' + one, files: [[".astac/packages/rowan/post@1.0.0.astc", pack]] }).agent.packages[0].name, "rowan/post@1.0.0")
+console.log("What the Store says is right.")
+l = call("listing", { source: 'package "rowan/post@1.0.0"\nfn a( {\n', files: [], old: pack })
+assert.ok(!l.ok && l.problems[0].line === 2, JSON.stringify(l))
