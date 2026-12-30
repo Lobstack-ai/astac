@@ -18,3 +18,5 @@
 - **Old tests bring their own world.** A new version could define the very function its old tests check with. Anything only the tests use, and anything the old program imported, is looked up apart from the new version.
 - **Keep names the way the checker does.** The linker's flat list of local names let a package reach a program's enum. Scopes open and close in one way, everywhere.
 - **Cap every list a stranger can grow.** A 160 KB program made a 450 MB error message.
+- **The same words can mean something else.** A function nobody touched leaned on a package that changed. Compare what it reaches, not only how it's spelled.
+- **Say it where the person is asked.** The language's question warned about softer tests, and the app's card, built from another path, didn't. One function writes both now.

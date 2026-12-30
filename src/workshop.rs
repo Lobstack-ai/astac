@@ -188,6 +188,14 @@ pub struct Candidate {
     /// What it could do that the installed one can't. Everything, if it's new.
     pub more: Vec<String>,
     pub old: Option<(usize, Powers, String)>,
+    /// How it does on the tests the installed one has, and what could make them easier to pass.
+    pub held: Option<Held>,
+}
+
+pub struct Held {
+    /// The first old test it fails, and why.
+    pub fails: Option<String>,
+    pub softer: program::Softer,
 }
 
 /// Everything that has to be true whoever is installing it.
@@ -234,7 +242,12 @@ pub fn consider(fs: &Fs, source: &str, nest: usize, by_hand: bool) -> Result<Can
         Some((_, p, _)) => now.more_than(p),
         None => now.can(),
     };
-    Ok(Candidate { source: source.to_string(), now, more, old })
+    // The tests it already had are the person's. Passing its own new ones isn't enough.
+    let held = old.as_ref().map(|(_, _, old)| match with_tests_of(source, old) {
+        Err(r) => Held { fails: Some(r.problems.first().map(|d| d.msg.clone()).unwrap_or_default()), softer: program::Softer { changed: vec![], tests: vec![] } },
+        Ok((u, softer)) => Held { fails: run_tests(&u.prog, nest + 1).into_iter().find_map(|r| r.problem.map(|d| format!("\"{}\": {}", r.name, d.msg))), softer },
+    });
+    Ok(Candidate { source: source.to_string(), now, more, old, held })
 }
 
 /// A person installs an agent themselves.
@@ -479,24 +492,10 @@ impl<'p> Runtime<'p> {
                 }
             }
         }
-        let mut changed = Vec::new();
-        if let Some((_, _, old_src)) = &c.old {
-            // The tests it already had are the person's. Passing its own new ones isn't enough.
-            let problem = match with_tests_of(src, old_src) {
-                Err(r) => Some(r.problems.first().map(|d| d.msg.clone()).unwrap_or_default()),
-                Ok((u, ch)) => {
-                    changed = ch;
-                    run_tests(&u.prog, self.nest + 1).into_iter().find_map(|r| r.problem.map(|d| format!("\"{}\": {}", r.name, d.msg)))
-                }
-            };
-            if let Some(p) = problem {
-                return self.refuse(&name, format!("This version of {} fails a test the installed one passes. {}", name, p), span);
-            }
+        if let Some(p) = c.held.as_ref().and_then(|h| h.fails.as_ref()) {
+            return self.refuse(&name, format!("This version of {} fails a test the installed one passes. {}", name, p), span);
         }
-        let mut q = question(&c, src, &me, why);
-        if !changed.is_empty() {
-            q.push_str(&format!("\nIts tests rely on parts that changed too: {}. Look at those before you say yes.", changed.join(", ")));
-        }
+        let q = question(&c, src, &me, why);
         let yes = if self.live.is_some() {
             self.waiting = Some(q.clone());
             self.waiting_allows = vec!["install or change an agent".into()];
@@ -629,8 +628,22 @@ pub fn question(c: &Candidate, src: &str, who: &str, why: &str) -> String {
     let asks = if p.permanent.is_empty() { "It does nothing permanent.".to_string() } else { format!("It asks you first, every time, to: {}.", p.permanent.join(", ")) };
     let built = p.built_with(c.old.as_ref().map(|o| &o.1)).map(|b| format!("\nIt's built with {}.", b)).unwrap_or_default();
     let runs = p.runs.as_ref().map(|r| format!(" It runs by itself {}.", r)).unwrap_or_default();
-    format!("{}\n{}{}\n{}{} It has {} test{}, and {}.\n{} says why: \"{}\"", first, what, built, asks, runs, p.tests, if p.tests == 1 { "" } else { "s" },
-        if p.tests == 1 { "it passes" } else { "they all pass" }, who, short(why))
+    let mut held = String::new();
+    if let Some(h) = &c.held {
+        if let Some(f) = &h.fails {
+            held.push_str(&format!("\nIt doesn't pass a test the version you have passes. {}", short(&one_line(f))));
+        }
+        if !h.softer.changed.is_empty() {
+            held.push_str(&format!("\nIts tests rely on parts that changed too: {}. Look at those before you say yes.", h.softer.changed.join(", ")));
+        }
+        let n = h.softer.tests.len();
+        if n > 0 {
+            let names = h.softer.tests.iter().take(3).map(|t| format!("\"{}\"", short(&one_line(t)))).collect::<Vec<_>>().join(", ");
+            held.push_str(&format!("\n{} of the tests it had {} changed or gone: {}{}. The next version is held only to the tests in this one.", n, if n == 1 { "is" } else { "are" }, names, if n > 3 { " and more" } else { "" }));
+        }
+    }
+    format!("{}\n{}{}\n{}{} It has {} test{}, and {}.\n{} says why: \"{}\"{}", first, what, built, asks, runs, p.tests, if p.tests == 1 { "" } else { "s" },
+        if p.tests == 1 { "it passes" } else { "they all pass" }, who, short(why), held)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

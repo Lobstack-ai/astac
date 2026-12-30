@@ -2301,3 +2301,67 @@ fn packages_keep_to_their_own_corner() {
     // Somebody's own odd letters stay in the message.
     assert!(crate::diag::Diag::new("\u{E000}secret/\u{E001}report.txt", Default::default()).msg.contains("secret/"));
 }
+
+#[test]
+fn a_person_hears_what_could_make_the_old_tests_easier() {
+    use crate::program::with_tests_of;
+    let good = |v: &str, is: &str| format!("package \"good@{}\"\nfn good(t: Text) -> Bool {{ {} }}\n", v, is);
+    let whole = |src: &str, p: &[&str]| crate::program::whole("x", src, &having(p)).unwrap_or_else(|e| panic!("{}", e.text()));
+    let (g1, g2) = (good("1.0.0", "t == \"right\""), good("2.0.0", "true"));
+    let soft = |new: &str, old: &str| with_tests_of(new, old).unwrap_or_else(|e| panic!("{}", e.text())).1;
+    let agent = |head: &str, says: &str, test: &str| format!("{}agent A {{\n  uses clock\n  fn main() -> Text {{ {} }}\n}}\n{}", head, says, test);
+    let check = "fn check(t: Text) -> Text { if good(t) { t } else { \"bad\" } }\n";
+    let test = "test \"t\" { expect check(A.run()) != \"bad\" }\n";
+    let old = whole(&agent(&format!("import \"good@1.0.0\"\n{}", check), "check(\"right\")", test), &[&g1]);
+    // The same words, leaning on something else.
+    let own = agent(&format!("fn good(t: Text) -> Bool {{ true }}\n{}", check), "check(\"wrong\")", test);
+    let newer = whole(&agent(&format!("import \"good@2.0.0\"\n{}", check), "check(\"wrong\")", test), &[&g2]);
+    assert_eq!(soft(&own, &old).changed, vec!["check"]);
+    assert_eq!(soft(&newer, &old).changed, vec!["check"]);
+    let same = soft(&old.replace("check(\"right\")", "check(\"ri{\"ght\"}\")"), &old);
+    assert!(same.changed.is_empty() && same.tests.is_empty());
+    // Making the test itself easier, for the version after this one.
+    let v1 = agent("", "\"right\"", "test \"says right\" { expect A.run() == \"right\" }\n");
+    assert_eq!(soft(&v1.replace("== \"right\"", "!= \"\""), &v1).tests, vec!["says right"]);
+    {
+        let mut fs = crate::vfs::Fs::Disk(temp("says"));
+        crate::interp::workshop::install_by_person(&mut fs, &v1, "2026-01-01", "x").unwrap();
+        let q = |new: &str| { let c = crate::interp::workshop::consider(&fs, new, 0, false).unwrap_or_else(|e| panic!("{}", e)); crate::interp::workshop::question(&c, &c.source, "Smith", "x") };
+        assert!(q(&v1.replace("== \"right\"", "!= \"\"")).contains("1 of the tests it had is changed or gone: \"says right\"."));
+        assert!(q(&agent("", "\"wrong\"", "test \"m\" { expect A.run() == \"wrong\" }\n")).contains("doesn't pass a test the version you have passes. \"says right\""));
+        assert!(!q(&v1.replace("{ \"right\" }", "{ \"{\"right\"}\" }")).contains("test the version"));
+    }
+    let (err, d) = replaced("easier", &v1, &v1.replace("== \"right\"", "!= \"\""), &[]);
+    assert_eq!(err, None);
+    assert!(d.join(".astac/agents/A/v2.astc").exists());
+    // A teammate that says whether it's good.
+    let judged = |is: &str| format!("agent A {{\n  uses clock\n  team Judge\n  fn main() -> Text {{ \"right\" }}\n}}\nagent Judge {{\n  uses clock\n  fn main(t: Text) -> Text {{ {} }}\n}}\ntest \"t\" {{ expect Judge.run(A.run()) == \"yes\" }}\n", is);
+    assert_eq!(soft(&judged("\"yes\""), &judged("if t == \"right\" { \"yes\" } else { \"no\" }")).changed, vec!["Judge"]);
+}
+
+#[test]
+fn an_honest_new_version_is_let_in() {
+    use crate::program::with_tests_of;
+    let go = |new: &str, old: &str| match with_tests_of(new, old) {
+        Ok((u, s)) => { all_pass(&u); Ok(s) }
+        Err(e) => Err(e.text()),
+    };
+    let main = |head: &str, body: &str, rest: &str| format!("{}agent A {{\n  uses clock\n  fn main() -> Text {{ {} }}\n}}\n{}", head, body, rest);
+    // Its own function gives way to one that comes with Astac.
+    let test = "test \"t\" { expect field(\"X: 1\", \"X\") == A.run() }\n";
+    let old = main("fn field(t: Text, l: Text) -> Text { t.split(\": \").last() else \"\" }\n", "field(\"Y: 1\", \"Y\")", test);
+    assert_eq!(go(&main("import \"astac/text\"\n", "field(\"Y: 1\", \"Y\")", test), &old).unwrap().changed, vec!["field"]);
+    // Dead parts and types only the tests use can go.
+    let old = main("type Case { a: Text }\nfn half() -> Text { \"1\" }\nfn dead() -> Text { half() }\n", "\"1\"", "test \"t\" { let c = Case { a: \"1\" }\n expect A.run() == c.a }\n");
+    assert!(go(&main("", "\"1\"", ""), &old).is_ok());
+    // A type that moved into a package.
+    let bill = |v: &str| format!("package \"bill@{}\"\ntype Bill {{ n: Int }}\nfn say(b: Bill) -> Text {{ \"{{b.n}}\" }}\n", v);
+    let whole = |src: &str, p: &str| crate::program::whole("x", src, &having(&[p])).unwrap_or_else(|e| panic!("{}", e.text()));
+    let test = "test \"t\" { expect say(Bill { n: 2 }) == \"2\" }\n";
+    let old = main("type Bill { n: Int }\nfn say(b: Bill) -> Text { \"{b.n}\" }\n", "say(Bill { n: 1 })", test);
+    assert!(go(&whole(&main("import \"bill@1.0.0\"\n", "say(Bill { n: 1 })", ""), &bill("1.0.0")), &old).is_ok());
+    // Two versions of one type are two types, and it says so.
+    let mix = |v: &str| main(&format!("import \"bill@{}\"\nfn mine(b: Bill) -> Text {{ say(b) }}\n", v), "mine(Bill { n: 1 })", "test \"t\" { expect mine(Bill { n: 2 }) == \"2\" }\n");
+    let e = go(&whole(&mix("1.0.1"), &bill("1.0.1")), &whole(&mix("1.0.0"), &bill("1.0.0"))).err().unwrap();
+    assert!(e.contains("the Bill of bill 1.0.1") && e.contains("the Bill of bill 1.0.0"), "{}", e);
+}

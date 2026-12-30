@@ -139,6 +139,8 @@ struct Link<'a> {
     /// The program's agents, which come before anything imported.
     agents: &'a HashSet<String>,
     shared: &'a HashSet<String>,
+    /// What the program itself imports.
+    main: &'a [(usize, Option<Vec<String>>)],
     problems: Vec<Diag>,
 }
 
@@ -169,11 +171,13 @@ impl Link<'_> {
             }
             return;
         }
-        if self.shared.contains(n) {
+        // What the old program had by this name is now whatever the new one means by it.
+        let shared = self.shared.contains(n);
+        if shared && has(&self.mods[0].1, n) {
             return;
         }
         // Imported twice is still one thing.
-        let from: Vec<usize> = self.sees.iter().filter(|(m, only)| has(&self.mods[*m].1, n) && only.as_ref().is_none_or(|o| o.contains(n))).map(|s| s.0).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        let from: Vec<usize> = if shared { self.main } else { self.sees }.iter().filter(|(m, only)| has(&self.mods[*m].1, n) && only.as_ref().is_none_or(|o| o.contains(n))).map(|s| s.0).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
         match from.as_slice() {
             [] => {
                 let system = match what {
@@ -455,9 +459,11 @@ pub fn link(mut mods: Vec<Module>, system: &Program) -> Result<Program, Vec<Diag
     })).collect();
     let packages: Vec<(String, Vec<String>)> = mods.iter().zip(&all).filter(|(m, _)| m.is_package()).map(|(m, n)| (m.name.clone(), n.keys().cloned().collect())).collect();
     let mut out = Program::default();
+    let seen_by = |m: &Module| -> Vec<(usize, Option<Vec<String>>)> { m.sees.iter().map(|(at, i)| (*at, i.only.as_ref().map(|o| o.iter().map(|x| x.0.clone()).collect()))).collect() };
+    let main = seen_by(&mods[0]);
     for (me, m) in mods.iter_mut().enumerate() {
-        let sees: Vec<(usize, Option<Vec<String>>)> = m.sees.iter().map(|(at, i)| (*at, i.only.as_ref().map(|o| o.iter().map(|x| x.0.clone()).collect()))).collect();
-        let mut l = Link { mods: &names, sees: &sees, me, system: &known, scopes: vec![HashSet::new()], agent: HashSet::new(), agents: &agents, shared: if m.name == OLD_TESTS { &m.shared } else { &none }, problems: vec![] };
+        let sees = seen_by(m);
+        let mut l = Link { mods: &names, sees: &sees, me, system: &known, scopes: vec![HashSet::new()], agent: HashSet::new(), agents: &agents, shared: if m.name == OLD_TESTS { &m.shared } else { &none }, main: &main, problems: vec![] };
         let p = &mut m.prog;
         p.fns.iter_mut().for_each(|f| l.func(f));
         p.types.iter_mut().flat_map(|t| &mut t.fields).for_each(|f| l.ty(&mut f.ty));

@@ -257,10 +257,10 @@ fn check(sources: Sources, prog: Program) -> Result<Unit, Refused> {
 
 /// The new program, held to the tests the old one had to pass. They come with everything only they
 /// use and with what the old program imported, and nothing in the new version stands in for any of it.
-/// Also gives the functions both the tests and the agent rely on that changed.
-pub fn with_tests_of(new: &str, old: &str) -> Result<(Unit, Vec<String>), Refused> {
+/// Also says what a person should look at, because it could make those tests easier to pass.
+pub fn with_tests_of(new: &str, old: &str) -> Result<(Unit, Softer), Refused> {
     let mut g = gather("new.astc", new, &no_files)?;
-    let mut changed = Vec::new();
+    let was = gather("old.astc", old, &no_files).and_then(join).map(|x| x.1)?;
     let id = g.sources.files.len();
     let (root, carried) = packages::split(old);
     g.sources.files.push((packages::OLD_TESTS.into(), old.into()));
@@ -272,19 +272,30 @@ pub fn with_tests_of(new: &str, old: &str) -> Result<(Unit, Vec<String>), Refuse
         let d = Diag::new(format!("The {} in this version isn't the one the installed version has.", packages::plain(n)), Default::default());
         return Err(Refused { sources: g.sources, problems: vec![d] });
     }
+    let words = |text: &str, s: Span| text[s.start..s.end].to_string();
+    let now = &g.mods[0].prog;
+    // Whoever the tests ask besides the agent itself: a teammate that says whether the work is good, say.
+    let lead = explain::lead(&was).ok().flatten().map(|a| a.name.clone());
+    let own = Default::default();
+    let mut bodies: Vec<&crate::ast::Block> = p.tests.iter().map(|t| &t.body).collect();
+    let said: String = p.tests.iter().map(|t| t.span).chain(p.fns.iter().map(|f| f.span)).map(|s| words(old, s)).collect();
+    let judges: Vec<&crate::ast::AgentDecl> = p.agents.iter().filter(|a| Some(&a.name) != lead.as_ref() && said.contains(&format!("{}.run", a.name))).collect();
+    bodies.extend(judges.iter().flat_map(|a| a.fns.iter().map(|f| &f.body)));
     let by_agents = explain::reached_by_agents(&p);
-    let by_tests = explain::reached(&p, &p.tests.iter().map(|t| &t.body).collect::<Vec<_>>(), &Default::default());
-    let mut shared: std::collections::HashSet<String> = p.types.iter().map(|t| t.name.clone()).chain(p.enums.iter().map(|e| e.name.clone())).collect();
-    let now = &g.mods[0].prog.fns;
-    for f in p.fns.iter().filter(|f| by_agents.contains(&f.name)) {
-        shared.insert(f.name.clone());
-        let same = now.iter().find(|x| x.name == f.name).is_some_and(|x| x.span.file == 1 && new[x.span.start..x.span.end] == old[f.span.start..f.span.end]);
-        if by_tests.contains(&f.name) && !same {
-            changed.push(f.name.clone());
-        }
-    }
-    p.fns.retain(|f| !by_agents.contains(&f.name));
-    let old_tests = Program { imports: p.imports, fns: p.fns, tests: p.tests, ..Default::default() };
+    let by_tests = explain::reached(&p, &bodies, &own);
+    let mut changed: Vec<String> = judges.iter().filter(|a| !now.agents.iter().any(|x| x.name == a.name && x.span.file == 1 && words(new, x.span) == words(old, a.span))).map(|a| a.name.clone()).collect();
+    let both: Vec<(String, bool)> = p.fns.iter().filter(|f| by_agents.contains(&f.name) && by_tests.contains(&f.name))
+        .map(|f| (f.name.clone(), now.fns.iter().any(|x| x.name == f.name && x.span.file == 1 && words(new, x.span) == words(old, f.span)))).collect();
+    let tests = p.tests.iter().filter(|t| !now.tests.iter().any(|x| words(new, x.span) == words(old, t.span))).map(|t| t.name.clone()).collect();
+
+    // A type the new version has no use for is only the tests' now.
+    let has = |n: &str| now.types.iter().any(|t| t.name == n) || now.enums.iter().any(|e| e.name == n)
+        || g.mods[0].sees.iter().any(|(at, i)| i.only.as_ref().is_none_or(|o| o.iter().any(|x| x.0 == n)) && (g.mods[*at].prog.types.iter().any(|t| t.name == n) || g.mods[*at].prog.enums.iter().any(|e| e.name == n)));
+    let (types, kept): (Vec<_>, Vec<_>) = p.types.into_iter().partition(|t| !has(&t.name));
+    let (enums, kept_enums): (Vec<_>, Vec<_>) = p.enums.into_iter().partition(|e| !has(&e.name));
+    let shared = kept.into_iter().map(|t| t.name).chain(kept_enums.into_iter().map(|e| e.name)).chain(by_agents.iter().cloned()).collect();
+    p.fns.retain(|f| by_tests.contains(&f.name) && !by_agents.contains(&f.name));
+    let old_tests = Program { imports: p.imports, types, enums, fns: p.fns, tests: p.tests, ..Default::default() };
     // Its own new tests are run apart from these.
     g.mods[0].prog.tests.clear();
     g.mods.push(Module { name: packages::OLD_TESTS.into(), prog: old_tests, sees: vec![], shared });
@@ -293,7 +304,18 @@ pub fn with_tests_of(new: &str, old: &str) -> Result<(Unit, Vec<String>), Refuse
         return Err(Refused { sources: g.sources, problems: vec![d] });
     }
     let (sources, prog) = join(g)?;
-    finish(sources, prog).map(|u| (u, changed))
+    // The same words can lean on something else: another version of a package, or a function of its own by that name.
+    let leans = |p: &Program, n: &str| p.fns.iter().find(|f| f.name == n).map(|f| explain::reached(p, &[&f.body], &Default::default()));
+    changed.extend(both.into_iter().filter(|(n, same)| !same || leans(&was, n) != leans(&prog, n)).map(|x| x.0));
+    finish(sources, prog).map(|u| (u, Softer { changed, tests }))
+}
+
+/// What in a new version could make the old tests, or the next ones, easier to pass.
+pub struct Softer {
+    /// Parts the tests rely on that changed.
+    pub changed: Vec<String>,
+    /// Tests that were there and aren't any more, or say something else.
+    pub tests: Vec<String>,
 }
 
 /// Whether a package can be used as it is: read the way a program that imports it would.

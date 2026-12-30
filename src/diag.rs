@@ -37,6 +37,21 @@ pub fn bare(s: &str) -> String {
     out + rest
 }
 
+/// The same, but when two things from different places have one name, it says which is which.
+fn apart(s: &str) -> String {
+    if !s.contains(FROM) {
+        return s.to_string();
+    }
+    let marks: Vec<(&str, &str)> = s.split(FROM).skip(1).filter_map(|p| p.split_once(TO)).map(|(from, r)| (from, &r[..r.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(r.len())])).collect();
+    let mut s = s.to_string();
+    for (from, name) in &marks {
+        if marks.iter().any(|m| m.1 == *name && m.0 != *from) && by_name(from) {
+            s = s.replace(&mark(from, name), &format!("the {} of {}", name, crate::packages::plain(from)));
+        }
+    }
+    bare(&s)
+}
+
 #[derive(Debug, Clone)]
 pub struct Diag {
     pub msg: String,
@@ -46,7 +61,7 @@ pub struct Diag {
 
 impl Diag {
     pub fn new(msg: impl Into<String>, span: Span) -> Self {
-        Diag { msg: bare(&msg.into()), span, help: None }
+        Diag { msg: apart(&msg.into()), span, help: None }
     }
     pub fn help(mut self, h: impl Into<String>) -> Self {
         self.help = Some(bare(&h.into()));

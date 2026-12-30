@@ -106,7 +106,7 @@ match state {
 - **A version never changes.** An install is refused if the package it carries isn't the same as the one that's here under that name.
 - The install question names each package and what it can touch.
 - A package can import other packages and the parts that come with Astac, and no files beside it. Two can't import each other. It can use what LobstackOS provides, not connected apps: the program does that and hands over what came back. Rules can't use packages.
-- A new version of an agent is held to the old one's tests with everything only those tests use, and the packages the old one had. Nothing in the new version stands in for them.
+- A new version of an agent is held to the old one's tests with everything only those tests use, and the packages the old one had. Nothing in the new version stands in for them. The question says which old tests changed or went, and which parts they rely on changed.
 
 **Lines, not semicolons.** Each statement goes on its own line. Inside `( )` and `[ ]` a statement can span several lines.
 
