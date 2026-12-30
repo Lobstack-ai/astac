@@ -474,7 +474,8 @@ fn allow_cmd(o: &Opts) -> Out {
 /// The folder's rules. If they're there and can't be read, nothing runs: it can't be known what they said.
 fn kept_rules(folder: &Path) -> Result<Option<Unit>, (u8, String)> {
     let at = folder.join(rules::FILE);
-    if std::fs::symlink_metadata(&at).is_err() {
+    // Only "there is no such file" means there are no rules. Not being allowed to look doesn't.
+    if std::fs::symlink_metadata(&at).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
         return Ok(None);
     }
     let src = std::fs::read_to_string(&at).map_err(|e| (1, format!("This folder's rules can't be read, so nothing ran: {}.", e.to_string().to_lowercase())))?;

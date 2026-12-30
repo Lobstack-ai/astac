@@ -36,7 +36,8 @@ rule "Nobody runs code" {
 - A connected app is `on app slack.post_message(with)`, or `on app stripe` for all of it. `with` is `Data`, so what's in it needs an `else`.
 - Then one or more lines: `refuse when …`, `ask when …`, `refuse always` or `ask always`. The strictest one wins, across all the rules.
 - Every rule can use `who`, the installed agent's name, and `clock.time()` (`"18:30"`), `clock.today()` (`"2026-12-31"`) and `clock.weekday()` (`"Monday"`). Times and days compare as text: `clock.time() >= "18:00" or clock.time() < "08:00"`.
-- `all_at(to, "northwind.co")` is true when every address in `to` is at that domain. Don't use `ends_with` for this: several people can be written in one `to`.
+- `all_at(to, "northwind.co")` is true when every address in `to` is at that domain, and `all_at_any(to, ["northwind.co", "oak.com"])` when each is at one of those. Don't use `ends_with` for this: several people can be written in one `to`.
+- A path comes tidied, so `./pay//a.txt` is `pay/a.txt` and a folder has no `/` at its end. Capitals stay as they were, so compare with `path.lower()`.
 - What people type varies, so compare with `.lower()`. A list helps: `["a.com", "b.com"].contains(x)`.
 - A longer condition can go in a function of its own, `fn late() -> Bool uses clock { … }`. It can use the clock and nothing else.
 - Text, money, lists, `and`, `or`, `not` and comparisons are as in the rest of Astac. Conditions don't chain, and Money is written `$500`.

@@ -22,6 +22,7 @@ pub const FILE: &str = ".astac/rules.astc";
 /// The agent acting, in every rule.
 const WHO: &str = "who";
 const MOST: usize = 50;
+const RULE_STEPS: u64 = 200_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Say {
@@ -165,12 +166,32 @@ pub fn text(u: &Unit) -> String {
     }).collect::<Vec<_>>().join("\n  "))).collect()
 }
 
+/// An app and its action the way a rule means them, however they were spelled:
+/// `Slack.slack_post_message` is `slack.post_message`.
+fn plain_name(app: &str, op: &str) -> (String, String) {
+    let app = app.to_lowercase();
+    let op = op.to_lowercase().replace('-', "_");
+    let op = op.strip_prefix(&format!("{}_", app)).unwrap_or(&op).to_string();
+    (app, op)
+}
+
+/// "./pay//a.txt" is pay/a.txt, and a rule should see it that way.
+fn plain_path(p: &str) -> String {
+    p.split(['/', '\\']).map(|x| x.trim()).filter(|x| !x.is_empty() && *x != ".").collect::<Vec<_>>().join("/")
+}
+
 /// What the rules say about one thing an agent is about to do. The strictest one wins.
 pub fn judge(u: &Unit, act: &live::Act, app: bool, who: &str, day: &str, time: &str) -> Say {
     let (cap, op) = act.what.split_once('.').unwrap_or((&act.what, ""));
+    let (cap, op) = if app { plain_name(cap, op) } else { (cap.to_string(), op.to_string()) };
+    let mut given = act.args.clone();
+    if let ("files", false, Some(Val::Text(p))) = (cap.as_str(), app, given.first_mut()) {
+        *p = plain_path(p);
+    }
     let mut said = Say::Fine;
     for (i, r) in u.prog.rules.iter().enumerate() {
-        if r.app != app || r.cap != cap || r.op.as_deref().is_some_and(|o| o != op) {
+        let (about, only) = if r.app { let (c, o) = plain_name(&r.cap, r.op.as_deref().unwrap_or("")); (c, r.op.as_ref().map(|_| o)) } else { (r.cap.clone(), r.op.clone()) };
+        if r.app != app || about != cap || only.is_some_and(|o| o != op) {
             continue;
         }
         let name = name_of(i);
@@ -179,12 +200,13 @@ pub fn judge(u: &Unit, act: &live::Act, app: bool, who: &str, day: &str, time: &
         if app && !r.with.is_empty() {
             args.push(Val::Data(Json::Map(act.names.iter().zip(&act.args).map(|(n, v)| (n.clone(), Json::parse(&live::val_json(v)).unwrap_or(Json::Null))).collect())));
         } else {
-            args.extend(act.args.iter().take(r.with.len()).cloned());
+            args.extend(given.iter().take(r.with.len()).cloned());
         }
         if args.len() != f.params.len() {
             return Say::Refuse(r.name.clone(), true);
         }
-        new_budget();
+        // Enough for any honest condition, and little enough that nobody waits for the other kind.
+        BURNT.with(|b| b.set(TEST_STEPS - RULE_STEPS));
         let v = guarded(|| {
             let mut rt = Runtime::new(&u.prog, None, Approver::All(false), Fs::mem());
             rt.echo = false;
@@ -262,25 +284,37 @@ impl<'p> Runtime<'p> {
     pub(super) fn keep_rules(&mut self, act: &live::Act, permanent: bool, span: Span) -> R<()> {
         match self.ruled(act) {
             Say::Fine => Ok(()),
-            // A person has already said yes to exactly this.
-            Say::Ask(_) if permanent => Ok(()),
             Say::Ask(rule) => {
                 if self.ahead.is_some() {
                     return fail(live::AHEAD, span);
                 }
+                // A person has already said yes to exactly this. A yes to a question that couldn't name it doesn't count.
+                if permanent {
+                    if let Some(i) = self.shown.iter().position(|a| a == act) {
+                        self.shown.remove(i);
+                        return Ok(());
+                    }
+                }
                 if self.put("LobstackOS", &format!("May {} do this? {}\nYour rule \"{}\" asks you first.", self.lead, act.words(), rule), vec![]) {
-                    return Ok(());
+                    // The clock may have moved while it waited.
+                    return match self.ruled(act) {
+                        Say::Refuse(rule, broken) => self.against(act, &rule, broken, permanent, span),
+                        _ => Ok(()),
+                    };
                 }
                 self.receipt(&act.what, act.detail(), Status::Declined);
-                Err(Ctrl::Miss(Diag::new("You said no.", span)))
-            }
-            Say::Refuse(rule, broken) => {
-                if self.ahead.is_none() {
-                    self.receipt(&act.what, format!("{} (rule: {})", act.detail(), rule), Status::Blocked);
-                }
-                let d = Diag::new(why(&rule, broken), span);
+                let d = Diag::new("You said no.", span);
                 Err(if permanent { Ctrl::Fail(d) } else { Ctrl::Miss(d) })
             }
+            Say::Refuse(rule, broken) => self.against(act, &rule, broken, permanent, span),
         }
+    }
+
+    fn against(&mut self, act: &live::Act, rule: &str, broken: bool, permanent: bool, span: Span) -> R<()> {
+        if self.ahead.is_none() {
+            self.receipt(&act.what, format!("{} (rule: {})", act.detail(), rule), Status::Blocked);
+        }
+        let d = Diag::new(why(rule, broken), span);
+        Err(if permanent { Ctrl::Fail(d) } else { Ctrl::Miss(d) })
     }
 }

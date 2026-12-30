@@ -275,6 +275,8 @@ pub struct Runtime<'p> {
     pub rules: Option<std::rc::Rc<crate::program::Unit>>,
     /// The rule that answered the last question, instead of a person.
     by_rule: Option<String>,
+    /// What the question a person just said yes to named, one by one.
+    shown: Vec<live::Act>,
     /// Set when the outside is real. See live.rs.
     pub live: Option<live::Live>,
     /// Set while working out what a yes would do. Nothing really happens then.
@@ -419,6 +421,7 @@ impl<'p> Runtime<'p> {
             waiting: None,
             rules: None,
             by_rule: None,
+            shown: vec![],
             waiting_allows: vec![],
             installed: false,
             counted: false,
@@ -938,6 +941,7 @@ impl<'p> Runtime<'p> {
                     self.permitted = None;
                     return r;
                 }
+                self.shown = if self.rules.is_some() { acts.clone() } else { vec![] };
                 self.waiting_acts = acts;
                 self.waiting_all = all;
                 self.waiting_stops = stops;

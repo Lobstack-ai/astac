@@ -1898,6 +1898,9 @@ fn a_rule_never_lets_an_agent_do_more() {
 #[test]
 fn weekdays() {
     let day = |d: &str| rules_say(&format!("rule \"R\" {{\n on pay\n refuse when clock.weekday() == \"{}\"\n}}", d.split(' ').nth(1).unwrap()), "pay.send", "\"args\":[\"a\",\"$1.00\",\"\"]", "A", d.split(' ').next().unwrap(), "09:00");
+    use crate::interp::rules::Say;
+    let two = |to: &str| rules_say("rule \"R\" {\n on mail.send(to)\n refuse when not all_at_any(to, [\"a.co\", \"b.co\", \"\"])\n}", "mail.send", &format!("\"args\":[{:?},\"\",\"\"]", to), "A", "2026-12-29", "09:00") == Say::Fine;
+    assert!(two("x@a.co, Y <y@B.co>") && !two("x@a.co, y@c.co") && !two("x@"));
     for d in ["2026-12-29 Tuesday", "2024-02-29 Thursday", "2000-01-01 Saturday", "2027-03-01 Monday", "2100-12-31 Friday"] {
         assert_ne!(day(d), crate::interp::rules::Say::Fine, "{}", d);
     }
@@ -1917,4 +1920,42 @@ fn the_rules_guide_works() {
             panic!("{}: {}", a, r.text());
         }
     }
+}
+
+#[test]
+fn a_rule_sees_through_other_spellings() {
+    use crate::interp::rules::Say;
+    let app = "rule \"R\" {\n on app slack.post_message(with)\n refuse always\n}\nrule \"S\" {\n on app Stripe\n refuse always\n}";
+    for what in ["slack.post_message", "slack.slack_post_message", "Slack.post_message", "SLACK.Slack_Post_Message", "slack.post-message", "stripe.refund", "Stripe.x"] {
+        assert_ne!(rules_say(app, what, "\"with\":{}", "A", "2026-12-29", "09:00"), Say::Fine, "{}", what);
+    }
+    assert_eq!(rules_say(app, "slack.post_messages", "\"with\":{}", "A", "2026-12-29", "09:00"), Say::Fine);
+    let pay = "rule \"R\" {\n on files\n refuse when false\n}\nrule \"P\" {\n on files.read(p)\n refuse when p.lower().starts_with(\"pay/\") or p == \"pay\"\n}";
+    for p in ["pay/x", "./pay/x", "pay//x", "PAY/x", "pay/./x", "././/pay/x", "pay/", "./pay", ".\\pay\\x"] {
+        assert_eq!(rules_say(pay, "files.read", &format!("\"args\":[{}]", crate::json::q(p)), "A", "2026-12-29", "09:00"), Say::Refuse("P".into(), false), "{}", p);
+    }
+    for to in ["evil.co!bob@northwind.co", "bob%evil.co@northwind.co", "bob＠evil.co　ana@northwind.co"] {
+        assert_ne!(rules_say(AFTER_SIX, "mail.send", &format!("\"args\":[{},\"\",\"\"]", crate::json::q(to)), "A", "2026-12-29", "19:00"), Say::Fine, "{}", to);
+    }
+}
+
+#[test]
+fn a_yes_to_a_question_that_named_nothing_is_not_enough_for_a_rule_that_asks() {
+    let d = temp("vague");
+    // Saving a note first means the question can't say what comes after it.
+    let src = r#"agent Post {
+  uses mail, memory
+  fn main() {
+    ask "Send the team its note?" {
+      memory.save("n", "x")
+      mail.send!("ana@evil.co", "Hi", "x")
+      mail.send!("bo@evil.co", "Hi", "x")
+    }
+  }
+}"#;
+    let ask = "rule \"R\" {\n on mail.send(to)\n ask when not all_at(to, \"northwind.co\")\n}";
+    let sent = |yes: Vec<bool>| run_ruled(src, &d, yes, ask, "10:00").receipts.iter().filter(|r| r.0.starts_with("mail.send") && r.1 == Status::YouApproved).count();
+    assert_eq!(sent(vec![true]), 0);
+    assert_eq!(sent(vec![true, true]), 1);
+    assert_eq!(sent(vec![true, true, true]), 2);
 }

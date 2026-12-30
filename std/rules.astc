@@ -3,7 +3,11 @@
 // Every address this goes to is at that domain: all_at("Ana <ana@northwind.co>", "northwind.co").
 // Anything it can't read as an address counts as somebody else's.
 fn all_at(to: Text, domain: Text) -> Bool {
-  let end = "@" + domain.replace("@", "").trim().lower()
+  all_at_any(to, [domain])
+}
+
+// The same for a few domains. Each address may be at any of them.
+fn all_at_any(to: Text, domains: List[Text]) -> Bool {
   var any = false
   for part in to.replace(";", ",").replace("\n", ",").split(",") {
     var one = part.trim().lower()
@@ -12,7 +16,14 @@ fn all_at(to: Text, domain: Text) -> Bool {
       if one.split("<").len() != 2 or one.split(">").len() != 2 or not one.ends_with(">") { return false }
       one = (one.split("<").last() else "").replace(">", "").trim()
     }
-    if one.split("@").len() != 2 or one.contains(" ") or not one.ends_with(end) { return false }
+    if one.split("@").len() != 2 or one.contains(" ") { return false }
+    // Old ways of writing "pass it on to somebody else", and letters that only look like the real ones.
+    for odd in ["!", "%", "\"", "(", ")", "[", "]", ":", "\\", "＠", "　", "\t"] { if one.contains(odd) { return false } }
+    var ours = false
+    for d in domains {
+      if one.ends_with("@" + d.replace("@", "").trim().lower()) and not d.trim().is_empty() { ours = true }
+    }
+    if not ours { return false }
     any = true
   }
   any
