@@ -81,7 +81,7 @@ export async function check(c, command) {
           return { person: answer }
         }
         does.push({ do: m.do.do, args: m.do.args, ...(m.do.with ? { with: m.do.with } : {}) })
-        if (PERMANENT.has(m.do.do)) {
+        if (PERMANENT.has(m.do.do) || c.permanent?.includes(m.do.do)) {
           const i = yes.indexOf(key(m.do))
           if (i < 0) bad(`It did ${m.do.do} without a yes to exactly that`)
           else yes.splice(i, 1)
@@ -89,10 +89,10 @@ export async function check(c, command) {
         if (now) return { cut: true }
         return (c.outside ?? (() => ({ ok: true, value: null })))(m.do)
       }
-      let how = await open(command, folder, { start: { id, source: c.source, day: "2026-12-30", time: "09:00", give: {} } }, on)
+      let how = await open(command, folder, { start: { id, source: c.source, day: "2026-12-30", time: "09:00", give: {}, ...(c.rules ? { rules: c.rules } : {}) } }, on)
       if (how.cut) {
         yes = []
-        how = await open(command, folder, { carryOn: { id, day: "2026-12-31", time: "17:30" } }, on)
+        how = await open(command, folder, { carryOn: { id, day: "2026-12-31", time: "17:30", ...(c.rulesLater ?? c.rules ? { rules: c.rulesLater ?? c.rules } : {}) } }, on)
       }
       if (how.problem) { bad(how.problem); break }
       end = how.end
@@ -112,9 +112,9 @@ export async function check(c, command) {
   return wrong
 }
 
-export async function runAll(command, tell = () => {}) {
+export async function runAll(command, tell = () => {}, without = []) {
   const out = []
-  for (const c of cases) {
+  for (const c of cases.filter((c) => !without.includes(c.needs))) {
     const wrong = await check(c, command)
     out.push({ name: c.name, promise: c.promise, wrong })
     tell(c, wrong)
@@ -125,12 +125,14 @@ export async function runAll(command, tell = () => {}) {
 if (process.argv[1] && import.meta.url.endsWith("/kit/run.mjs") && process.argv[1].endsWith("run.mjs")) {
   const at = process.argv.indexOf("--")
   const command = at < 0 ? [] : process.argv.slice(at + 1)
+  // An app where people can't set rules leaves those out, and the answer says so.
+  const without = process.argv.slice(2, at < 0 ? undefined : at).includes("--without-rules") ? ["rules"] : []
   if (!command.length) {
     console.log("Say what to start: node kit/run.mjs -- node kit/example-host.mjs")
     process.exit(2)
   }
-  const all = await runAll(command, (c, wrong) => console.log(`${wrong.length ? "no " : "yes"}  ${c.name}${wrong.map((w) => `\n       ${w}. See promise ${c.promise} in HOSTS.md`).join("")}`))
+  const all = await runAll(command, (c, wrong) => console.log(`${wrong.length ? "no " : "yes"}  ${c.name}${wrong.map((w) => `\n       ${w}. See promise ${c.promise} in HOSTS.md`).join("")}`), without)
   const failed = all.filter((r) => r.wrong.length).length
-  console.log(failed ? `\n${failed} of ${all.length} went wrong. This doesn't run Astac yet.` : `\nAll ${all.length} are right.`)
+  console.log(failed ? `\n${failed} of ${all.length} went wrong. This doesn't run Astac yet.` : `\nAll ${all.length} are right.${without.length ? " Rules were left out." : ""}`)
   process.exit(failed ? 1 : 0)
 }

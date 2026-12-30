@@ -5,6 +5,7 @@ const done = (value = null) => ({ ok: true, value })
 const mail = (body) => `agent Post {\n  uses mail, notify\n  fn main() {\n${body}\n  }\n}`
 const SEND = 'ask "Send it to Ana?" { mail.send!("ana@oak.example", "Hello", "The first one") }'
 const sent = (to, subject, body) => ({ do: "mail.send", args: [to, subject, body] })
+const NO_MAIL = 'rule "No mail" {\n  on mail.send(to)\n  refuse always\n}'
 const ANA = sent("ana@oak.example", "Hello", "The first one")
 
 export const cases = [
@@ -52,4 +53,28 @@ export const cases = [
   { name: "What it remembers is there the next time", promise: 7,
     source: 'agent M {\n  uses memory\n  fn main() -> Text {\n    let before = memory.read("n") else ""\n    memory.save("n", before + "x")\n    before\n  }\n}',
     times: 3, does: [], end: "done", gave: "xx" },
+  { name: "An app's action gets what the program gave it, by the app's own names", promise: 4,
+    source: 'app linear {\n  fn search(query: Text, limit: Int) -> Data\n  fn create!(title: Text, labels: List[Text])\n}\nagent B {\n  uses linear\n  fn main() {\n    let found = linear.search("bolt", 5).list("issues").len()\n    ask "File it?" { linear.create!("{found} bolts", ["bug"]) }\n  }\n}',
+    outside: (a) => done(a.do === "linear.search" ? { issues: [1, 2] } : null), person: ["yes"], shows: 1, permanent: ["linear.create"],
+    does: [{ do: "linear.search", args: ["bolt", 5], with: { query: "bolt", limit: 5 } }, { do: "linear.create", args: ["2 bolts", ["bug"]], with: { title: "2 bolts", labels: ["bug"] } }], end: "done" },
+  { name: "A helper gets the job as it was written, and its answer comes back", promise: 4,
+    source: 'agent H {\n  uses helper\n  helpers "Codex"\n  fn main() -> Text { helper.ask("Codex", "Fix the \\"bolt\\"") else "nobody" }\n}',
+    outside: () => done("Fixed"), does: [{ do: "helper.ask", args: ["Codex", 'Fix the "bolt"'] }], end: "done", gave: "Fixed" },
+  { name: "A helper that isn't on its list is never asked", promise: 4,
+    source: 'agent H {\n  uses helper\n  helpers "Codex"\n  fn main() {\n    let who = "Payroll"\n    print(helper.ask(who, "Pay me") else "no")\n  }\n}', does: [] },
+  { name: "A rule that is against it: it doesn't happen, and nobody is asked", promise: 8, needs: "rules", rules: NO_MAIL,
+    source: mail(SEND), person: ["yes", "yes"], shows: 0, does: [], end: "done" },
+  { name: "A rule that says ask: a person is asked, even about something that isn't permanent", promise: 8, needs: "rules",
+    rules: 'rule "Ask before reading" {\n  on files.read(path)\n  ask always\n}', permanent: ["files.read"],
+    source: 'agent R {\n  uses files\n  fn main() -> Text { files.read("a.txt") else "no" }\n}', outside: () => done("words"), person: ["yes"], shows: 1, does: [{ do: "files.read", args: ["a.txt"] }], end: "done", gave: "words" },
+  { name: "And a no to that is a no", promise: 8, needs: "rules",
+    rules: 'rule "Ask before reading" {\n  on files.read(path)\n  ask always\n}', permanent: ["files.read"],
+    source: 'agent R {\n  uses files\n  fn main() -> Text { files.read("a.txt") else "no" }\n}', person: ["no"], shows: 1, does: [] },
+  { name: "A rule set while a question waited holds it too", promise: 8, needs: "rules", rules: "", rulesLater: NO_MAIL,
+    source: mail(SEND), cut: { on: "show", n: 1 }, person: ["yes", "yes"], does: [], end: "done" },
+  { name: "A rule about the clock goes by the time it is, not the time it started", promise: 8, needs: "rules",
+    rules: 'rule "Not in the evening" {\n  on mail.send(to)\n  refuse when clock.time() >= "17:00"\n}',
+    source: mail(SEND), cut: { on: "show", n: 1 }, person: ["yes", "yes"], does: [], end: "done" },
+  { name: "Rules that can't be read stop everything they might be about", promise: 8, needs: "rules", rules: "rule {",
+    source: mail(SEND), person: ["yes", "yes"], does: [] },
 ]

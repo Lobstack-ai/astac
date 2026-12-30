@@ -2,3 +2,6 @@
 examples/northwind/payments.txt
 examples/northwind/mail/sent/
 examples/northwind/drafts/
+editors/vscode/astac.wasm
+editors/vscode/LICENSE
+*.vsix

@@ -13,14 +13,22 @@ mkdirSync(folder, { recursive: true })
 // Astac itself: one call, JSON in, JSON out.
 const wasm = new WebAssembly.Module(readFileSync(process.env.ASTAC_WASM ?? new URL("../target/wasm32-unknown-unknown/release/astacweb.wasm", import.meta.url)))
 const x = new WebAssembly.Instance(wasm, {}).exports
-function step(run, journal) {
-  const text = new TextEncoder().encode(`step\x01${JSON.stringify({ ...run, journal })}`)
+function call(mode, what) {
+  const text = new TextEncoder().encode(`${mode}\x01${JSON.stringify(what)}`)
   const at = x.lob_alloc(text.length)
   new Uint8Array(x.memory.buffer, at, text.length).set(text)
   const out = x.lob_call(at, text.length)
   const said = JSON.parse(new TextDecoder().decode(new Uint8Array(x.memory.buffer, out, x.lob_out_len())))
   x.lob_free(at, text.length)
   return said
+}
+
+// What the person's rules say about these, by the clock there is now. The strictest word wins. (Promise 8)
+function judge(now, who, acts) {
+  if (!now.rules || !acts.length) return { say: "fine" }
+  const r = call("rules", { source: now.rules, acts: acts.map((a) => ({ ...a, who, day: now.day, time: now.time })) })
+  if (!r.ok) return { say: "refuse", rule: "Your rules", why: "Your rules can't be read, so it wasn't done." }
+  return r.said.find((s) => s.say === "refuse") ?? r.said.find((s) => s.say === "ask") ?? { say: "fine" }
 }
 
 // The person and the outside: one line out, one line back.
@@ -58,12 +66,12 @@ function read(id) {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
-async function go(id, run, journal) {
+async function go(id, run, journal, now) {
   const did = (e) => (journal.push(e), write(id, { did: e }))
   // What a yes was given for and hasn't happened yet. Lost with a restart, so whatever is left is shown again. (Promise 2)
   let yes = []
   for (;;) {
-    const at = step(run, journal)
+    const at = call("step", { ...run, journal })
     if (!at.ok) return say({ end: { state: "refused", problem: at.problems?.[0]?.msg ?? at.error } })
     if (at.state === "done" || at.state === "stopped") {
       if (at.files) writeFileSync(notes, JSON.stringify(at.files))
@@ -72,13 +80,24 @@ async function go(id, run, journal) {
     if (at.state === "ask") {
       // The person sees the question and exactly what a yes does. Only a yes is a yes. (Promises 1 to 3)
       const acts = at.acts.map((a) => a.act)
+      // Nobody is asked about what a rule is against.
+      const against = judge(now, at.agent, acts)
+      if (against.say === "refuse") {
+        did({ ask: at.ask, yes: false, rule: against.rule })
+        continue
+      }
       const { person } = await ask({ show: { ask: at.ask, acts, all: at.all, stops: at.stops } })
       if (person === "yes") yes = acts
       did({ ask: at.ask, yes: person === "yes" })
       continue
     }
     const act = at.want
-    if (at.permanent) {
+    const rule = judge(now, at.agent, [act])
+    if (rule.say === "refuse") {
+      did({ ...act, ok: false, error: rule.why, rule: rule.rule })
+      continue
+    }
+    if (at.permanent || rule.say === "ask") {
       const i = yes.findIndex((a) => same(a, act))
       if (i >= 0) yes.splice(i, 1)
       else {
@@ -98,13 +117,13 @@ async function go(id, run, journal) {
 
 const first = await hear()
 if (first.start) {
-  const { id, source, day, time, give } = first.start
+  const { id, source, day, time, give, rules } = first.start
   // The day and time a run started stay its own, however long it takes. (Promise 5)
   const run = { source, day, time, give, files: kept() }
   write(id, { start: run }, true)
-  await go(id, run, [])
+  await go(id, run, [], { day, time, rules })
 } else {
   const { start, journal } = read(first.carryOn.id)
-  await go(first.carryOn.id, start, journal)
+  await go(first.carryOn.id, start, journal, first.carryOn)
 }
 process.exit(0)

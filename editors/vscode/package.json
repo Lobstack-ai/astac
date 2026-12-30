@@ -1,0 +1,21 @@
+{
+  "name": "astac",
+  "displayName": "Astac",
+  "description": "Checks, lays out and explains programs written in Astac as you write them",
+  "version": "0.9.0",
+  "publisher": "lobstack",
+  "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "https://github.com/Lobstack-ai/astac", "directory": "editors/vscode" },
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Programming Languages", "Linters", "Formatters"],
+  "main": "./extension.js",
+  "browser": "./extension.js",
+  "activationEvents": [],
+  "files": ["extension.js", "astac.wasm", "language-configuration.json", "syntaxes", "README.md", "LICENSE"],
+  "contributes": {
+    "languages": [{ "id": "astac", "aliases": ["Astac"], "extensions": [".astc"], "configuration": "./language-configuration.json" }],
+    "grammars": [{ "language": "astac", "scopeName": "source.astac", "path": "./syntaxes/astac.tmLanguage.json" }],
+    "commands": [{ "command": "astac.explain", "title": "Astac: Say What This Agent Can Do" }],
+    "configurationDefaults": { "[astac]": { "editor.tabSize": 2, "editor.insertSpaces": true, "editor.formatOnSave": true } }
+  }
+}

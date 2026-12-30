@@ -27,10 +27,17 @@ const broken = [
   ["tries again what may have happened", "if (open) journal.push", "if (false) journal.push"],
   ["says that what may have happened did", '{ ...open, ok: false, error: "It isn\'t known whether this went through. It wasn\'t done again." }', "{ ...open, ok: true, value: null }"],
   ["writes it down only afterwards", "write(id, { starting: act }, true)", ""],
-  ["uses today's date when it carries on", "await go(first.carryOn.id, start, journal)", "await go(first.carryOn.id, { ...start, day: first.carryOn.day, time: first.carryOn.time }, journal)"],
+  ["uses today's date when it carries on", "await go(first.carryOn.id, start, journal, first.carryOn)", "await go(first.carryOn.id, { ...start, day: first.carryOn.day, time: first.carryOn.time }, journal, first.carryOn)"],
   ["forgets what agents remember", "if (at.files) writeFileSync(notes, JSON.stringify(at.files))", ""],
   ["runs what Astac refused", 'if (!at.ok) return say({ end: { state: "refused"', 'if (!at.ok) return say({ end: { state: "done"'],
   ["keeps no receipts", "receipts: at.receipts", "receipts: []"],
+  ["loses what an app's action was given", "await ask({ do: act })", "await ask({ do: { do: act.do, args: act.args } })"],
+  ["asks a person about what a rule is against", 'if (against.say === "refuse") {', "if (false) {"],
+  ["doesn't look at the rules", "if (!now.rules || !acts.length)", "if (true)"],
+  ["does it when a rule says to ask", 'if (at.permanent || rule.say === "ask") {', "if (at.permanent) {"],
+  ["goes by the rules there were when it started", "await go(first.carryOn.id, start, journal, first.carryOn)", "await go(first.carryOn.id, start, journal, { day: first.carryOn.day, time: first.carryOn.time })"],
+  ["goes by the clock when it started", "await go(first.carryOn.id, start, journal, first.carryOn)", "await go(first.carryOn.id, start, journal, { ...first.carryOn, day: start.day, time: start.time })"],
+  ["carries on when it can't read the rules", 'if (!r.ok) return { say: "refuse", rule: "Your rules", why: "Your rules can\'t be read, so it wasn\'t done." }', 'if (!r.ok) return { say: "fine" }'],
   ["stops half way", 'if (at.state === "ask") {', 'if (at.state === "ask") {\n      process.exit(1)'],
 ]
 
