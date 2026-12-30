@@ -6,7 +6,7 @@ Astac is a small language for writing agents. Files end in `.astc`. Statements e
 1. An agent can only touch what its `uses` line lists. Easy to forget: `clock` for today's date, `notify` to tell the person something, `model` for `model.answer` and `write_agent`. With `web`, it also needs a `sites` line that names each website.
 2. An action that can't be undone ends in `!`, and you write the `!` when you call it: `mail.send!(…)`.
 3. A `!` action only works inside `ask "question" { … }`, where a person says yes or no. Each `ask` should say exactly what will happen.
-4. Only `!` actions need an `ask`. Anything else just happens, like `files.save` for a new file, `notify.tell` or `calendar.add`. An `ask` nobody answers is a no, so one you don't need means the work isn't done.
+4. Only `!` actions need an `ask`. Anything else just happens, like `files.save` for a new file, `notify.tell` or `calendar.add`. An `ask` nobody answers is a no, so one you don't need means the work isn't done. The person can also set rules for every agent. An `ask` their rule is against is a no without asking, and anything else it's against doesn't work out.
 5. "Save" and "make" a file mean `files.save`. Use `files.write!` only to change or replace a file that's already there.
 6. Every agent needs a `fn main()`. Every program needs tests.
 
@@ -98,7 +98,7 @@ fn say(s: State) -> Text {
 - `model`: `answer(question, about)` gives Text
 - `memory`: `save(name, text) read(name) names() forget(name)`, kept between runs
 - `notify`: `tell(text)` lets the person know something without waiting
-- `clock`: `today()` gives `"2026-12-31"`, `time()` gives `"09:41"`
+- `clock`: `today()` gives `"2026-12-31"`, `time()` gives `"09:41"`, `weekday()` gives `"Monday"`
 - Connected apps, like Slack, GitHub, Stripe, Notion and Linear: declare the actions you use at the top of the file, then put the app on the `uses` line.
 ```astac
 app slack {

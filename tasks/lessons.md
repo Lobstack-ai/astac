@@ -11,3 +11,7 @@
 - **One door to the disk.** Only `files` checked for links, so `mail` walked past it. Now every read and write goes through the same check.
 - **Have someone else attack it.** The author's own tests passed while 14 holes were open.
 - **Brandon, Dec 26: files end in `.astc`, not `.astac`.** The language is still Astac. `.astac/` is only the hidden folder where agents and notes are kept.
+- **A rule is about a thing, not a spelling.** `./pay/x` and `Slack.slack_post_message` walked past rules written for `pay/x` and `slack.post_message`. Tidy a name once, in the one place that judges it.
+- **Judge again after every wait.** A yes can come hours after the question. Check the clock and the rules after it, not only before.
+- **What a test says must match the real thing.** A missing folder was a miss in tests and an empty list in the app, so an agent's own test passed and the agent was wrong.
+- **Try it where it will really run.** Builder's programs were right first time. Running them for real is what showed that a question with nobody there was quietly answered no.

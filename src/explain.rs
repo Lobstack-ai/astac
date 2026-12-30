@@ -359,7 +359,7 @@ impl Powers {
                 Some(l) => format!("pay people, up to {} per run", money(l)),
                 None => "pay people, with no limit".into(),
             },
-            "model" => format!("ask an AI model, up to {} times per run", self.model),
+            "model" => format!("ask an AI model, {} per run", if self.model == 1 { "once".into() } else { format!("up to {} times", self.model) }),
             u => match self.reads.iter().find(|r| r.0 == u) {
                 Some((app, ops)) if ops.is_empty() => format!("use {}", app_name(app)),
                 Some((app, ops)) => reads_words(app, &ops.iter().collect::<Vec<_>>()),

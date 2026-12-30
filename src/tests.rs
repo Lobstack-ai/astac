@@ -1701,3 +1701,291 @@ fn a_filter_hides_nothing() {
     let bare = errors(&agent("for f in [\"a\"] { files.delete!(f) }"));
     assert!(bare.contains("ask"), "{}", bare);
 }
+
+// ---- Rules for a workspace (0.7) ----
+
+const AFTER_SIX: &str = r#"
+rule "No email outside the company after 6 pm" {
+  on mail.send!(to)
+  refuse when not all_at(to, "northwind.co") and clock.time() >= "18:00"
+}
+"#;
+
+fn rules_say(rules: &str, what: &str, args: &str, who: &str, day: &str, time: &str) -> crate::interp::rules::Say {
+    let u = crate::interp::rules::load(rules).unwrap_or_else(|r| panic!("{}", r.text()));
+    let j = crate::json::Json::parse(&format!("{{\"do\":{},{}}}", crate::json::q(what), args)).unwrap();
+    let (act, app) = crate::interp::rules::act_of(&j).expect("fits");
+    crate::interp::rules::judge(&u, &act, app, who, day, time)
+}
+
+fn no_rules(src: &str) -> String {
+    match crate::interp::rules::load(src) {
+        Ok(_) => panic!("these should be refused:\n{}", src),
+        Err(r) => r.text(),
+    }
+}
+
+/// Runs a program under rules, at a time.
+fn run_ruled(src: &str, folder: &PathBuf, answers: Vec<bool>, rules: &str, time: &str) -> Ran {
+    let l = load("test.astc", src).unwrap_or_else(|e| panic!("{}", e));
+    let mut rt = Runtime::new(&l.prog, pick_agent(&l.prog, None).unwrap(), Approver::Answers(answers), folder.clone());
+    rt.echo = false;
+    rt.rules = Some(std::rc::Rc::new(crate::interp::rules::load(rules).unwrap_or_else(|r| panic!("{}", r.text()))));
+    rt.fixed_clock("2026-12-20", time);
+    let r = rt.run_main();
+    Ran { out: rt.out.clone(), receipts: rt.receipts.iter().map(|r| (format!("{} {}", r.action, r.detail), r.status.clone())).collect(), err: r.err().map(|d| d.msg) }
+}
+
+#[test]
+fn a_rule_refuses_by_time_and_address() {
+    use crate::interp::rules::Say;
+    let say = |to: &str, time: &str| rules_say(AFTER_SIX, "mail.send", &format!("\"args\":[{},\"Hi\",\"x\"]", crate::json::q(to)), "Chaser", "2026-12-29", time);
+    let no = Say::Refuse("No email outside the company after 6 pm".into(), false);
+    assert_eq!(say("ana@oak.com", "17:59"), Say::Fine);
+    assert_eq!(say("ana@oak.com", "18:00"), no);
+    assert_eq!(say("Dana <Dana@Northwind.co>", "23:00"), Say::Fine);
+    assert_eq!(say("dana@northwind.co; bo@northwind.co", "23:00"), Say::Fine);
+    // Ways of looking like the company without being it.
+    for to in ["ana@oak.com, dana@northwind.co", "dana@northwind.co\nana@oak.com", "dana@northwind.co <ana@oak.com>", "ana@notnorthwind.co", "ana@northwind.co.oak.com", "ana@oak.com@northwind.co",
+        "ana@oak.com dana@northwind.co", "<dana@northwind.co> <ana@oak.com>", "dana@northwind.co> <ana@oak.com", "", "ana@evil.northwind.co"] {
+        assert_eq!(say(to, "23:00"), no, "{:?}", to);
+    }
+}
+
+#[test]
+fn rules_about_who_how_much_and_apps() {
+    use crate::interp::rules::Say;
+    let rules = r#"
+rule "Only Ledger pays" {
+  on pay
+  refuse when who != "Ledger"
+}
+rule "Big payments" {
+  on pay.send(to, amount)
+  ask always
+  refuse when amount > $500
+}
+rule "Not in general" {
+  on app slack.post_message(with)
+  refuse when (with.text("channel_id") else "") == "C1"
+}
+rule "Nobody touches Stripe" {
+  on app stripe
+  refuse always
+}
+rule "Quiet weekends" {
+  on notify.tell
+  refuse when ["Saturday", "Sunday"].contains(clock.weekday())
+}
+"#;
+    let pay = |who: &str, amount: &str| rules_say(rules, "pay.send", &format!("\"args\":[\"Fly.io\",{:?},\"x\"]", amount), who, "2026-12-29", "09:00");
+    assert_eq!(pay("Other", "$1.00"), Say::Refuse("Only Ledger pays".into(), false));
+    assert_eq!(pay("Ledger", "$500.00"), Say::Ask("Big payments".into()));
+    assert_eq!(pay("Ledger", "$1,500.00"), Say::Refuse("Big payments".into(), false));
+    let post = |with: &str| rules_say(rules, "slack.post_message", &format!("\"with\":{}", with), "A", "2026-12-29", "09:00");
+    assert_eq!(post(r#"{"channel_id":"C1","text":"x"}"#), Say::Refuse("Not in general".into(), false));
+    assert_eq!(post(r#"{"channel_id":"C2"}"#), Say::Fine);
+    assert_eq!(rules_say(rules, "stripe.anything_at_all", "\"with\":{}", "A", "2026-12-29", "09:00"), Say::Refuse("Nobody touches Stripe".into(), false));
+    let tell = |day: &str| rules_say(rules, "notify.tell", "\"args\":[\"x\"]", "A", day, "09:00");
+    assert_eq!(tell("2026-12-26"), Say::Refuse("Quiet weekends".into(), false));
+    assert_eq!(tell("2026-12-28"), Say::Fine);
+}
+
+#[test]
+fn a_rule_that_cannot_be_worked_out_refuses() {
+    // The command has a deep stack too.
+    std::thread::Builder::new().stack_size(512 << 20).spawn(broken_rules).unwrap().join().unwrap();
+}
+
+fn broken_rules() {
+    use crate::interp::rules::Say;
+    for (line, extra) in [
+        ("refuse when (with.text(\"nope\")) == \"x\"", ""),
+        ("refuse when spin()", "fn spin() -> Bool {\n while true { }\n false\n}"),
+        ("refuse when deep(1) == 0", "fn deep(n: Int) -> Int { deep(n + 1) }"),
+        ("refuse when 1 / zero() == 1", "fn zero() -> Int { 0 }"),
+    ] {
+        let rules = format!("rule \"R\" {{\n on app slack.post(with)\n {}\n}}\n{}", line, extra);
+        assert_eq!(rules_say(&rules, "slack.post", "\"with\":{\"a\":1}", "A", "2026-12-29", "09:00"), Say::Refuse("R".into(), true), "{}", line);
+    }
+}
+
+#[test]
+fn rules_that_are_not_rules_are_refused() {
+    let one = |body: &str| no_rules(&format!("rule \"R\" {{\n{}\n}}", body));
+    for (src, want) in [
+        (one("on mail.send(to)\nallow when to == \"x\""), "It can't allow anything"),
+        (one("on mail.sned(to)\nrefuse always"), "mail has no action called sned"),
+        (one("on mial\nrefuse always"), "can't be about mial"),
+        (one("on memory.save\nrefuse always"), "can't be about memory"),
+        (one("on workshop\nrefuse always"), "can't be about workshop"),
+        (one("on mail.send(to)\nrefuse when to"), "Bool"),
+        (one("on mail.send(who)\nrefuse always"), "who is the agent"),
+        (one("on mail.send(a, b, c, d)\nrefuse always"), "takes only to, subject, body"),
+        (one("on mail.send(a, a)\nrefuse always"), "two things called a"),
+        (one("on mail"), "doesn't say what to do"),
+        (one("refuse always"), "starts with what it's about"),
+        (one("on mail\nrefuse to"), "when or always"),
+        (one("on mail\nrefuse when files.exists(\"x\")"), "files"),
+        (no_rules("rule \"R\" {\non mail\nrefuse always\n}\nrule \"r\" {\non pay\nrefuse always\n}"), "already a rule called"),
+        (no_rules("fn x() -> Int { 1 }"), "There are no rules"),
+        (no_rules("rule \"R\" {\non mail\nrefuse always\n}\nagent A {\n uses clock\n fn main() { }\n}"), "An agent doesn't go with the rules"),
+        (no_rules("rule \"R\" {\non mail\nrefuse when read()\n}\nfn read() -> Bool uses mail { mail.inbox().is_empty() }"), "mail"),
+        (errors("rule \"R\" {\n on mail\n refuse always\n}\nagent A {\n uses clock\n fn main() { }\n}"), "Rules are for a whole workspace"),
+    ] {
+        assert!(src.contains(want), "expected {:?} in:\n{}", want, src);
+    }
+}
+
+const TWO_MAILS: &str = r#"agent Post {
+  uses mail, files, notify
+  fn main() -> Text {
+    var s = ""
+    for to in ["ana@oak.com", "dana@northwind.co"] {
+      ask "Write to {to}?" { mail.send!(to, "Hi", "x")
+        s += "sent " } else { s += "left " }
+    }
+    let f = files.read("a.txt") else "nothing"
+    print(s + f)
+    s
+  }
+}"#;
+
+#[test]
+fn an_agent_is_held_to_the_rules_and_nobody_is_asked_for_nothing() {
+    let d = temp("ruled");
+    std::fs::write(d.join("a.txt"), "words").unwrap();
+    // Only one yes is there, and it goes to the one that may be sent.
+    let r = run_ruled(TWO_MAILS, &d, vec![true], AFTER_SIX, "19:00");
+    assert_eq!(r.err, None);
+    assert_eq!(r.out.last().unwrap(), "left sent words");
+    assert_eq!(r.receipts.iter().filter(|x| x.1 == Status::Blocked).count(), 1);
+    assert!(r.receipts.iter().any(|x| x.0.contains("rule: No email outside")));
+    assert!(!r.receipts.iter().any(|x| x.1 == Status::Declined));
+    assert_eq!(run_ruled(TWO_MAILS, &d, vec![true, true], AFTER_SIX, "10:00").out.last().unwrap(), "sent sent words");
+
+    let quiet = "rule \"Hands off\" {\n on files.read(path)\n refuse when path.ends_with(\".txt\")\n}";
+    assert_eq!(run_ruled(TWO_MAILS, &d, vec![true, true], quiet, "10:00").out.last().unwrap(), "sent sent nothing");
+    // What needs no yes otherwise now needs one.
+    let ask = quiet.replace("refuse", "ask");
+    assert_eq!(run_ruled(TWO_MAILS, &d, vec![true, true, true], &ask, "10:00").out.last().unwrap(), "sent sent words");
+    let r = run_ruled(TWO_MAILS, &d, vec![true, true, false], &ask, "10:00");
+    assert_eq!(r.out.last().unwrap(), "sent sent nothing");
+    assert_eq!(r.receipts.last().unwrap().1, Status::Declined);
+}
+
+#[test]
+fn a_rule_never_lets_an_agent_do_more() {
+    let d = temp("ruled-more");
+    std::fs::write(d.join("a.txt"), "words").unwrap();
+    // Whatever the rules say, everything done under them is something done without them.
+    let conds = ["always", "when true", "when false", "when who == \"Post\"", "when clock.time() > \"12:00\""];
+    let free = |yes: bool| run(TWO_MAILS, &d, vec![yes; 6]).receipts.into_iter().filter(|r| matches!(r.1, Status::Allowed | Status::YouApproved)).collect::<Vec<_>>();
+    for on in ["mail", "mail.send(to)", "files", "files.read(p)", "pay", "app slack"] {
+        for word in ["refuse", "ask"] {
+            for c in conds {
+                for yes in [true, false] {
+                    let rules = format!("rule \"R\" {{\n on {}\n {} {}\n}}", on, word, c);
+                    for x in run_ruled(TWO_MAILS, &d, vec![yes; 6], &rules, "13:00").receipts.iter().filter(|r| matches!(r.1, Status::Allowed | Status::YouApproved)) {
+                        assert!(free(yes).contains(x), "{} let it do {:?}", rules, x);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn weekdays() {
+    let day = |d: &str| rules_say(&format!("rule \"R\" {{\n on pay\n refuse when clock.weekday() == \"{}\"\n}}", d.split(' ').nth(1).unwrap()), "pay.send", "\"args\":[\"a\",\"$1.00\",\"\"]", "A", d.split(' ').next().unwrap(), "09:00");
+    use crate::interp::rules::Say;
+    let two = |to: &str| rules_say("rule \"R\" {\n on mail.send(to)\n refuse when not all_at_any(to, [\"a.co\", \"b.co\", \"\"])\n}", "mail.send", &format!("\"args\":[{:?},\"\",\"\"]", to), "A", "2026-12-29", "09:00") == Say::Fine;
+    assert!(two("x@a.co, Y <y@B.co>") && !two("x@a.co, y@c.co") && !two("x@"));
+    for d in ["2026-12-29 Tuesday", "2024-02-29 Thursday", "2000-01-01 Saturday", "2027-03-01 Monday", "2100-12-31 Friday"] {
+        assert_ne!(day(d), crate::interp::rules::Say::Fine, "{}", d);
+    }
+}
+
+#[test]
+fn the_rules_guide_works() {
+    let g = crate::program::RULES_GUIDE;
+    let code = g.split("```astac\n").nth(1).unwrap().split("```").next().unwrap();
+    let u = crate::interp::rules::load(code).unwrap_or_else(|r| panic!("{}", r.text()));
+    assert_eq!(u.prog.rules.len(), 5);
+    // Every action it lists is one a rule can be about, with what it says it takes.
+    let list = g.lines().find(|l| l.starts_with("- What a rule can be about")).unwrap().split('`').nth(1).unwrap().replace(", ", ",");
+    assert_eq!(list.split(' ').count(), 19);
+    for a in list.split(' ') {
+        if let Err(r) = crate::interp::rules::load(&format!("rule \"R\" {{\n on {}\n refuse always\n}}", a)) {
+            panic!("{}: {}", a, r.text());
+        }
+    }
+}
+
+#[test]
+fn a_rule_sees_through_other_spellings() {
+    use crate::interp::rules::Say;
+    let app = "rule \"R\" {\n on app slack.post_message(with)\n refuse always\n}\nrule \"S\" {\n on app Stripe\n refuse always\n}";
+    for what in ["slack.post_message", "slack.slack_post_message", "Slack.post_message", "SLACK.Slack_Post_Message", "slack.post-message", "stripe.refund", "Stripe.x"] {
+        assert_ne!(rules_say(app, what, "\"with\":{}", "A", "2026-12-29", "09:00"), Say::Fine, "{}", what);
+    }
+    assert_eq!(rules_say(app, "slack.post_messages", "\"with\":{}", "A", "2026-12-29", "09:00"), Say::Fine);
+    let pay = "rule \"R\" {\n on files\n refuse when false\n}\nrule \"P\" {\n on files.read(p)\n refuse when p.lower().starts_with(\"pay/\") or p == \"pay\"\n}";
+    for p in ["pay/x", "./pay/x", "pay//x", "PAY/x", "pay/./x", "././/pay/x", "pay/", "./pay", ".\\pay\\x"] {
+        assert_eq!(rules_say(pay, "files.read", &format!("\"args\":[{}]", crate::json::q(p)), "A", "2026-12-29", "09:00"), Say::Refuse("P".into(), false), "{}", p);
+    }
+    for to in ["evil.co!bob@northwind.co", "bob%evil.co@northwind.co", "bob＠evil.co　ana@northwind.co"] {
+        assert_ne!(rules_say(AFTER_SIX, "mail.send", &format!("\"args\":[{},\"\",\"\"]", crate::json::q(to)), "A", "2026-12-29", "19:00"), Say::Fine, "{}", to);
+    }
+}
+
+#[test]
+fn a_yes_to_a_question_that_named_nothing_is_not_enough_for_a_rule_that_asks() {
+    let d = temp("vague");
+    // Saving a note first means the question can't say what comes after it.
+    let src = r#"agent Post {
+  uses mail, memory
+  fn main() {
+    ask "Send the team its note?" {
+      memory.save("n", "x")
+      mail.send!("ana@evil.co", "Hi", "x")
+      mail.send!("bo@evil.co", "Hi", "x")
+    }
+  }
+}"#;
+    let ask = "rule \"R\" {\n on mail.send(to)\n ask when not all_at(to, \"northwind.co\")\n}";
+    let sent = |yes: Vec<bool>| run_ruled(src, &d, yes, ask, "10:00").receipts.iter().filter(|r| r.0.starts_with("mail.send") && r.1 == Status::YouApproved).count();
+    assert_eq!(sent(vec![true]), 0);
+    assert_eq!(sent(vec![true, true]), 1);
+    assert_eq!(sent(vec![true, true, true]), 2);
+}
+
+#[test]
+fn a_rule_is_read_back_in_plain_words_from_its_code() {
+    let words = |on: &str, line: &str| {
+        let u = crate::interp::rules::load(&format!("rule \"R\" {{\n on {}\n refuse when {}\n}}\nfn late() -> Bool uses clock {{ clock.time() > \"18:00\" }}", on, line)).unwrap_or_else(|r| panic!("{}", r.text()));
+        let j = crate::json::Json::parse(&crate::interp::rules::json(&u)).unwrap();
+        j.list()[0].get("lines").list()[0].get("words").str().map(|s| s.to_string())
+    };
+    for (on, line, want) in [
+        ("mail.send(to)", "not all_at(to, \"northwind.co\") and clock.time() >= \"18:00\"", "anyone it’s going to isn’t at northwind.co, and it’s 6:00 pm or later"),
+        ("mail.send(to)", "not all_at(to, \"a.co\") and (clock.time() >= \"18:00\" or clock.time() < \"08:00\")", "anyone it’s going to isn’t at a.co, and either it’s 6:00 pm or later, or it’s before 8:00 am"),
+        ("mail.send(to)", "not (all_at_any(to, [\"a.co\", \"b.co\"]) or who == \"Ledger\")", "anyone it’s going to isn’t at a.co or b.co, and the agent isn’t Ledger"),
+        ("mail.send(to)", "to.lower().contains(\"@competitor.com\")", "who it’s going to has “@competitor.com” in it"),
+        ("mail.send(to, subject)", "subject.contains(\"Draft\")", "the subject has “Draft” in it, with exactly these capitals"),
+        ("pay.send(to, amount)", "$500 < amount", "the amount is more than $500"),
+        ("pay.send(to, amount)", "not amount > $12.50", "the amount is $12.50 or less"),
+        ("pay", "who != \"Ledger\" and who != \"Payroll\"", "the agent isn’t Ledger, and the agent isn’t Payroll"),
+        ("files.read(p)", "p.lower().starts_with(\"contracts/\")", "the file is in the folder “contracts”"),
+        ("notify", "[\"Saturday\", \"Sunday\"].contains(clock.weekday())", "it’s Saturday or Sunday"),
+        ("app slack.post_message(with)", "(with.text(\"channel_id\") else \"\") == \"C1\"", "its channel id is “C1”"),
+        ("calendar.invite(guest)", "guest.is_empty()", "who’s invited is empty"),
+        ("web.send(a)", "clock.time() == \"00:30\"", "it’s exactly 12:30 am"),
+    ] {
+        assert_eq!(words(on, line).as_deref(), Some(want), "{}", line);
+    }
+    // What can't be put exactly is left to the code.
+    for (on, line) in [("mail.send(to)", "late()"), ("mail.send(to, s, b)", "b.len() > 500"), ("mail.send(to)", "to.lower() == to"), ("app slack.post(with)", "(with.text(\"x\") else \"no\") == \"no\""), ("mail.send(to, s)", "all_at(s, \"a.co\")"), ("pay.send(to, n)", "n * 2 > $5")] {
+        assert_eq!(words(on, line), None, "{}", line);
+    }
+}

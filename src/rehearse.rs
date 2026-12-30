@@ -94,6 +94,12 @@ fn answer(rt: &mut Runtime, w: &live::Want) -> Json {
         live::Want::Ask => {
             let past = &mut rt.live.as_mut().expect("live").past;
             let before = past.told.iter_mut().find(|(j, used)| !*used && j.get("ask").str() == Some(&q));
+            // A rule said no, not the person, so it says nothing about what they want.
+            if let Some((j, _)) = before.as_ref().filter(|b| b.0.get("rule").str().is_some()) {
+                let j = j.clone();
+                before.unwrap().1 = true;
+                return j;
+            }
             // The same question about something else is a new one: "Send it?" was a no to that email, not to every email.
             let other = !acts.is_empty() && !past.declined.is_empty() && !acts.iter().any(|a| past.declined.contains(a));
             let yes = match before {
@@ -117,6 +123,8 @@ fn answer(rt: &mut Runtime, w: &live::Want) -> Json {
             let denied = found.is_some_and(|i| *past.told[i].0.get("denied") == Json::Bool(true));
             if denied {
                 past.refused.push(a.clone());
+            } else if found.is_some_and(|i| past.told[i].0.get("rule").str().is_some()) {
+                // Never happened, and it wasn't the person who said so.
             } else if permanent {
                 past.acts.push(a.clone());
             } else if matches!(a.what.as_str(), "notify.tell" | "files.save") {

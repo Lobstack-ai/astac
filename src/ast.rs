@@ -118,6 +118,35 @@ pub struct Program {
     pub fns: Vec<FnDecl>,
     pub agents: Vec<AgentDecl>,
     pub tests: Vec<TestDecl>,
+    pub rules: Vec<RuleDecl>,
+}
+
+/// `rule "…" { on mail.send(to)  refuse when … }`: only in a workspace's rules. See rules.rs.
+#[derive(Debug, Clone)]
+pub struct RuleDecl {
+    pub name: String,
+    pub name_span: Span,
+    /// About a connected app, not something LobstackOS provides.
+    pub app: bool,
+    pub cap: String,
+    /// One action, or all of them.
+    pub op: Option<String>,
+    /// What the rule calls the things the action takes.
+    pub with: Vec<(String, Span)>,
+    pub lines: Vec<RuleLine>,
+    pub on: Span,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct RuleLine {
+    /// `refuse`, or `ask`.
+    pub refuse: bool,
+    /// None is `always`.
+    pub when: Option<Expr>,
+    /// Where the condition's own words are.
+    pub words: (usize, usize),
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]
