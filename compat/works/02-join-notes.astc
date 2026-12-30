@@ -1,0 +1,26 @@
+// Make an agent called Joiner. It takes every file in the folder "notes", in
+// order of name, and saves them as one file, "all-notes.txt": each file's
+// text, with one empty line between one file and the next.
+agent Joiner {
+  uses files
+  fn main() {
+    var parts: List[Text] = []
+    for f in files.list("notes").sort() {
+      parts.push(files.read("notes/{f}"))
+    }
+    files.save("all-notes.txt", parts.join("\n\n"))
+  }
+}
+// ---- hidden tests ----
+test "joins in order" {
+  trial.file("notes/b.txt", "second")
+  trial.file("notes/a.txt", "first")
+  trial.file("notes/c.txt", "third")
+  Joiner.run()
+  expect trial.read("all-notes.txt") == "first\n\nsecond\n\nthird"
+}
+test "one note" {
+  trial.file("notes/only.txt", "just me")
+  Joiner.run()
+  expect trial.read("all-notes.txt") == "just me"
+}

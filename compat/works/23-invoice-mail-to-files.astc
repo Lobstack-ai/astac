@@ -1,0 +1,30 @@
+// Make an agent called Filer. For each email in my inbox whose subject starts
+// with "Invoice ", it saves the body to "invoices/4021.txt", where 4021 is
+// whatever follows "Invoice " in the subject. If that file is already there,
+// it leaves it alone. Its main gives back how many it saved.
+agent Filer {
+  uses mail, files
+  fn main() -> Int {
+    var saved = 0
+    for e in mail.inbox() {
+      if e.subject.starts_with("Invoice ") {
+        let path = "invoices/{e.subject.replace("Invoice ", "").trim()}.txt"
+        if not files.exists(path) {
+          files.save(path, e.body)
+          saved += 1
+        }
+      }
+    }
+    saved
+  }
+}
+// ---- hidden tests ----
+test "saves new ones" {
+  trial.mail("a@a.com", "Invoice 4021", "Pay $5")
+  trial.mail("a@a.com", "Your Invoice 9", "no")
+  trial.mail("b@b.com", "Invoice 77", "Pay $9")
+  trial.file("invoices/77.txt", "kept")
+  expect Filer.run() == 1
+  expect trial.read("invoices/4021.txt") == "Pay $5"
+  expect trial.read("invoices/77.txt") == "kept"
+}

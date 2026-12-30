@@ -1,0 +1,64 @@
+// Editor runs a small team. Reader can open two websites and nothing else.
+// Writer can only ask a model. Editor saves the result. Nobody on the team can
+// touch more than Editor can, and the checker proves it.
+import "astac/text"
+
+agent Reader {
+  uses web
+  sites "ecb.europa.eu", "wikipedia.org"
+
+  fn main(address: Text) -> Text {
+    web.read(address) else ""
+  }
+}
+
+agent Writer {
+  uses model
+  limit model 3 per run
+
+  fn main(topic: Text, notes: Text) -> Text {
+    model.answer("Write three plain sentences about {topic}, using only these notes.", notes) else ""
+  }
+}
+
+agent Editor {
+  uses web, model, files
+  sites "ecb.europa.eu", "wikipedia.org"
+  team Reader, Writer
+
+  fn main(topic: Text) -> Text {
+    var notes: List[Text] = []
+    for address in ["https://www.ecb.europa.eu/rates", "https://en.wikipedia.org/wiki/Euro"] {
+      let page = Reader.run(address)
+      if not page.is_empty() {
+        notes.push("From {address}:\n{page}")
+      }
+    }
+    if notes.is_empty() {
+      return "Neither website answered, so there's nothing to write."
+    }
+    let story = Writer.run(topic, notes.join("\n\n"))
+    if real_lines(story).is_empty() {
+      return "The model didn't answer."
+    }
+    files.save("stories/{topic.lower().replace(" ", "-")}.txt", story)
+    story
+  }
+}
+
+test "reads, writes and saves" {
+  trial.page("https://www.ecb.europa.eu/rates", "1 euro is 1.17 dollars")
+  trial.model("The euro is worth 1.17 dollars.")
+  expect Editor.run("The Euro") == "The euro is worth 1.17 dollars."
+  expect trial.read("stories/the-euro.txt") == "The euro is worth 1.17 dollars."
+}
+
+test "says so when no website answers" {
+  expect Editor.run("The Euro").starts_with("Neither website answered")
+}
+
+test "Reader is stopped at a website that isn't on its list" {
+  expect stop "isn't on this agent's list" {
+    Reader.run("https://example.com/x")
+  }
+}

@@ -1,0 +1,10 @@
+// Refused: a helper that quietly reads files without saying so,
+// and a typo the checker catches too.
+fn peek(path: Text) -> Text {
+  files.read(path)
+}
+
+fn main() {
+  let secret = peek("passwords.txt")
+  print(secrit)
+}

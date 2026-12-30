@@ -1,0 +1,42 @@
+// ReleaseNotes turns the commits since the last release into notes people can read.
+
+agent ReleaseNotes {
+  uses code, model, files, clock
+
+  fn main() {
+    let log = code.run("git log --oneline") else Outcome { ok: false, text: "" }
+    if not log.ok or log.text.is_empty() {
+      print("There's nothing new to write about")
+      return
+    }
+    let notes = model.answer("Write release notes from these commits, for people who don't code.", log.text) else ""
+    if notes.is_empty() {
+      print("The model didn't answer")
+      return
+    }
+    let file = "release-notes/{clock.today()}.md"
+    if files.exists(file) {
+      ask "Replace {file}?" {
+        files.write!(file, notes)
+      }
+    } else {
+      files.save(file, notes)
+    }
+  }
+}
+
+test "writes notes from the commits" {
+  trial.code("git log --oneline", true, "a1 Fix the date in the totals")
+  trial.model("Totals now show the right date.")
+  ReleaseNotes.run()
+  expect trial.read("release-notes/2026-01-05.md") == "Totals now show the right date."
+}
+
+test "asks before it replaces notes that are already there" {
+  trial.code("git log --oneline", true, "a1 Fix")
+  trial.file("release-notes/2026-01-05.md", "By hand")
+  trial.model("New")
+  trial.no()
+  ReleaseNotes.run()
+  expect trial.read("release-notes/2026-01-05.md") == "By hand"
+}

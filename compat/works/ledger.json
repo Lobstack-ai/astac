@@ -1,0 +1,41 @@
+{
+ "agents": [
+  {
+   "name": "Ledger",
+   "uses": [
+    "files",
+    "pay"
+   ],
+   "can": [
+    "read files and save new ones",
+    "pay people, up to $500.00 per run"
+   ],
+   "asksFirst": [
+    "send money"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": "$500.00",
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 2,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "pays only what you said yes to",
+   "ok": true
+  },
+  {
+   "name": "a yes can't take it over its limit",
+   "ok": true
+  }
+ ]
+}

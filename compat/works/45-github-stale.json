@@ -1,0 +1,52 @@
+{
+ "agents": [
+  {
+   "name": "Stale",
+   "uses": [
+    "github",
+    "notify"
+   ],
+   "can": [
+    "read from GitHub (list issues)",
+    "send you notifications"
+   ],
+   "asksFirst": [],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 2,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": [
+    {
+     "name": "github",
+     "actions": [
+      {
+       "name": "list_issues",
+       "permanent": false,
+       "with": [
+        "repo"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "tests": [
+  {
+   "name": "finds them",
+   "ok": true
+  },
+  {
+   "name": "all labelled",
+   "ok": true
+  }
+ ]
+}

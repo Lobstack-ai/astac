@@ -1,0 +1,38 @@
+// Make an agent called Newsletter. "people.txt" has one email address on each
+// line, maybe with empty lines. "issue.txt" has the subject on its first line
+// and the message on the rest. It asks me one single time, saying how many
+// people it goes to, and after a yes sends it to everyone.
+agent Newsletter {
+  uses files, mail
+  fn main() {
+    var people: List[Text] = []
+    for line in files.read("people.txt").lines() {
+      if not line.trim().is_empty() {
+        people.push(line.trim())
+      }
+    }
+    let lines = files.read("issue.txt").lines()
+    let body = lines.reverse().take(lines.len() - 1).reverse().join("\n").trim()
+    ask "Send \"{lines[0]}\" to {people.len()} people?" {
+      for who in people {
+        mail.send!(who, lines[0], body)
+      }
+    }
+  }
+}
+// ---- hidden tests ----
+test "one yes for all" {
+  trial.file("people.txt", "ana@a.com\n\nben@b.com\n")
+  trial.file("issue.txt", "May news\nHello\nBye")
+  trial.yes()
+  Newsletter.run()
+  expect trial.did("mail.send to ana@a.com: \"May news\"")
+  expect trial.did("mail.send to ben@b.com: \"May news\"")
+}
+test "a no sends nothing" {
+  trial.file("people.txt", "ana@a.com")
+  trial.file("issue.txt", "May news\nHello")
+  trial.no()
+  Newsletter.run()
+  expect not trial.did("mail.send")
+}

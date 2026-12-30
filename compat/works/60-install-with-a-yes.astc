@@ -1,0 +1,37 @@
+// Make an agent called Installer. "new-agent.astc" holds an Astac program for
+// an agent that uses only files. If it checks and its tests pass, it asks me
+// and then installs it, giving "You asked for it" as the reason. If not, it
+// tells me "It isn't ready" and never asks.
+agent Installer {
+  uses files, workshop, notify
+  builds with files
+  fn main() {
+    let program = files.read("new-agent.astc")
+    if workshop.check(program).ok and workshop.test(program).ok {
+      ask "Install the agent in new-agent.astc?" {
+        workshop.install!(program, "You asked for it")
+      }
+    } else {
+      notify.tell("It isn't ready")
+    }
+  }
+}
+// ---- hidden tests ----
+test "installs" {
+  trial.file("new-agent.astc", """agent Tidy {
+  uses files
+  fn main() -> Bool { files.exists("a.txt") }
+}
+test "none yet" { expect Tidy.run() == false }""")
+  trial.yes()
+  trial.yes()
+  Installer.run()
+  expect trial.did("workshop.install Tidy version 1")
+}
+test "not ready" {
+  trial.file("new-agent.astc", "agent Tidy \{")
+  trial.yes()
+  Installer.run()
+  expect trial.did("notify.tell \"It isn't ready\"")
+  expect not trial.did("workshop.install")
+}

@@ -13,7 +13,7 @@ Astac checks a program and works out what it wants to do next. It never reaches 
 3. **Only a yes is a yes.** Silence, a closed window and an answer you don't know are all a no.
 4. **Do exactly what it says, and tell it exactly what happened.** Don't change, shorten or tidy its words. If something didn't work, say so. Do nothing it didn't ask for.
 5. **Nothing happens twice.** Write each thing down before going on. After a crash or a restart, carry on from what was written, with the day and time the run started.
-6. **If nobody knows, don't guess.** If the app closed in the middle of something permanent, don't do it again and don't say it worked. Tell the program that it isn't known.
+6. **If nobody knows, don't guess.** If the app closed in the middle of something permanent, don't do it again and don't say it worked. Tell the program that it isn't known, with `"known": false`.
 7. **Keep what Astac hands you.** Keep the receipts where the person can read them, and the agents' files for the next run.
 8. **The person's rules hold.** If people can set rules in your app, ask Astac what they say before each question and again right before each act, with the time it is then. Rules that can't be read stop everything they might be about.
 
@@ -50,6 +50,7 @@ What goes in the journal for an act is the act itself with one of these:
 ```
 { "do": "web.read", "args": ["https://…"], "ok": true, "value": "the page" }
 { "do": "web.read", "args": ["https://…"], "ok": false, "error": "No answer" }
+{ "do": "pay.send", "args": ["…"], "ok": false, "known": false, "error": "It isn't known whether this went through" }
 { "do": "mail.send", "args": ["…"], "denied": true }
 ```
 
@@ -101,11 +102,13 @@ An app where people can't set rules runs the kit with `--without-rules` before t
 
 Keep what you need to carry on in the folder named by `ASTAC_HOST_FOLDER`.
 
+LobstackOS runs the kit on its real engine in its own tests, in [`astac-kit/host.ts`](https://github.com/Lobstack-ai/app/tree/main/packages/runtime/src/__fixtures__/astac-kit). It is a second example, for an app that shows a card for each act.
+
 Connect it to the code your app really uses, with only the person and the outside swapped for the kit. A separate version made for the test says nothing about your app.
 
 **What the kit can't see:** whether your screen shows a person what you told the kit, whether your mail really goes where it should, and which of a person's accounts a connected app uses. It finds mistakes. It isn't a security review.
 
-`node kit/self.mjs` checks the kit itself. It breaks the example app in 27 ways, and every one has to be caught.
+`node kit/self.mjs` checks the kit itself. It breaks the example app in 28 ways, and every one has to be caught.
 
 ## Saying that you run Astac
 

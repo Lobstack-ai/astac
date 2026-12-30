@@ -31,7 +31,7 @@ It stays open for at least 14 days so others can answer. The decision and the re
 
 ## Versions
 
-Until 1.0, a new version may change how something works, and the release says so. From 1.0 on, a program that works keeps working.
+Until 1.0, a new version may change how something works, and the release says so. From 1.0 on, a program that works keeps working. [PROMISE.md](./PROMISE.md) says what that covers.
 
 ## The Astac Foundation
 

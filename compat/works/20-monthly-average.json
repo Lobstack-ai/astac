@@ -1,0 +1,37 @@
+{
+ "agents": [
+  {
+   "name": "Average",
+   "uses": [
+    "files"
+   ],
+   "can": [
+    "read files and save new ones"
+   ],
+   "asksFirst": [],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 2,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "average",
+   "ok": true
+  },
+  {
+   "name": "none",
+   "ok": true
+  }
+ ]
+}

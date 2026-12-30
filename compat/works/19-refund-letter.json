@@ -1,0 +1,40 @@
+{
+ "agents": [
+  {
+   "name": "Refunds",
+   "uses": [
+    "files",
+    "pay",
+    "mail"
+   ],
+   "can": [
+    "read files and save new ones",
+    "pay people, up to $200.00 per run",
+    "read email"
+   ],
+   "asksFirst": [
+    "send email",
+    "send money"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": "$200.00",
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 1,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "one yes does both",
+   "ok": true
+  }
+ ]
+}

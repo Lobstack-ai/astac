@@ -1,0 +1,46 @@
+{
+ "agents": [
+  {
+   "name": "Orders",
+   "uses": [
+    "notify"
+   ],
+   "can": [
+    "send you notifications"
+   ],
+   "asksFirst": [],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": "when a row is added to Orders",
+   "cron": null,
+   "tests": 3,
+   "needs": [
+    "row"
+   ],
+   "on": {
+    "kind": "row",
+    "of": "Orders"
+   },
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "big and abroad",
+   "ok": true
+  },
+  {
+   "name": "quiet ones",
+   "ok": true
+  },
+  {
+   "name": "unreadable",
+   "ok": true
+  }
+ ]
+}

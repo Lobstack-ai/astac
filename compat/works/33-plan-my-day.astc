@@ -1,0 +1,32 @@
+// Make an agent called Day. Every weekday at 7:00 it tells me today's events
+// in order of time, in one message, like "09:00 Standup, 12:30 Lunch". On a
+// day with nothing it says "Nothing on today".
+agent Day {
+  uses calendar, clock, notify
+  runs "every weekday at 7:00"
+  fn main() {
+    var out: List[Text] = []
+    for e in calendar.events(clock.today()).sort_by("time") {
+      out.push("{e.time} {e.title}")
+    }
+    if out.is_empty() {
+      notify.tell("Nothing on today")
+    } else {
+      notify.tell(out.join(", "))
+    }
+  }
+}
+// ---- hidden tests ----
+test "in order" {
+  trial.today("2026-05-05")
+  trial.event("Lunch", "2026-05-05", "12:30")
+  trial.event("Standup", "2026-05-05", "09:00")
+  trial.event("Dentist", "2026-05-06", "10:00")
+  Day.run()
+  expect trial.did("notify.tell \"09:00 Standup, 12:30 Lunch\"")
+}
+test "empty day" {
+  trial.today("2026-05-05")
+  Day.run()
+  expect trial.did("notify.tell \"Nothing on today\"")
+}

@@ -1,0 +1,41 @@
+// PriceWatch looks at one page every day and speaks up only when the price
+// changes. It remembers yesterday's price in its own notes.
+import "astac/text"
+
+agent PriceWatch {
+  uses web, memory, notify
+  sites "oaklinefencing.com"
+  runs "every day at 7:30"
+
+  fn main() {
+    let page = web.read("https://oaklinefencing.com/prices") else ""
+    let price = field(page, "Cedar board")
+    if price.is_empty() {
+      return
+    }
+    let before = memory.read("cedar board") else ""
+    if price == before {
+      return
+    }
+    memory.save("cedar board", price)
+    if before.is_empty() {
+      notify.tell("Watching cedar boards. They're {price} today")
+    } else {
+      notify.tell("Cedar boards went from {before} to {price}")
+    }
+  }
+}
+
+test "speaks up when the price changes" {
+  trial.page("https://oaklinefencing.com/prices", "Post cap: $3.25\nCedar board: $13.10")
+  trial.remember("PriceWatch", "cedar board", "$12.50")
+  PriceWatch.run()
+  expect trial.did("notify.tell \"Cedar boards went from $12.50 to $13.10\"")
+}
+
+test "stays quiet when it hasn't" {
+  trial.page("https://oaklinefencing.com/prices", "Cedar board: $12.50")
+  trial.remember("PriceWatch", "cedar board", "$12.50")
+  PriceWatch.run()
+  expect not trial.did("notify.tell")
+}

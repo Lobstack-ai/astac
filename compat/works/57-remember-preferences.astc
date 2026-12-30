@@ -1,0 +1,37 @@
+// Make an agent called Prefs. Its main takes a text. "set color blue"
+// remembers that color is blue, and gives back "ok". "get color" gives back
+// "blue", or "not set" if there's nothing for it. "forget color" forgets it
+// and gives back "ok". Anything else gives back "what?". A value can have
+// spaces in it: "set city New York".
+agent Prefs {
+  uses memory
+  fn main(words: Text) -> Text {
+    let parts = words.split(" ")
+    if parts.len() >= 3 and parts[0] == "set" {
+      let value = parts.reverse().take(parts.len() - 2).reverse().join(" ")
+      memory.save(parts[1], value)
+      return "ok"
+    }
+    if parts.len() == 2 and parts[0] == "get" {
+      return memory.read(parts[1]) else "not set"
+    }
+    if parts.len() == 2 and parts[0] == "forget" {
+      if memory.names().contains(parts[1]) {
+        memory.forget(parts[1])
+      }
+      return "ok"
+    }
+    "what?"
+  }
+}
+// ---- hidden tests ----
+test "remembers" {
+  expect Prefs.run("get city") == "not set"
+  expect Prefs.run("set city New York") == "ok"
+  expect Prefs.run("get city") == "New York"
+  expect Prefs.run("set city Paris") == "ok"
+  expect Prefs.run("get city") == "Paris"
+  expect Prefs.run("forget city") == "ok"
+  expect Prefs.run("get city") == "not set"
+  expect Prefs.run("hello") == "what?"
+}

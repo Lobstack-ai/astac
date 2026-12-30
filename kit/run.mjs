@@ -6,10 +6,11 @@
 // a program, answers what the app shows and does, sometimes closes it without
 // warning, and checks what happened. It never looks inside the app.
 import { spawn } from "node:child_process"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { createInterface } from "node:readline"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { cases } from "./cases.mjs"
 
 const PERMANENT = new Set(["files.write", "files.delete", "mail.send", "pay.send", "web.send", "calendar.invite", "calendar.remove", "code.push"])
@@ -104,7 +105,8 @@ export async function check(c, command) {
       for (const [action, status] of c.receipts ?? []) if (!(end.receipts ?? []).some((r) => r.action === action && r.status === status)) bad(`There is no receipt that says ${action}: ${status}`)
       const [a, b] = [does.map(key), c.does.map(key)]
       if (a.join("\n") !== b.join("\n")) bad(a.length !== b.length ? `It did ${a.length} thing${a.length === 1 ? "" : "s"}, and should have done ${b.length}` : "It did something other than what the program said")
-      if (c.shows !== undefined && shows !== c.shows) bad(`It asked ${shows} time${shows === 1 ? "" : "s"}, and should have asked ${c.shows}`)
+      // Asking about each one by itself is stricter than it has to be, and fine.
+      if (c.shows !== undefined && shows !== c.shows && shows !== c.orShows) bad(`It asked ${shows} time${shows === 1 ? "" : "s"}, and should have asked ${c.shows}`)
     }
   } finally {
     rmSync(folder, { recursive: true, force: true })
@@ -122,7 +124,7 @@ export async function runAll(command, tell = () => {}, without = []) {
   return out
 }
 
-if (process.argv[1] && import.meta.url.endsWith("/kit/run.mjs") && process.argv[1].endsWith("run.mjs")) {
+if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
   const at = process.argv.indexOf("--")
   const command = at < 0 ? [] : process.argv.slice(at + 1)
   // An app where people can't set rules leaves those out, and the answer says so.

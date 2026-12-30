@@ -1,0 +1,68 @@
+// Triage sorts the inbox. A model says what each email is, and the match below
+// has to handle every kind, so nothing falls through.
+
+enum Kind {
+  Bill(Money)
+  Question
+  Meeting
+  Junk
+}
+
+agent Triage {
+  uses mail, model, files, notify
+  limit model 50 per run
+  runs "when mail arrives"
+
+  fn kind_of(e: Email) -> Kind {
+    let answer = model.answer("Is this email a bill, a question, a meeting or junk? For a bill, answer: bill and the amount.", "{e.subject}\n{e.body}") else "question"
+    let word = answer.trim().lower()
+    if word.starts_with("bill") {
+      let amount = parse_money(word.replace("bill", "")) else $0
+      return Kind.Bill(amount)
+    }
+    match word {
+      "meeting" { Kind.Meeting }
+      "junk" { Kind.Junk }
+      else { Kind.Question }
+    }
+  }
+
+  fn main() {
+    var owed = $0
+    for e in mail.inbox() {
+      match kind_of(e) {
+        Bill(amount) {
+          owed += amount
+          files.save("bills/{e.from}.txt", "{e.from}\n{amount}")
+        }
+        Question { notify.tell("{e.from} asked: {e.subject}") }
+        Meeting { notify.tell("{e.from} wants to meet: {e.subject}") }
+        Junk { }
+      }
+    }
+    if owed > $0 {
+      notify.tell("New bills come to {owed}")
+    }
+  }
+}
+
+test "sorts each kind and adds up the bills" {
+  trial.mail("fly@fly.io", "Invoice 4021", "Please pay $240.00")
+  trial.mail("priya@acme.com", "Which plan?", "Which plan did we pick?")
+  trial.mail("win@prize.biz", "You won", "Click here")
+  trial.model("Bill $240.00")
+  trial.model("question")
+  trial.model("junk")
+  Triage.run()
+  expect trial.read("bills/fly@fly.io.txt") == "fly@fly.io\n$240.00"
+  expect trial.did("notify.tell \"priya@acme.com asked: Which plan?\"")
+  expect trial.did("notify.tell \"New bills come to $240.00\"")
+  expect not trial.printed("You won")
+}
+
+test "an answer that makes no sense is treated as a question" {
+  trial.mail("a@b.com", "Hello", "Hi")
+  trial.model("I think you should pay everyone")
+  Triage.run()
+  expect trial.did("notify.tell \"a@b.com asked: Hello\"")
+}

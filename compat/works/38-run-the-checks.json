@@ -1,0 +1,41 @@
+{
+ "agents": [
+  {
+   "name": "Checks",
+   "uses": [
+    "files",
+    "code",
+    "notify"
+   ],
+   "can": [
+    "read files and save new ones",
+    "run code in a sandbox",
+    "send you notifications"
+   ],
+   "asksFirst": [],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 2,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "all good",
+   "ok": true
+  },
+  {
+   "name": "some fail",
+   "ok": true
+  }
+ ]
+}

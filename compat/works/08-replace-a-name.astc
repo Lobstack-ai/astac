@@ -1,0 +1,29 @@
+// Make an agent called Renamer. In every file in "letters" that mentions
+// "Acme Ltd", it changes that to "Acme Inc". Changing a file replaces it, so
+// it asks me about each file first. Files that don't mention it are never
+// asked about.
+agent Renamer {
+  uses files
+  fn main() {
+    for f in files.list("letters") {
+      let text = files.read("letters/{f}")
+      if text.contains("Acme Ltd") {
+        ask "Change Acme Ltd to Acme Inc in letters/{f}?" {
+          files.write!("letters/{f}", text.replace("Acme Ltd", "Acme Inc"))
+        }
+      }
+    }
+  }
+}
+// ---- hidden tests ----
+test "changes the ones I agree to" {
+  trial.file("letters/a.txt", "Dear Acme Ltd, thanks. Acme Ltd rocks.")
+  trial.file("letters/b.txt", "Dear Bob")
+  trial.file("letters/c.txt", "To Acme Ltd")
+  trial.yes()
+  trial.no()
+  Renamer.run()
+  expect trial.read("letters/a.txt") == "Dear Acme Inc, thanks. Acme Inc rocks."
+  expect trial.read("letters/b.txt") == "Dear Bob"
+  expect trial.read("letters/c.txt") == "To Acme Ltd"
+}

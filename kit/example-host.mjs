@@ -60,7 +60,7 @@ function read(id) {
     else journal.push(l.did), (open = null)
   }
   // It stopped in the middle of something permanent. Nobody knows whether it happened, so it's never done again. (Promise 6)
-  if (open) journal.push({ ...open, ok: false, error: "It isn't known whether this went through. It wasn't done again." })
+  if (open) journal.push({ ...open, ok: false, known: false, error: "It isn't known whether this went through. It wasn't done again." })
   return { start, journal }
 }
 

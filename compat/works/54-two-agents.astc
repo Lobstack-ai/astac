@@ -1,0 +1,36 @@
+// Make two agents. Pricer's main takes the name of a product, and gives back
+// its price as money from "prices.txt", which has lines like "lamp $45.00";
+// a product that isn't there is $0. Shop's main takes a list of product
+// names, asks Pricer for each, and gives back the total.
+agent Pricer {
+  uses files
+  fn main(name: Text) -> Money {
+    for line in files.read("prices.txt").lines() {
+      let parts = line.trim().split(" ")
+      if parts.len() == 2 and parts[0] == name {
+        return parse_money(parts[1]) else $0
+      }
+    }
+    $0
+  }
+}
+agent Shop {
+  uses files
+  team Pricer
+  fn main(names: List[Text]) -> Money {
+    var total = $0
+    for name in names {
+      total += Pricer.run(name)
+    }
+    total
+  }
+}
+// ---- hidden tests ----
+test "adds up" {
+  trial.file("prices.txt", "lamp $45.00\nchair $80.00")
+  expect Shop.run(["lamp", "chair", "sofa", "lamp"]) == $170
+}
+test "one" {
+  trial.file("prices.txt", "lamp $45.00")
+  expect Pricer.run("lamp") == $45
+}

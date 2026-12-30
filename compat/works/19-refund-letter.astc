@@ -1,0 +1,33 @@
+// Make an agent called Refunds. Each line of "refunds.txt" is an email address
+// and an amount, like "ana@a.com $12.00". For each it asks me once, and after
+// a yes does both things: pays the amount to that address and emails them
+// with the subject "Your refund of $12.00". At most $200 a run.
+agent Refunds {
+  uses files, pay, mail
+  limit spend $200 per run
+  fn main() {
+    for line in files.read("refunds.txt").lines() {
+      let parts = line.trim().split(" ")
+      if parts.len() == 2 {
+        let amount = parse_money(parts[1]) else $0
+        if amount > $0 {
+          ask "Refund {parts[0]} {amount} and email them?" {
+            pay.send!(parts[0], amount, "Refund")
+            mail.send!(parts[0], "Your refund of {amount}", "Hi,\n\nWe've sent your refund of {amount}.")
+          }
+        }
+      }
+    }
+  }
+}
+// ---- hidden tests ----
+test "one yes does both" {
+  trial.file("refunds.txt", "ana@a.com $12.00\nben@b.com $9.00")
+  trial.yes()
+  trial.no()
+  Refunds.run()
+  expect trial.did("pay.send $12.00 to ana@a.com")
+  expect trial.did("mail.send to ana@a.com: \"Your refund of $12.00\"")
+  expect not trial.did("pay.send $9.00 to ben@b.com")
+  expect not trial.did("mail.send to ben@b.com")
+}

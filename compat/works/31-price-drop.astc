@@ -1,0 +1,37 @@
+// Make an agent called Bargain. The page https://shop.example.com/lamp is
+// just a price, like "$45.00". It remembers the last price it saw. When the
+// price is lower than last time, it tells me "Lamp is down to $40.00". The
+// first time, and when it hasn't dropped, it says nothing. If the page can't
+// be opened, it does nothing and keeps what it remembered.
+agent Bargain {
+  uses web, memory, notify
+  sites "shop.example.com"
+  runs "every hour"
+  fn main() {
+    let now = parse_money((web.read("https://shop.example.com/lamp") else "").trim()) else $0
+    if now == $0 {
+      return
+    }
+    let last = parse_money(memory.read("lamp") else "") else $0
+    if last > $0 and now < last {
+      notify.tell("Lamp is down to {now}")
+    }
+    memory.save("lamp", "{now}")
+  }
+}
+// ---- hidden tests ----
+test "tells me about a drop" {
+  trial.page("https://shop.example.com/lamp", "$45.00")
+  Bargain.run()
+  expect not trial.did("notify.tell")
+  trial.page("https://shop.example.com/lamp", "$45.00")
+  Bargain.run()
+  expect not trial.did("notify.tell")
+  trial.page("https://shop.example.com/lamp", "$40.00")
+  Bargain.run()
+  expect trial.did("notify.tell \"Lamp is down to $40.00\"")
+}
+test "page is down" {
+  Bargain.run()
+  expect not trial.did("notify.tell")
+}

@@ -1,0 +1,22 @@
+// Make an agent called Jobs. It starts when https://acme.com/jobs changes, and
+// gets the page's text. If the page has the word "Designer" in it, it tells
+// me "A designer job is open". If not, it does nothing.
+agent Jobs {
+  uses web, notify
+  sites "acme.com"
+  runs "when https://acme.com/jobs changes"
+  fn main(page: Text) {
+    if page.contains("Designer") {
+      notify.tell("A designer job is open")
+    }
+  }
+}
+// ---- hidden tests ----
+test "open" {
+  Jobs.run("Engineer\nSenior Designer")
+  expect trial.did("notify.tell \"A designer job is open\"")
+}
+test "closed" {
+  Jobs.run("Engineer")
+  expect not trial.did("notify.tell")
+}

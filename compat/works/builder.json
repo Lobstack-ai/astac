@@ -1,0 +1,54 @@
+{
+ "agents": [
+  {
+   "name": "Builder",
+   "uses": [
+    "model",
+    "workshop"
+   ],
+   "can": [
+    "ask an AI model, up to 10 times per run",
+    "write and test agents"
+   ],
+   "asksFirst": [
+    "install or change an agent"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 10,
+   "team": [],
+   "builds": [
+    "files",
+    "clock",
+    "notify",
+    "memory",
+    "mail",
+    "model"
+   ],
+   "runs": null,
+   "cron": null,
+   "tests": 3,
+   "needs": [
+    "job"
+   ],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "fixes its own mistake, then installs",
+   "ok": true
+  },
+  {
+   "name": "a yes to Builder isn't enough, LobstackOS asks too",
+   "ok": true
+  },
+  {
+   "name": "can't hand out what isn't on its builds line",
+   "ok": true
+  }
+ ]
+}

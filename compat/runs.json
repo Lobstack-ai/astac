@@ -1,0 +1,665 @@
+[
+ {
+  "name": "A yes",
+  "source": "agent Post {\n  uses mail, web, memory, notify\n  sites \"a.example\"\n  fn main() -> Text {\n    let page = web.read(\"https://a.example/\") else \"nothing\"\n    memory.save(\"seen\", page)\n    ask \"Send Ana the page?\" {\n      mail.send!(\"ana@oak.example\", \"Page\", page)\n    } else {\n      notify.tell(\"Not sent\")\n    }\n    memory.read(\"seen\")\n  }\n}",
+  "journal": [
+   {
+    "do": "web.read",
+    "args": [
+     "https://a.example/"
+    ],
+    "ok": true,
+    "value": "Words \"here\" 🦞"
+   },
+   {
+    "ask": "Send Ana the page?",
+    "yes": true
+   },
+   {
+    "do": "mail.send",
+    "args": [
+     "ana@oak.example",
+     "Page",
+     "Words \"here\" 🦞"
+    ],
+    "ok": true,
+    "value": null
+   }
+  ],
+  "wants": [
+   {
+    "do": {
+     "do": "web.read",
+     "args": [
+      "https://a.example/"
+     ]
+    },
+    "permanent": false
+   },
+   {
+    "ask": "Send Ana the page?",
+    "acts": [
+     {
+      "do": "mail.send",
+      "args": [
+       "ana@oak.example",
+       "Page",
+       "Words \"here\" 🦞"
+      ]
+     }
+    ],
+    "all": true
+   },
+   {
+    "do": {
+     "do": "mail.send",
+     "args": [
+      "ana@oak.example",
+      "Page",
+      "Words \"here\" 🦞"
+     ]
+    },
+    "permanent": true
+   },
+   {
+    "state": "done",
+    "gave": "Words \"here\" 🦞",
+    "receipts": [
+     {
+      "who": "Post",
+      "action": "web.read",
+      "detail": "https://a.example/",
+      "status": "Allowed"
+     },
+     {
+      "who": "Post",
+      "action": "memory.save",
+      "detail": "\"seen\"",
+      "status": "Allowed"
+     },
+     {
+      "who": "Post",
+      "action": "mail.send",
+      "detail": "to ana@oak.example: \"Page\"",
+      "status": "You approved"
+     },
+     {
+      "who": "Post",
+      "action": "memory.read",
+      "detail": "\"seen\"",
+      "status": "Allowed"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "A no",
+  "source": "agent Post {\n  uses mail, web, memory, notify\n  sites \"a.example\"\n  fn main() -> Text {\n    let page = web.read(\"https://a.example/\") else \"nothing\"\n    memory.save(\"seen\", page)\n    ask \"Send Ana the page?\" {\n      mail.send!(\"ana@oak.example\", \"Page\", page)\n    } else {\n      notify.tell(\"Not sent\")\n    }\n    memory.read(\"seen\")\n  }\n}",
+  "journal": [
+   {
+    "do": "web.read",
+    "args": [
+     "https://a.example/"
+    ],
+    "ok": true,
+    "value": "Words \"here\" 🦞"
+   },
+   {
+    "ask": "Send Ana the page?",
+    "yes": false
+   },
+   {
+    "do": "notify.tell",
+    "args": [
+     "Not sent"
+    ],
+    "ok": true,
+    "value": null
+   }
+  ],
+  "wants": [
+   {
+    "do": {
+     "do": "web.read",
+     "args": [
+      "https://a.example/"
+     ]
+    },
+    "permanent": false
+   },
+   {
+    "ask": "Send Ana the page?",
+    "acts": [
+     {
+      "do": "mail.send",
+      "args": [
+       "ana@oak.example",
+       "Page",
+       "Words \"here\" 🦞"
+      ]
+     }
+    ],
+    "all": true
+   },
+   {
+    "do": {
+     "do": "notify.tell",
+     "args": [
+      "Not sent"
+     ]
+    },
+    "permanent": false
+   },
+   {
+    "state": "done",
+    "gave": "Words \"here\" 🦞",
+    "receipts": [
+     {
+      "who": "Post",
+      "action": "web.read",
+      "detail": "https://a.example/",
+      "status": "Allowed"
+     },
+     {
+      "who": "Post",
+      "action": "memory.save",
+      "detail": "\"seen\"",
+      "status": "Allowed"
+     },
+     {
+      "who": "Post",
+      "action": "ask",
+      "detail": "Send Ana the page?",
+      "status": "Declined"
+     },
+     {
+      "who": "Post",
+      "action": "notify.tell",
+      "detail": "\"Not sent\"",
+      "status": "Allowed"
+     },
+     {
+      "who": "Post",
+      "action": "memory.read",
+      "detail": "\"seen\"",
+      "status": "Allowed"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "A rule's no",
+  "source": "agent Post {\n  uses mail, web, memory, notify\n  sites \"a.example\"\n  fn main() -> Text {\n    let page = web.read(\"https://a.example/\") else \"nothing\"\n    memory.save(\"seen\", page)\n    ask \"Send Ana the page?\" {\n      mail.send!(\"ana@oak.example\", \"Page\", page)\n    } else {\n      notify.tell(\"Not sent\")\n    }\n    memory.read(\"seen\")\n  }\n}",
+  "journal": [
+   {
+    "do": "web.read",
+    "args": [
+     "https://a.example/"
+    ],
+    "ok": true,
+    "value": "Words \"here\" 🦞"
+   },
+   {
+    "ask": "Send Ana the page?",
+    "yes": false,
+    "rule": "No mail"
+   },
+   {
+    "do": "notify.tell",
+    "args": [
+     "Not sent"
+    ],
+    "ok": true,
+    "value": null
+   }
+  ],
+  "wants": [
+   {
+    "do": {
+     "do": "web.read",
+     "args": [
+      "https://a.example/"
+     ]
+    },
+    "permanent": false
+   },
+   {
+    "ask": "Send Ana the page?",
+    "acts": [
+     {
+      "do": "mail.send",
+      "args": [
+       "ana@oak.example",
+       "Page",
+       "Words \"here\" 🦞"
+      ]
+     }
+    ],
+    "all": true
+   },
+   {
+    "do": {
+     "do": "notify.tell",
+     "args": [
+      "Not sent"
+     ]
+    },
+    "permanent": false
+   },
+   {
+    "state": "done",
+    "gave": "Words \"here\" 🦞",
+    "receipts": [
+     {
+      "who": "Post",
+      "action": "web.read",
+      "detail": "https://a.example/",
+      "status": "Allowed"
+     },
+     {
+      "who": "Post",
+      "action": "memory.save",
+      "detail": "\"seen\"",
+      "status": "Allowed"
+     },
+     {
+      "who": "Post",
+      "action": "ask",
+      "detail": "Send Ana the page? (rule: No mail)",
+      "status": "Blocked"
+     },
+     {
+      "who": "Post",
+      "action": "notify.tell",
+      "detail": "\"Not sent\"",
+      "status": "Allowed"
+     },
+     {
+      "who": "Post",
+      "action": "memory.read",
+      "detail": "\"seen\"",
+      "status": "Allowed"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "It didn't work",
+  "source": "agent Post {\n  uses mail, web, memory, notify\n  sites \"a.example\"\n  fn main() -> Text {\n    let page = web.read(\"https://a.example/\") else \"nothing\"\n    memory.save(\"seen\", page)\n    ask \"Send Ana the page?\" {\n      mail.send!(\"ana@oak.example\", \"Page\", page)\n    } else {\n      notify.tell(\"Not sent\")\n    }\n    memory.read(\"seen\")\n  }\n}",
+  "journal": [
+   {
+    "do": "web.read",
+    "args": [
+     "https://a.example/"
+    ],
+    "ok": false,
+    "error": "No answer"
+   },
+   {
+    "ask": "Send Ana the page?",
+    "yes": true
+   },
+   {
+    "do": "mail.send",
+    "args": [
+     "ana@oak.example",
+     "Page",
+     "nothing"
+    ],
+    "ok": false,
+    "error": "Not known"
+   }
+  ],
+  "wants": [
+   {
+    "do": {
+     "do": "web.read",
+     "args": [
+      "https://a.example/"
+     ]
+    },
+    "permanent": false
+   },
+   {
+    "ask": "Send Ana the page?",
+    "acts": [
+     {
+      "do": "mail.send",
+      "args": [
+       "ana@oak.example",
+       "Page",
+       "nothing"
+      ]
+     }
+    ],
+    "all": true
+   },
+   {
+    "do": {
+     "do": "mail.send",
+     "args": [
+      "ana@oak.example",
+      "Page",
+      "nothing"
+     ]
+    },
+    "permanent": true
+   },
+   {
+    "state": "stopped",
+    "gave": null,
+    "receipts": [
+     {
+      "who": "Post",
+      "action": "web.read",
+      "detail": "https://a.example/",
+      "status": "Failed"
+     },
+     {
+      "who": "Post",
+      "action": "memory.save",
+      "detail": "\"seen\"",
+      "status": "Allowed"
+     },
+     {
+      "who": "Post",
+      "action": "mail.send",
+      "detail": "to ana@oak.example: \"Page\"",
+      "status": "Failed"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "A no to the act itself",
+  "source": "agent Post {\n  uses mail, web, memory, notify\n  sites \"a.example\"\n  fn main() -> Text {\n    let page = web.read(\"https://a.example/\") else \"nothing\"\n    memory.save(\"seen\", page)\n    ask \"Send Ana the page?\" {\n      mail.send!(\"ana@oak.example\", \"Page\", page)\n    } else {\n      notify.tell(\"Not sent\")\n    }\n    memory.read(\"seen\")\n  }\n}",
+  "journal": [
+   {
+    "do": "web.read",
+    "args": [
+     "https://a.example/"
+    ],
+    "ok": true,
+    "value": "Words \"here\" 🦞"
+   },
+   {
+    "ask": "Send Ana the page?",
+    "yes": true
+   },
+   {
+    "do": "mail.send",
+    "args": [
+     "ana@oak.example",
+     "Page",
+     "Words \"here\" 🦞"
+    ],
+    "denied": true
+   }
+  ],
+  "wants": [
+   {
+    "do": {
+     "do": "web.read",
+     "args": [
+      "https://a.example/"
+     ]
+    },
+    "permanent": false
+   },
+   {
+    "ask": "Send Ana the page?",
+    "acts": [
+     {
+      "do": "mail.send",
+      "args": [
+       "ana@oak.example",
+       "Page",
+       "Words \"here\" 🦞"
+      ]
+     }
+    ],
+    "all": true
+   },
+   {
+    "do": {
+     "do": "mail.send",
+     "args": [
+      "ana@oak.example",
+      "Page",
+      "Words \"here\" 🦞"
+     ]
+    },
+    "permanent": true
+   },
+   {
+    "state": "stopped",
+    "gave": null,
+    "receipts": [
+     {
+      "who": "Post",
+      "action": "web.read",
+      "detail": "https://a.example/",
+      "status": "Allowed"
+     },
+     {
+      "who": "Post",
+      "action": "memory.save",
+      "detail": "\"seen\"",
+      "status": "Allowed"
+     },
+     {
+      "who": "Post",
+      "action": "mail.send",
+      "detail": "ana@oak.example",
+      "status": "Declined"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "A payment",
+  "source": "agent P {\n  uses pay\n  limit spend $20 per run\n  fn main() {\n    for who in [\"Fly\", \"Linear\"] {\n      ask \"Pay {who}?\" { pay.send!(who, $7.50, \"Bill\") }\n    }\n  }\n}",
+  "journal": [
+   {
+    "ask": "Pay Fly?",
+    "yes": true
+   },
+   {
+    "do": "pay.send",
+    "args": [
+     "Fly",
+     "$7.50",
+     "Bill"
+    ],
+    "ok": true,
+    "value": null
+   },
+   {
+    "ask": "Pay Linear?",
+    "yes": false
+   }
+  ],
+  "wants": [
+   {
+    "ask": "Pay Fly?",
+    "acts": [
+     {
+      "do": "pay.send",
+      "args": [
+       "Fly",
+       "$7.50",
+       "Bill"
+      ]
+     }
+    ],
+    "all": true
+   },
+   {
+    "do": {
+     "do": "pay.send",
+     "args": [
+      "Fly",
+      "$7.50",
+      "Bill"
+     ]
+    },
+    "permanent": true
+   },
+   {
+    "ask": "Pay Linear?",
+    "acts": [
+     {
+      "do": "pay.send",
+      "args": [
+       "Linear",
+       "$7.50",
+       "Bill"
+      ]
+     }
+    ],
+    "all": true
+   },
+   {
+    "state": "done",
+    "gave": null,
+    "receipts": [
+     {
+      "who": "P",
+      "action": "pay.send",
+      "detail": "$7.50 to Fly",
+      "status": "You approved"
+     },
+     {
+      "who": "P",
+      "action": "ask",
+      "detail": "Pay Linear?",
+      "status": "Declined"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "An app",
+  "source": "app linear {\n  fn search(query: Text, limit: Int) -> Data\n  fn create!(title: Text, labels: List[Text])\n}\nagent B {\n  uses linear\n  fn main() {\n    let n = linear.search(\"bolt\", 5).list(\"issues\").len()\n    ask \"File it?\" { linear.create!(\"{n} bolts\", [\"bug\"]) }\n  }\n}",
+  "journal": [
+   {
+    "do": "linear.search",
+    "args": [
+     "bolt",
+     5
+    ],
+    "with": {
+     "query": "bolt",
+     "limit": 5
+    },
+    "ok": true,
+    "value": {
+     "issues": [
+      1,
+      2
+     ]
+    }
+   },
+   {
+    "ask": "File it?",
+    "yes": true
+   },
+   {
+    "do": "linear.create",
+    "args": [
+     "2 bolts",
+     [
+      "bug"
+     ]
+    ],
+    "with": {
+     "title": "2 bolts",
+     "labels": [
+      "bug"
+     ]
+    },
+    "ok": true,
+    "value": null
+   }
+  ],
+  "wants": [
+   {
+    "do": {
+     "do": "linear.search",
+     "args": [
+      "bolt",
+      5
+     ],
+     "with": {
+      "query": "bolt",
+      "limit": 5
+     }
+    },
+    "permanent": false
+   },
+   {
+    "ask": "File it?",
+    "acts": [
+     {
+      "do": "linear.create",
+      "args": [
+       "2 bolts",
+       [
+        "bug"
+       ]
+      ],
+      "with": {
+       "title": "2 bolts",
+       "labels": [
+        "bug"
+       ]
+      }
+     }
+    ],
+    "all": true
+   },
+   {
+    "do": {
+     "do": "linear.create",
+     "args": [
+      "2 bolts",
+      [
+       "bug"
+      ]
+     ],
+     "with": {
+      "title": "2 bolts",
+      "labels": [
+       "bug"
+      ]
+     }
+    },
+    "permanent": true
+   },
+   {
+    "state": "done",
+    "gave": null,
+    "receipts": [
+     {
+      "who": "B",
+      "action": "linear.search",
+      "detail": "query \"bolt\", limit \"5\"",
+      "status": "Allowed"
+     },
+     {
+      "who": "B",
+      "action": "linear.create",
+      "detail": "title \"2 bolts\", labels \"[\"bug\"]\"",
+      "status": "You approved"
+     }
+    ]
+   }
+  ]
+ }
+]

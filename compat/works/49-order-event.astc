@@ -1,0 +1,33 @@
+// Make an agent called Orders. It starts when a row is added to my table
+// Orders. The row has "customer", "total" (text like "$120.00") and
+// "country". An order over $100 from any country but "US" makes it tell me
+// "Check Ana: $120.00 from FR". Any other order makes it do nothing. A total
+// it can't read makes it tell me "Can't read the total for Ana".
+agent Orders {
+  uses notify
+  runs "when a row is added to Orders"
+  fn main(row: Data) {
+    let who = row.text("customer") else "someone"
+    let country = row.text("country") else ""
+    let total = parse_money(row.text("total") else "") else -$1
+    if total < $0 {
+      notify.tell("Can't read the total for {who}")
+    } else if total > $100 and country != "US" {
+      notify.tell("Check {who}: {total} from {country}")
+    }
+  }
+}
+// ---- hidden tests ----
+test "big and abroad" {
+  Orders.run(trial.data("""{"customer": "Ana", "total": "$120.00", "country": "FR"}"""))
+  expect trial.did("notify.tell \"Check Ana: $120.00 from FR\"")
+}
+test "quiet ones" {
+  Orders.run(trial.data("""{"customer": "Ben", "total": "$120.00", "country": "US"}"""))
+  Orders.run(trial.data("""{"customer": "Cy", "total": "$100.00", "country": "FR"}"""))
+  expect not trial.did("notify.tell")
+}
+test "unreadable" {
+  Orders.run(trial.data("""{"customer": "Di", "total": "lots", "country": "FR"}"""))
+  expect trial.did("notify.tell \"Can't read the total for Di\"")
+}

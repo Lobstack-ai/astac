@@ -12,6 +12,7 @@
 //
 //   { "do": "mail.send", "args": ["ana@a.com", "Hi", "…"], "ok": true, "value": null }
 //   { "do": "web.read", "args": ["https://…"], "ok": false, "error": "It didn't answer." }
+//   { "do": "pay.send", "args": […], "ok": false, "known": false, "error": "It isn't known whether …" }
 //   { "do": "mail.send", "args": […], "denied": true }
 //   { "ask": "Send this?", "yes": true }
 
@@ -200,6 +201,7 @@ impl<'p> Runtime<'p> {
             return Err(if permanent { Ctrl::Fail(d) } else { Ctrl::Miss(d) });
         }
         if *j.get("ok") != Json::Bool(true) {
+            self.receipt(what, act.detail(), if *j.get("known") == Json::Bool(false) { Status::NotKnown } else { Status::Failed });
             return Err(Ctrl::Miss(Diag::new(short(j.get("error").str().unwrap_or("It didn't work.")), span)));
         }
         if let Some(a) = app {

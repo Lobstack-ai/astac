@@ -1,0 +1,23 @@
+// Make an agent called Longest. Its main takes a path, and gives back the
+// longest line in that file. If two are as long as each other, the first one
+// wins. An empty or missing file gives back "".
+agent Longest {
+  uses files
+  fn main(path: Text) -> Text {
+    var best = ""
+    for line in (files.read(path) else "").lines() {
+      if line.len() > best.len() {
+        best = line
+      }
+    }
+    best
+  }
+}
+// ---- hidden tests ----
+test "finds it" {
+  trial.file("a.txt", "one\nthree\nseven\nsix")
+  expect Longest.run("a.txt") == "three"
+}
+test "missing" {
+  expect Longest.run("gone.txt") == ""
+}

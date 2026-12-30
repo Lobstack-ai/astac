@@ -1,0 +1,43 @@
+{
+ "agents": [
+  {
+   "name": "PriceWatch",
+   "uses": [
+    "web",
+    "memory",
+    "notify"
+   ],
+   "can": [
+    "open oaklinefencing.com",
+    "keep notes for itself",
+    "send you notifications"
+   ],
+   "asksFirst": [],
+   "sites": [
+    "oaklinefencing.com"
+   ],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": "every day at 7:30",
+   "cron": "30 7 * * *",
+   "tests": 2,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "speaks up when the price changes",
+   "ok": true
+  },
+  {
+   "name": "stays quiet when it hasn't",
+   "ok": true
+  }
+ ]
+}

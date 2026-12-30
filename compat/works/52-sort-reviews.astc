@@ -1,0 +1,32 @@
+// Make an agent called Reviews. For each file in "reviews" it asks a model if
+// the review is good or bad. It tells me at the end "2 good, 1 bad". Anything
+// the model says that isn't "good" or "bad", in capitals or not, or no answer
+// at all, isn't counted.
+agent Reviews {
+  uses files, model, notify
+  fn main() {
+    var good = 0
+    var bad = 0
+    for f in files.list("reviews") {
+      let answer = model.answer("Is this review good or bad? Answer with one word.", files.read("reviews/{f}")) else ""
+      match answer.trim().lower() {
+        "good" { good += 1 }
+        "bad" { bad += 1 }
+        else { }
+      }
+    }
+    notify.tell("{good} good, {bad} bad")
+  }
+}
+// ---- hidden tests ----
+test "counts" {
+  trial.file("reviews/a.txt", "Love it")
+  trial.file("reviews/b.txt", "Awful")
+  trial.file("reviews/c.txt", "Hm")
+  trial.file("reviews/d.txt", "Nice")
+  trial.model("Good")
+  trial.model("bad")
+  trial.model("I can't tell if it's good")
+  Reviews.run()
+  expect trial.did("notify.tell \"1 good, 1 bad\"")
+}

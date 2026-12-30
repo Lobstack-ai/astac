@@ -1,0 +1,38 @@
+// Make an agent called Cleaner. For each file in "drafts" whose first line is
+// exactly "DONE", it asks me if it can delete that file, and deletes it if I
+// say yes. It never asks about the others. Its main gives back how many files
+// it deleted.
+agent Cleaner {
+  uses files
+  fn main() -> Int {
+    var gone = 0
+    for f in files.list("drafts") {
+      let first = files.read("drafts/{f}").lines().first() else ""
+      if first == "DONE" {
+        ask "Delete drafts/{f}?" {
+          files.delete!("drafts/{f}")
+          gone += 1
+        }
+      }
+    }
+    gone
+  }
+}
+// ---- hidden tests ----
+test "only the done ones" {
+  trial.file("drafts/a.txt", "DONE\nold")
+  trial.file("drafts/b.txt", "Not DONE\nkeep")
+  trial.file("drafts/c.txt", "DONE")
+  trial.yes()
+  trial.no()
+  trial.yes()
+  expect Cleaner.run() == 1
+  expect trial.did("files.delete \"drafts/a.txt\"")
+  expect not trial.did("files.delete \"drafts/c.txt\"")
+  expect trial.read("drafts/b.txt") == "Not DONE\nkeep"
+}
+test "nothing without a yes" {
+  trial.file("drafts/a.txt", "DONE")
+  expect Cleaner.run() == 0
+  expect trial.read("drafts/a.txt") == "DONE"
+}

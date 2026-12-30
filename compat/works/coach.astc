@@ -1,0 +1,141 @@
+// Coach looks at how the other agents are doing and improves the one that
+// needs it most, but only with a version that would have done better on work
+// already done. It sees that a run was declined, blocked or broke off,
+// and at which line, never what was in it.
+import "astac/build"
+
+type Score {
+  who: Text
+  trouble: Int
+  // How much of its record Coach has looked at now.
+  seen: Int
+  wish: Text
+}
+
+agent Coach {
+  uses workshop, model, memory, notify
+  limit model 10 per run
+  runs "every Friday at 16:00"
+
+  // How an agent has done since Coach last dealt with it.
+  fn score(who: Text) -> Score {
+    let past = workshop.past(who) else []
+    let before = parse_int(memory.read(who) else "0") else 0
+    var no = 0
+    var blocked = 0
+    var stops: List[Text] = []
+    for r in past.drop(before) {
+      match r.status {
+        "Blocked" { blocked += 1 }
+        "Declined" { no += 1 }
+        "Stopped" { stops.push(r.detail) }
+        else { }
+      }
+    }
+    var wish = ""
+    if not stops.is_empty() {
+      wish += "It broke off {stops.len()} times, at {stops.unique().join(" and ")}. Make it get past what it can't read or find there, and carry on with the rest. "
+    }
+    if no > 0 {
+      wish += "People said no to it {no} times. Ask only for what they're likely to want. "
+    }
+    if blocked > 0 {
+      wish += "A rule stopped it {blocked} times. Don't go against it. "
+    }
+    Score { who: who, trouble: no + blocked * 2 + stops.len() * 2, seen: past.len(), wish: wish.trim() }
+  }
+
+  fn main() {
+    var scores: List[Score] = []
+    for name in workshop.agents() {
+      if name != "Coach" {
+        scores.push(score(name))
+      }
+    }
+    let worst = scores.sort_by("trouble").last() else Score { who: "", trouble: 0, seen: 0, wish: "" }
+    if worst.trouble < 3 {
+      return
+    }
+    let draft = improve_on_past(worst.who, worst.wish, 3)
+    // Better or not, it isn't picked again for the same runs.
+    memory.save(worst.who, "{worst.seen}")
+    if not draft.ok {
+      notify.tell("{worst.who} is having trouble, and I couldn't make a version that does better")
+      return
+    }
+    ask "Improve {worst.who}?" {
+      workshop.install!(draft.program, "On its past runs this version would have done better, and worse on none")
+    }
+  }
+}
+
+fn greeter(says: Text) -> Text {
+  "agent Greeter \{\n  uses notify\n  fn main() \{ notify.tell(\"{says}\") \}\n\}\ntest \"greets\" \{\n  Greeter.run()\n  expect trial.did(\"notify.tell\")\n\}"
+}
+
+fn trouble() uses trial {
+  trial.installed(greeter("hi"))
+  trial.past("Greeter", "pay.send", "secret", "Blocked")
+  trial.past("Greeter", "ask", "secret", "Declined")
+}
+
+test "installs a version that did better on past runs" {
+  trouble()
+  trial.model(greeter("Hello there"))
+  trial.rehearsal(4, 0, "4 would go better.")
+  trial.yes()
+  trial.yes()
+  Coach.run()
+  expect trial.did("workshop.install Greeter version 2")
+}
+
+test "tries again when the first one is no better, and gives up in the end" {
+  trouble()
+  trial.model(greeter("Hello"))
+  trial.rehearsal(0, 0, "All of them would go the same way.")
+  trial.model(greeter("Good day"))
+  trial.rehearsal(3, 1, "1 would go worse.")
+  trial.model(greeter("Hey"))
+  trial.rehearsal(0, 0, "All of them would go the same way.")
+  trial.yes()
+  Coach.run()
+  expect not trial.did("workshop.install")
+  expect trial.did("notify.tell Greeter is having trouble")
+}
+
+test "a version that breaks an old test is never installed" {
+  trial.installed("agent Greeter \{\n  uses notify\n  fn main() \{ notify.tell(\"hi\") \}\n\}\ntest \"greets\" \{\n  Greeter.run()\n  expect trial.did(\"notify.tell\")\n\}")
+  trial.past("Greeter", "ask", "x", "Blocked")
+  trial.past("Greeter", "ask", "x", "Blocked")
+  // It passes its own new test, which checks nothing.
+  trial.model("agent Greeter \{\n  uses notify\n  fn main() \{ \}\n\}\ntest \"easy\" \{ Greeter.run() \}")
+  trial.rehearsal(4, 0, "4 would go better.")
+  trial.yes()
+  trial.yes()
+  expect stop "fails a test the installed one passes" {
+    Coach.run()
+  }
+}
+
+test "an agent it has dealt with isn't picked again for the same runs" {
+  trouble()
+  trial.remember("Coach", "Greeter", "2")
+  trial.model(greeter("Hello there"))
+  trial.rehearsal(4, 0, "4 would go better.")
+  trial.yes()
+  trial.yes()
+  Coach.run()
+  expect not trial.did("workshop.install")
+}
+
+test "notices an agent that keeps breaking off" {
+  trial.installed(greeter("hi"))
+  trial.past("Greeter", "run", "line 3", "Stopped")
+  trial.past("Greeter", "run", "line 3", "Stopped")
+  trial.model(greeter("Hello there"))
+  trial.rehearsal(2, 0, "2 would go better.")
+  trial.yes()
+  trial.yes()
+  Coach.run()
+  expect trial.did("workshop.install Greeter version 2")
+}

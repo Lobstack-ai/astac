@@ -1,0 +1,43 @@
+{
+ "agents": [
+  {
+   "name": "Chaser",
+   "uses": [
+    "files",
+    "mail",
+    "memory"
+   ],
+   "can": [
+    "read files and save new ones",
+    "read email",
+    "keep notes for itself"
+   ],
+   "asksFirst": [
+    "send email"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": "every Friday at 10:00",
+   "cron": "0 10 * * 5",
+   "tests": 2,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "reminds the people you say yes to",
+   "ok": true
+  },
+  {
+   "name": "never reminds anyone twice",
+   "ok": true
+  }
+ ]
+}

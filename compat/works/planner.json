@@ -1,0 +1,32 @@
+{
+ "agents": [
+  {
+   "name": "Planner",
+   "uses": [
+    "calendar",
+    "model"
+   ],
+   "can": [
+    "read the calendar and add events",
+    "ask an AI model, up to 100 times per run"
+   ],
+   "asksFirst": [
+    "invite people"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 100,
+   "team": [],
+   "builds": [],
+   "runs": "every weekday at 16:00",
+   "cron": "0 16 * * 1-5",
+   "tests": 0,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": []
+}

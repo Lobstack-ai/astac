@@ -1,0 +1,29 @@
+// Make an agent called DayOff. Its main takes a day. It asks me about each
+// event that day, except those with "Lunch" in the title, and removes the
+// ones I say yes to. Its main gives back how many it removed.
+agent DayOff {
+  uses calendar
+  fn main(day: Text) -> Int {
+    var gone = 0
+    for e in calendar.events(day) {
+      if not e.title.contains("Lunch") {
+        ask "Remove {e.title} at {e.time}?" {
+          calendar.remove!(e.title, day)
+          gone += 1
+        }
+      }
+    }
+    gone
+  }
+}
+// ---- hidden tests ----
+test "keeps lunch" {
+  trial.event("Lunch with Bo", "2026-05-05", "12:00")
+  trial.event("Review", "2026-05-05", "14:00")
+  trial.event("Standup", "2026-05-06", "09:00")
+  trial.yes()
+  trial.yes()
+  expect DayOff.run("2026-05-05") == 1
+  expect trial.did("calendar.remove \"Review\", 2026-05-05")
+  expect not trial.did("Lunch with Bo")
+}

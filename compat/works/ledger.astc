@@ -1,0 +1,54 @@
+// Ledger pays the invoices in the folder. It can read files and send money,
+// and nothing else. Every payment waits for a person, and it can never send
+// more than $500 in one run.
+
+type Invoice {
+  vendor: Text
+  amount: Money
+  file: Text
+}
+
+agent Ledger {
+  uses files, pay
+  limit spend $500 per run
+
+  fn read_invoice(file: Text) -> Invoice {
+    let lines = files.read("invoices/{file}").lines()
+    Invoice { vendor: lines[0].trim(), amount: parse_money(lines[1]), file: file }
+  }
+
+  fn main() {
+    var due: List[Invoice] = []
+    for f in files.list("invoices") {
+      due.push(read_invoice(f))
+    }
+    print("{due.len()} invoices to pay")
+
+    for inv in due {
+      ask "Pay {inv.vendor} {inv.amount}?" {
+        pay.send!(inv.vendor, inv.amount, "Invoice {inv.file}")
+        print("Paid {inv.vendor}")
+      } else {
+        print("Left {inv.vendor} for later")
+      }
+    }
+  }
+}
+
+test "pays only what you said yes to" {
+  trial.file("invoices/a.txt", "Figma\n$45.00")
+  trial.file("invoices/b.txt", "Fly.io\n$240.00")
+  trial.yes()
+  trial.no()
+  Ledger.run()
+  expect trial.did("pay.send $45.00 to Figma")
+  expect not trial.did("pay.send $240.00 to Fly.io")
+}
+
+test "a yes can't take it over its limit" {
+  trial.file("invoices/a.txt", "Oakline Fencing\n$4,860.00")
+  trial.yes()
+  expect stop "over this agent's limit" {
+    Ledger.run()
+  }
+}

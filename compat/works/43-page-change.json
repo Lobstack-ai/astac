@@ -1,0 +1,46 @@
+{
+ "agents": [
+  {
+   "name": "Jobs",
+   "uses": [
+    "web",
+    "notify"
+   ],
+   "can": [
+    "open acme.com",
+    "send you notifications"
+   ],
+   "asksFirst": [],
+   "sites": [
+    "acme.com"
+   ],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": "when https://acme.com/jobs changes",
+   "cron": null,
+   "tests": 2,
+   "needs": [
+    "page"
+   ],
+   "on": {
+    "kind": "page",
+    "of": "https://acme.com/jobs"
+   },
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "open",
+   "ok": true
+  },
+  {
+   "name": "closed",
+   "ok": true
+  }
+ ]
+}

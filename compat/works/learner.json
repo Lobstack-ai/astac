@@ -1,0 +1,48 @@
+{
+ "agents": [
+  {
+   "name": "Learner",
+   "uses": [
+    "mail",
+    "model",
+    "workshop"
+   ],
+   "can": [
+    "read email",
+    "ask an AI model, up to 20 times per run",
+    "write and test agents"
+   ],
+   "asksFirst": [
+    "install or change an agent",
+    "send email"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 20,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 3,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "never sends without a yes",
+   "ok": true
+  },
+  {
+   "name": "rewrites itself after three noes",
+   "ok": true
+  },
+  {
+   "name": "can't give itself anything new",
+   "ok": true
+  }
+ ]
+}
