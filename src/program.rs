@@ -128,7 +128,7 @@ fn follow(g: &mut Gathered, root: usize, carried: &[(String, &str)], me: Option<
             let d = |m: String| Err(Diag::new(m, i.at));
             if path.starts_with("astac/") {
                 d(format!("Astac has no part called \"{}\". It has: {}.", path, PARTS.iter().map(|p| p.0).collect::<Vec<_>>().join(", ")))
-            } else if packages::name_ok(first) {
+            } else if packages::full_name_ok(first) {
                 Err(Diag::new(if ver.is_empty() { format!("Which version of {}?", first) } else { format!("\"{}\" isn't an exact version.", ver) }, i.at).help(format!("Write all three numbers, like \"{}@1.0.0\". It stays that version until you change it.", first)))
             } else if from != root {
                 d("A package can only import parts that come with Astac, and other packages.".into())
@@ -316,6 +316,15 @@ pub struct Softer {
     pub changed: Vec<String>,
     /// Tests that were there and aren't any more, or say something else.
     pub tests: Vec<String>,
+}
+
+/// What a package's importer has to allow, or None when it isn't one.
+#[allow(dead_code)]
+pub fn needs_of(src: &str) -> Option<Vec<String>> {
+    let p = parser::parse(packages::split(src).0, 1).ok()?;
+    p.package.as_ref()?;
+    let sees = p.imports.iter().map(|i| (0, i.clone())).collect();
+    Some(packages::needs(&Module { name: String::new(), prog: p, sees, shared: Default::default() }).into_keys().collect())
 }
 
 /// Whether a package can be used as it is: read the way a program that imports it would.

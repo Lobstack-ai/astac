@@ -203,6 +203,24 @@ pub struct Pack {
     pub asks: Vec<String>,
 }
 
+impl Pack {
+    /// What it can do, in words. Nothing, when it can't touch anything itself.
+    pub fn words(&self) -> Vec<String> {
+        self.uses.iter().map(|u| able_or_app(u)).chain(self.asks.iter().map(|a| format!("{} (asks first)", a))).collect()
+    }
+}
+
+/// What a package may touch, looked at from a program that imports it.
+#[allow(dead_code)] // The Store asks, and the command line doesn't.
+pub fn package(src: &str, find: crate::program::Finder) -> Option<Pack> {
+    let id = crate::packages::own_id(src)?;
+    let text = crate::packages::text_of(src)?;
+    let uses = crate::program::needs_of(src)?;
+    let program = format!("import \"{}\"{}{}\nagent Reader {{\n  uses clock\n  fn main() {{ }}\n}}\n", id, if uses.is_empty() { "" } else { " uses " }, uses.join(", "));
+    let u = crate::program::load("reader.astc", &program, &|p| if p == crate::packages::file(&id) { Ok(text.clone()) } else { find(p) }).ok()?;
+    powers(&u.prog, &u.prog.agents[0]).packages.into_iter().find(|p| p.id == id)
+}
+
 /// Everything an agent could ever do, including through its team.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Powers {
@@ -390,7 +408,7 @@ impl Powers {
     pub fn built_with(&self, old: Option<&Powers>) -> Option<String> {
         let all: Vec<String> = self.packages.iter().map(|p| {
             let new = if old.is_some_and(|o| !o.packages.contains(p)) { " (new)" } else { "" };
-            let can: Vec<String> = p.uses.iter().map(|u| able_or_app(u)).chain(p.asks.iter().map(|a| format!("{} (asks first)", a))).collect();
+            let can = p.words();
             let may = if can.is_empty() { "can't touch anything itself".to_string() } else { format!("can {}", can.join(", ")) };
             format!("{}{}, which {}", crate::packages::plain(&p.id), new, may)
         }).collect();

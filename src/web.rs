@@ -247,6 +247,66 @@ fn rules(input: &str) -> String {
     format!("{{\"ok\":true,\"rules\":{},\"said\":[{}]}}", words(&u), said.join(","))
 }
 
+/// What the Store says about something somebody wants to publish: all of it read from the code.
+///   { source, files, old }   `files` are the packages there are, `old` the version that's in the Store now
+fn listing(input: &str) -> String {
+    let Some(i) = json::Json::parse(input) else { return oops("That isn't JSON.") };
+    let s = |k: &str| i.get(k).str().unwrap_or("");
+    let shelf: std::collections::BTreeMap<String, String> = i.get("files").list().iter().filter_map(|p| Some((p.list().first()?.str()?.to_string(), p.list().get(1)?.str()?.to_string())))
+        .filter(|(p, _)| p.starts_with(".astac/packages/")).collect();
+    let mut fs = Fs::Mem(shelf, 0);
+    let (src, old) = (s("source"), s("old"));
+    // Its own mistakes first, whatever it turns out to be.
+    if let Err(r) = program::load("program.astc", src, &interp::workshop::finder(&fs)) {
+        return format!("{{\"ok\":false,\"problems\":[{}]}}", r.problems.iter().map(|d| d.json(&r.sources)).collect::<Vec<_>>().join(","));
+    }
+    if let Some(id) = packages::own_id(src) {
+        return package_listing(&fs, &id, src, old);
+    }
+    if !old.is_empty() {
+        // Set down as it was put there, so the new one is held to it the way an installed agent's is.
+        let name = match program::load("old.astc", old, &program::no_files).map(|u| explain::lead(&u.prog).ok().flatten().map(|a| a.name.clone())) {
+            Ok(Some(n)) => n,
+            _ => return oops("The version in the Store can't be read."),
+        };
+        if interp::workshop::keep(&mut fs, &name, old, "", "", "").is_err() {
+            return oops("The version in the Store can't be read.");
+        }
+    }
+    let c = match interp::workshop::consider(&fs, src, 0, false) {
+        Ok(c) => c,
+        Err(m) => return oops(&m),
+    };
+    if !old.is_empty() && c.old.is_none() {
+        return oops(&format!("The version in the Store has another agent in it. This one is called {}.", c.now.name));
+    }
+    let new: Vec<String> = c.old.as_ref().map(|_| c.more.clone()).unwrap_or_default();
+    let held = c.held.as_ref().map(|h| format!("{{\"fails\":{},\"changed\":{},\"tests\":{}}}", json::maybe(h.fails.as_deref()), json::list(&h.softer.changed), json::list(&h.softer.tests))).unwrap_or("null".into());
+    format!("{{\"ok\":true,\"kind\":\"agent\",\"id\":{},\"source\":{},\"agent\":{},\"tests\":{},\"more\":{},\"held\":{}}}", q(&c.now.name), q(&c.source), c.now.json(), c.now.tests, json::list(&new), held)
+}
+
+fn package_listing(fs: &Fs, id: &str, src: &str, old: &str) -> String {
+    use interp::workshop::finder;
+    let refused = |r: program::Refused| format!("{{\"ok\":false,\"problems\":[{}]}}", r.problems.iter().map(|d| d.json(&r.sources)).collect::<Vec<_>>().join(","));
+    let u = match program::package_ok(src, &finder(fs)).and_then(|_| program::load("package.astc", src, &finder(fs))) {
+        Ok(u) => u,
+        Err(r) => return refused(r),
+    };
+    let ts = run_tests(&u.prog, 0);
+    if let Some((n, d)) = ts.iter().find_map(|t| t.problem.as_ref().map(|d| (&t.name, d))) {
+        return oops(&format!("A test failed. \"{}\": {}", n, d.msg));
+    }
+    let (Some(text), Some(now)) = (packages::text_of(src), explain::package(src, &finder(fs))) else { return oops("This package can't be read.") };
+    let was = explain::package(old, &finder(fs));
+    if !old.is_empty() && was.is_none() {
+        return oops("The version in the Store can't be read.");
+    }
+    let words = |p: &explain::Pack| -> Vec<String> { p.words() };
+    let more: Vec<String> = was.map(|w| { let had = words(&w); words(&now).into_iter().filter(|x| !had.contains(x)).collect() }).unwrap_or_default();
+    format!("{{\"ok\":true,\"kind\":\"package\",\"id\":{},\"source\":{},\"uses\":{},\"asksFirst\":{},\"can\":{},\"tests\":{},\"more\":{},\"imports\":{},\"held\":null}}", q(id), q(&text), json::list(&now.uses), json::list(&now.asks), json::list(&words(&now)), ts.len(), json::list(&more),
+        json::list(&u.prog.packages.iter().map(|p| p.0.clone()).collect::<Vec<_>>()))
+}
+
 static mut OUT: Vec<u8> = Vec::new();
 
 #[unsafe(no_mangle)]
@@ -276,6 +336,7 @@ pub extern "C" fn lob_call(p: *const u8, n: usize) -> *const u8 {
         "install" => install(&input[8..]),
         "rehearse" => rehearse(&input[9..]),
         "rules" => rules(&input[6..]),
+        "listing" => listing(&input[8..]),
         _ => go(g(0), g(1), g(2), g(3), g(4), g(5), &files),
     })
         .unwrap_or_else(|_| oops("Astac hit a problem inside itself. Nothing was changed."));

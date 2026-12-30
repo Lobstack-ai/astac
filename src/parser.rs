@@ -192,7 +192,7 @@ impl Parser {
                         return Err(Diag::new("A package starts with this line. Nothing goes before it.", s.to(at)));
                     }
                     if crate::packages::id(&id).is_none() {
-                        return Err(Diag::new(format!("\"{}\" isn't a package's name and version.", id), at).help("Small letters, numbers and dashes, then @ and three numbers, like \"dates@1.0.0\"."));
+                        return Err(Diag::new(format!("\"{}\" isn't a package's name and version.", id), at).help("Small letters, numbers and dashes, then @ and three numbers, like \"dates@1.0.0\". One for the Store has its maker in front: \"rowan/dates@1.0.0\"."));
                     }
                     p.package = Some((id, s.to(at)));
                 }

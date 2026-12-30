@@ -139,7 +139,12 @@ pub fn package(fs: &Fs, id: &str) -> Option<String> {
 
 /// The packages put in this folder.
 pub fn shelf(fs: &Fs) -> Vec<(String, String)> {
-    let mut v: Vec<(String, String)> = fs.names(SHELF).unwrap_or_default().iter().filter_map(|n| n.strip_suffix(".astc")).filter(|n| packages::id(n).is_some())
+    // One maker, one folder.
+    let all = fs.names(SHELF).unwrap_or_default().into_iter().flat_map(|n| {
+        if n.ends_with(".astc") { return vec![n]; }
+        fs.names(&format!("{}/{}", SHELF, n)).unwrap_or_default().into_iter().map(|f| format!("{}/{}", n, f)).collect()
+    }).collect::<Vec<_>>();
+    let mut v: Vec<(String, String)> = all.iter().filter_map(|n| n.strip_suffix(".astc")).filter(|n| packages::id(n).is_some())
         .filter_map(|n| Some((n.to_string(), fs.read(&format!("{}/{}.astc", SHELF, n)).ok()?))).collect();
     v.sort();
     v
