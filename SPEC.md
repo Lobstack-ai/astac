@@ -295,7 +295,7 @@ LobstackOS runs on a Linux kernel. The kernel and drivers stay in C and Rust, as
 ## 8. What's next
 
 1. **Mail and calendars from Google.**
-3. **Outside agents** (Claude, Codex, Copilot) as team members under the same rules.
-4. **The Store takes Astac programs**, with signed versions.
-5. **Compile to WebAssembly components**, so a capability an agent wasn't given isn't there at all.
-6. **A formatter and a language server.**
+2. **Outside agents** (Claude, Codex, Copilot) as team members under the same rules.
+3. **The Store takes Astac programs**, with signed versions.
+4. **Compile to WebAssembly components**, so a capability an agent wasn't given isn't there at all.
+5. **A formatter and a language server.**
