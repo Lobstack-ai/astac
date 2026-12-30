@@ -24,7 +24,7 @@ fn oops(msg: &str) -> String {
 /// mode: "check", "run", "debug", "test", "explain" or "guide". "debug" is "run" that also says every line it went through. Answers are "y"/"n" for the asks so far.
 fn go(mode: &str, src: &str, answers: &str, day: &str, time: &str, agent: &str, files: &[(String, String)]) -> String {
     if mode == "guide" {
-        return format!("{{\"ok\":true,\"guide\":{}}}", q(program::GUIDE));
+        return format!("{{\"ok\":true,\"guide\":{}}}", q(if src == "rules" { program::RULES_GUIDE } else { program::GUIDE }));
     }
     // A name starting with give: is something the agent needs, not a file.
     let (give, files): (Vec<_>, Vec<_>) = files.iter().cloned().partition(|f| f.0.starts_with("give:"));
@@ -218,6 +218,32 @@ fn ask_model(question: &str, about: &str) -> Option<String> {
     j.str().map(|s| s.to_string())
 }
 
+/// A workspace's rules.
+///   { source }                                        what each one says, or what's wrong with them
+///   { source, acts: [{ do, args, with, who, day, time }, …] }   what they say about each of these
+fn rules(input: &str) -> String {
+    use interp::rules::{act_of, json as words, judge, load, Say};
+    let Some(i) = json::Json::parse(input) else { return oops("That isn't JSON.") };
+    let u = match load(i.get("source").str().unwrap_or("")) {
+        Ok(u) => u,
+        Err(r) => return format!("{{\"ok\":false,\"problems\":[{}]}}", r.problems.iter().map(|d| d.json(&r.sources)).collect::<Vec<_>>().join(",")),
+    };
+    let said: Vec<String> = i.get("acts").list().iter().map(|j| {
+        let s = |k: &str| j.get(k).str().unwrap_or("");
+        let say = match act_of(j) {
+            Some((a, app)) => judge(&u, &a, app, s("who"), s("day"), s("time")),
+            // It isn't anything the rules can read, so nobody can say they allow it.
+            None => Say::Refuse(u.prog.rules[0].name.clone(), true),
+        };
+        match say {
+            Say::Fine => "{\"say\":\"fine\"}".into(),
+            Say::Ask(r) => format!("{{\"say\":\"ask\",\"rule\":{}}}", q(&r)),
+            Say::Refuse(r, broken) => format!("{{\"say\":\"refuse\",\"rule\":{},\"broken\":{},\"why\":{}}}", q(&r), broken, q(&interp::rules::why(&r, broken))),
+        }
+    }).collect();
+    format!("{{\"ok\":true,\"rules\":{},\"said\":[{}]}}", words(&u), said.join(","))
+}
+
 static mut OUT: Vec<u8> = Vec::new();
 
 #[unsafe(no_mangle)]
@@ -246,6 +272,7 @@ pub extern "C" fn lob_call(p: *const u8, n: usize) -> *const u8 {
         "live" => step(&input[5..], Some(ask_outside)),
         "install" => install(&input[8..]),
         "rehearse" => rehearse(&input[9..]),
+        "rules" => rules(&input[6..]),
         _ => go(g(0), g(1), g(2), g(3), g(4), g(5), &files),
     })
         .unwrap_or_else(|_| oops("Astac hit a problem inside itself. Nothing was changed."));

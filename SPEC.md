@@ -1,4 +1,4 @@
-# Astac 0.6: the language of LobstackOS
+# Astac 0.7: the language of LobstackOS
 
 Astac was called Lob until December 24, 2026. Files end in `.astc`.
 
@@ -201,6 +201,29 @@ app slack {
 - Whoever runs the program matches the declarations with the real app before it's installed. A declaration is a claim, and the language can't know whether it's true.
 - From the command line an app is files in the folder, like everything else: `apps/slack.list_channels.json` is what it answers, and what's sent is added to `apps/slack.sent.txt`.
 
+### Rules for a workspace (new in 0.7)
+
+A person can hold every Astac agent in a workspace to the same rules:
+
+```astac
+rule "No email outside the company after 6 pm" {
+  on mail.send(to)
+  refuse when not all_at(to, "northwind.co") and clock.time() >= "18:00"
+}
+```
+
+- **A rule can only tighten.** Its lines say `refuse` or `ask`, and there is no word for "allow". What an agent could do without the rules is the most it can do with them.
+- **Only a person sets them.** They live apart from every agent, no program can read or write them, and a program with a `rule` in it is refused.
+- **A rule is about one action** (`mail.send`), a whole capability (`pay`), or a connected app (`app slack.post_message`, `app stripe`). It sees what the action was given, `who` is acting, and the clock. It can't read a file, open a page or ask a model.
+- **Looked at twice.** Before a person is asked, so nobody is asked about something that can't happen. And again right before it's done, because a yes can come hours later. The clock is the real one at that moment, not the time the run started.
+- **What the program sees.** An `ask` a rule is against is a no, and its `else` runs. A file it may not read, or anything else without a `!`, doesn't work out, and `else` covers it. A `!` action refused after the yes stops the run.
+- **Receipts** say `Blocked` and name the rule, never `Declined`, so an agent that learns from what people turned down doesn't learn from a rule.
+- **A rule that can't be worked out is a refusal.** If the file itself can't be read, nothing runs.
+
+`astac rules rules.astc` sets them for a folder, `astac rules` shows them, and `astac guide rules` is how to write one.
+
+**What this doesn't promise.** A rule covers the action it names. An agent that may run code, or that can send email some other way such as through a connected app, needs a rule about that too. And rules hold agents written in Astac, not other kinds.
+
 ## 5. What LobstackOS provides
 
 | Capability | Actions |
@@ -248,6 +271,7 @@ astac install digest.astc --folder ./desk  install it, or a new version of it
 astac start Digest --folder ./desk          run an installed agent
 astac agents, history and restore           see versions and go back
 astac allow and disallow                    payments that don't need to ask
+astac rules, rules <file> and rules off      what every agent here is held to
 astac guide                                 the language on one page, for people and models
 ```
 

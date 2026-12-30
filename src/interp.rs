@@ -24,6 +24,9 @@ pub mod rehearse;
 // Payments a person has allowed ahead of time.
 #[path = "allow.rs"]
 pub mod allow;
+// Rules for a whole workspace.
+#[path = "rules.rs"]
+pub mod rules;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Key {
@@ -268,6 +271,10 @@ pub struct Runtime<'p> {
     pub waiting_all: bool,
     /// The limit that would stop it after a yes, if one would.
     pub waiting_stops: Option<String>,
+    /// The workspace's rules, when this is where they're kept to.
+    pub rules: Option<std::rc::Rc<crate::program::Unit>>,
+    /// The rule that answered the last question, instead of a person.
+    by_rule: Option<String>,
     /// Set when the outside is real. See live.rs.
     pub live: Option<live::Live>,
     /// Set while working out what a yes would do. Nothing really happens then.
@@ -410,6 +417,8 @@ impl<'p> Runtime<'p> {
             echo: true,
             clock: Box::new(now_utc),
             waiting: None,
+            rules: None,
+            by_rule: None,
             waiting_allows: vec![],
             installed: false,
             counted: false,
@@ -913,7 +922,15 @@ impl<'p> Runtime<'p> {
                     return fail(live::AHEAD, *span);
                 }
                 let (acts, all, stops) = if self.trial { (vec![], false, None) } else { self.look_ahead(then, env) };
-                if all && stops.is_none() && self.may_pay(&acts) {
+                if let Some((rule, broken)) = self.rule_against(&acts) {
+                    self.say(format!("  {} wanted to ask: {}  -> {}", self.agent.as_deref().unwrap_or("This program"), q, rules::why(&rule, broken)));
+                    self.receipt("ask", format!("{} (rule: {})", q, rule), Status::Blocked);
+                    return match els {
+                        Some(b) => self.block(b, env),
+                        None => Ok(Val::Nothing),
+                    };
+                }
+                if all && stops.is_none() && !self.rule_asks(&acts) && self.may_pay(&acts) {
                     self.permitted = Some(acts);
                     self.approved += 1;
                     let r = self.block(then, env);
@@ -943,7 +960,10 @@ impl<'p> Runtime<'p> {
                     self.approved -= 1;
                     r?
                 } else {
-                    self.receipt("ask", q, Status::Declined);
+                    match self.by_rule.take() {
+                        Some(rule) => self.receipt("ask", format!("{} (rule: {})", q, rule), Status::Blocked),
+                        None => self.receipt("ask", q, Status::Declined),
+                    }
                     match els {
                         Some(b) => self.block(b, env)?,
                         None => Val::Nothing,
@@ -1371,6 +1391,9 @@ impl<'p> Runtime<'p> {
                 status = Status::YourPermission;
             }
         }
+        if self.rules.is_some() {
+            self.keep_rules(&act, irreversible, span)?;
+        }
         if self.live.is_some() && (app.is_some() || live::outside(cap) || (cap, op) == ("workshop", "rehearse")) {
             if cap == "model" {
                 self.may_ask_model(span)?;
@@ -1531,10 +1554,20 @@ impl<'p> Runtime<'p> {
             ("memory" | "notify" | "workshop" | "trial", _) => return self.system(cap, op, &args, status, span),
             ("clock", "today") => Val::Text((self.clock)().0),
             ("clock", "time") => Val::Text((self.clock)().1),
+            ("clock", "weekday") => Val::Text(weekday(&(self.clock)().0).into()),
             _ => unreachable!("checked"),
         };
         Ok(result)
     }
+}
+
+/// The name of a day like "2026-12-31". Sakamoto's method.
+fn weekday(day: &str) -> &'static str {
+    let n: Vec<i64> = day.split('-').filter_map(|p| p.parse().ok()).collect();
+    let [y, m @ 1..=12, d] = n[..] else { return "" };
+    let y = if m < 3 { y - 1 } else { y };
+    let at = (y + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4][m as usize - 1] + d).rem_euclid(7);
+    ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][at as usize]
 }
 
 pub fn parse_money(t: &str) -> Option<i64> {

@@ -167,7 +167,7 @@ impl Parser {
         (at == 0 || src.as_bytes().get(at - 1) == Some(&b'\n'))
             && match self.peek() {
                 Tok::Fn | Tok::Type | Tok::Agent => true,
-                Tok::Ident(w) => matches!(w.as_str(), "app" | "enum" | "import" | "test"),
+                Tok::Ident(w) => matches!(w.as_str(), "app" | "enum" | "import" | "test" | "rule"),
                 _ => false,
             }
     }
@@ -185,6 +185,7 @@ impl Parser {
                     self.bump();
                     p.imports.push(self.plain_text("a file in quotes, like \"shared/invoices.astc\" or \"astac/text\"")?);
                 }
+                Tok::Ident(w) if w == "rule" => p.rules.push(self.rule_decl()?),
                 Tok::Ident(w) if w == "test" => {
                     let s = self.bump().span;
                     let (name, _) = self.plain_text("what the test shows, in quotes")?;
@@ -201,6 +202,66 @@ impl Parser {
             }
         }
         Ok(())
+    }
+
+    fn rule_decl(&mut self) -> R<RuleDecl> {
+        let start = self.bump().span;
+        let (name, name_span) = self.plain_text("what the rule is for, in quotes")?;
+        self.expect(&Tok::LBrace, "'{'")?;
+        if !self.word("on") {
+            return Err(Diag::new(format!("A rule starts with what it's about, but found {}.", tok_name(self.peek())), self.span()).help("Write on mail.send(to), on pay, or on app slack.post_message(with)."));
+        }
+        let on = self.bump().span;
+        let app = self.word("app") && matches!(self.peek_at(1), Tok::Ident(_));
+        if app {
+            self.bump();
+        }
+        let (cap, _) = self.any_word("what it's about, like mail or pay")?;
+        let mut op = None;
+        let mut with = Vec::new();
+        if self.eat(&Tok::Dot) {
+            op = Some(self.any_word("an action, like send")?.0);
+            self.eat(&Tok::Bang);
+            if self.eat(&Tok::LParen) {
+                self.depth += 1;
+                while !self.at(&Tok::RParen) {
+                    with.push(self.ident("a name for what the action takes")?);
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                }
+                self.depth -= 1;
+                self.expect(&Tok::RParen, "')'")?;
+            }
+        }
+        let on = on.to(self.prev_span());
+        let mut lines = Vec::new();
+        while !self.at(&Tok::RBrace) {
+            let refuse = self.word("refuse");
+            if !refuse && !self.at(&Tok::Ask) {
+                return Err(Diag::new(format!("Expected refuse or ask here, but found {}.", tok_name(self.peek())), self.span())
+                    .help("All a rule can do is refuse something, or have a person asked: refuse when …, refuse always, ask when … or ask always. It can't allow anything."));
+            }
+            let from = self.bump().span;
+            if self.word("always") {
+                let s = from.to(self.bump().span);
+                lines.push(RuleLine { refuse, when: None, words: (s.start, s.end), span: s });
+                continue;
+            }
+            if !self.word("when") {
+                return Err(Diag::new(format!("Expected when or always here, but found {}.", tok_name(self.peek())), self.span()).help("For example: refuse when amount > $500."));
+            }
+            self.bump();
+            let first = self.span().start;
+            let cond = self.expr()?;
+            let end = self.prev_span();
+            lines.push(RuleLine { refuse, when: Some(cond), words: (first, end.end), span: from.to(end) });
+        }
+        let end = self.expect(&Tok::RBrace, "'}'")?;
+        if lines.is_empty() {
+            return Err(Diag::new("This rule doesn't say what to do.", start.to(end)).help("Add a line like refuse when amount > $500."));
+        }
+        Ok(RuleDecl { name, name_span, app, cap, op, with, lines, on, span: start.to(end) })
     }
 
     fn map_types(&mut self) -> R<(TypeExpr, TypeExpr, Span)> {

@@ -67,6 +67,8 @@ capability model {
 capability clock {
   fn today() -> Text
   fn time() -> Text
+  // "Monday"
+  fn weekday() -> Text
 }
 
 // ---- New in 0.3 ----

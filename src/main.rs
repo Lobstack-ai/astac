@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use diag::{Diag, Sources};
-use interp::{allow, run_tests, workshop, Approver, Receipt, Runtime};
+use interp::{allow, rules, run_tests, workshop, Approver, Receipt, Runtime};
 use program::Unit;
 use vfs::Fs;
 
@@ -100,6 +100,7 @@ Write
                                  each line, newest first. Nothing real happens
   astac explain <file>           Say in plain words what it can do
   astac guide                    The whole language on one page, for a person or a model
+  astac guide rules              The same for the rules of a workspace
 
 Run
   astac run <file>               Check it, then run it
@@ -118,6 +119,12 @@ Payments without asking
                                  to an amount each time and each day. Someone new,
                                  or anything over, still asks
   astac disallow <Name> <payee>  Take it back
+
+Rules for every agent in this folder
+  astac rules                    What they are
+  astac rules <file>             Set them. A rule can only refuse something, or have
+                                 you asked first. Times are in UTC
+  astac rules off                Take them all away
 
 Options
   --folder <dir>        The only folder the program may touch (default: here)
@@ -199,7 +206,7 @@ fn go() -> ExitCode {
             Ok(())
         }
         "guide" => {
-            print!("{}", program::GUIDE);
+            print!("{}", if o.words.first().is_some_and(|w| w == "rules") { program::RULES_GUIDE } else { program::GUIDE });
             Ok(())
         }
         "new" => new(&o),
@@ -224,6 +231,7 @@ fn go() -> ExitCode {
         "history" => history(&o),
         "restore" => restore(&o),
         "allow" => allow_cmd(&o),
+        "rules" => rules_cmd(&o),
         "disallow" => disallow(&o),
         other => Err((2, format!("astac doesn't know the command '{}'.\n\n{}", other, HELP))),
     };
@@ -353,6 +361,7 @@ fn go_run(o: &Opts, u: &Unit, installed: bool) -> Out {
     let mut rt = Runtime::new(&u.prog, target, approver, o.folder.clone());
     rt.installed = installed;
     rt.model_command = o.model.clone();
+    rt.rules = kept_rules(&o.folder)?.map(std::rc::Rc::new);
     let args = rt.give(&o.give).map_err(|m| (2, m))?;
     let result = rt.run_with(args);
     if let Ok(v) = &result {
@@ -460,6 +469,47 @@ fn allow_cmd(o: &Opts) -> Out {
     }
     println!("Done. Take it back with: astac disallow {} {}", a.agent, a.payee);
     allow::set(&mut fs, a).map_err(|e| (1, format!("Couldn't save it: {}.", e)))
+}
+
+/// The folder's rules. If they're there and can't be read, nothing runs: it can't be known what they said.
+fn kept_rules(folder: &Path) -> Result<Option<Unit>, (u8, String)> {
+    let at = folder.join(rules::FILE);
+    if std::fs::symlink_metadata(&at).is_err() {
+        return Ok(None);
+    }
+    let src = std::fs::read_to_string(&at).map_err(|e| (1, format!("This folder's rules can't be read, so nothing ran: {}.", e.to_string().to_lowercase())))?;
+    rules::load(&src).map(Some).map_err(|r| (1, format!("This folder's rules can't be read, so nothing ran.\n\n{}", r.text())))
+}
+
+fn rules_cmd(o: &Opts) -> Out {
+    let mut fs = Fs::Disk(o.folder.clone());
+    let Some(what) = o.words.first() else {
+        match kept_rules(&o.folder)? {
+            Some(u) if o.json => println!("{}", rules::json(&u)),
+            Some(u) => print!("{}", rules::text(&u)),
+            None => println!("{}", if o.json { "[]" } else { "There are no rules here." }),
+        }
+        return Ok(());
+    };
+    if what == "off" {
+        if yes(o, "Take every rule away?") {
+            if fs.exists(rules::FILE) {
+                fs.remove(rules::FILE).map_err(|e| (1, format!("Couldn't take them away: {}.", e)))?;
+            }
+            println!("There are no rules here now.");
+        }
+        return Ok(());
+    }
+    let src = read(what)?;
+    let u = rules::load(&src).map_err(|r| (1, r.text()))?;
+    print!("{}", rules::text(&u));
+    if !yes(o, "\nHold every agent in this folder to these?") {
+        println!("Nothing changed.");
+        return Ok(());
+    }
+    fs.write(rules::FILE, &src).map_err(|e| (1, format!("Couldn't save them: {}.", e)))?;
+    println!("Done. See them with: astac rules");
+    Ok(())
 }
 
 fn disallow(o: &Opts) -> Out {

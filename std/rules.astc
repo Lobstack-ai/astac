@@ -1,0 +1,19 @@
+// Comes with every rules file, without importing it.
+
+// Every address this goes to is at that domain: all_at("Ana <ana@northwind.co>", "northwind.co").
+// Anything it can't read as an address counts as somebody else's.
+fn all_at(to: Text, domain: Text) -> Bool {
+  let end = "@" + domain.replace("@", "").trim().lower()
+  var any = false
+  for part in to.replace(";", ",").replace("\n", ",").split(",") {
+    var one = part.trim().lower()
+    if one.is_empty() { continue }
+    if one.contains("<") or one.contains(">") {
+      if one.split("<").len() != 2 or one.split(">").len() != 2 or not one.ends_with(">") { return false }
+      one = (one.split("<").last() else "").replace(">", "").trim()
+    }
+    if one.split("@").len() != 2 or one.contains(" ") or not one.ends_with(end) { return false }
+    any = true
+  }
+  any
+}

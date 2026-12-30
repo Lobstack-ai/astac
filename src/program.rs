@@ -9,6 +9,8 @@ use crate::parser;
 
 pub const PRELUDE: &str = include_str!("prelude.astc");
 pub const GUIDE: &str = include_str!("guide.md");
+/// The same for a workspace's rules.
+pub const RULES_GUIDE: &str = include_str!("rules.md");
 
 /// Parts that come with Astac: import "astac/text".
 pub const PARTS: &[(&str, &str)] = &[
@@ -16,6 +18,9 @@ pub const PARTS: &[(&str, &str)] = &[
     ("astac/judge", include_str!("../std/judge.astc")),
     ("astac/build", include_str!("../std/build.astc")),
 ];
+
+/// What every rules file can use.
+const FOR_RULES: &str = include_str!("../std/rules.astc");
 
 pub struct Unit {
     pub sources: Sources,
@@ -83,6 +88,7 @@ fn read_all(name: &str, src: &str, find: Finder) -> Result<(Sources, Program), R
                 prog.caps.append(&mut p.caps);
                 prog.fns.append(&mut p.fns);
                 prog.agents.append(&mut p.agents);
+                prog.rules.append(&mut p.rules);
                 // An imported file's tests stay with that file.
                 todo.append(&mut p.imports);
             }
@@ -102,7 +108,32 @@ pub fn guarded<T>(f: impl FnOnce() -> T) -> Option<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
 }
 
+/// A workspace's rules. See rules.rs.
+pub fn load_rules(src: &str) -> Result<Unit, Refused> {
+    let (mut sources, mut prog) = read_all("rules.astc", src, &no_files)?;
+    let id = sources.files.len();
+    sources.files.push(("astac/rules".into(), FOR_RULES.into()));
+    prog.fns.append(&mut parser::parse(FOR_RULES, id).expect("it comes with Astac").fns);
+    if prog.rules.is_empty() {
+        return Err(Refused { sources, problems: vec![Diag::new("There are no rules here.", crate::diag::Span::default()).help("A rule looks like this: rule \"Nobody pays more than $500\" { on pay.send(to, amount)  refuse when amount > $500 }, with each part on its own line.")] });
+    }
+    let system = parser::parse(PRELUDE, 0).expect("the prelude is valid");
+    let problems = crate::interp::rules::as_functions(&system, &mut prog);
+    if !problems.is_empty() {
+        return Err(Refused { sources, problems });
+    }
+    check(sources, prog)
+}
+
 fn finish(sources: Sources, prog: Program) -> Result<Unit, Refused> {
+    if let Some(r) = prog.rules.first() {
+        let d = Diag::new("Rules are for a whole workspace, so they don't go in a program.", r.span).help("A person sets them, apart from any agent. To limit this agent, use its limit and sites lines.");
+        return Err(Refused { sources, problems: vec![d] });
+    }
+    check(sources, prog)
+}
+
+fn check(sources: Sources, prog: Program) -> Result<Unit, Refused> {
     let system = parser::parse(PRELUDE, 0).expect("the prelude is valid");
     let problems = guarded(|| Checker::new().check(&system, &prog))
         .unwrap_or_else(|| vec![Diag::new("Astac hit a problem inside itself while checking this program.", crate::diag::Span::default())]);

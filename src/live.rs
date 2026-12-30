@@ -173,7 +173,11 @@ impl<'p> Runtime<'p> {
     pub(super) fn ask_live(&mut self, q: &str, span: Span) -> R<bool> {
         let j = self.next(Want::Ask, span)?;
         match (j.get("ask").str(), j.get("yes")) {
-            (Some(a), Json::Bool(yes)) if a == q => Ok(*yes),
+            (Some(a), Json::Bool(yes)) if a == q => {
+                let rule = j.get("rule").str().map(|s| s.to_string());
+                self.by_rule = rule.filter(|_| !*yes);
+                Ok(*yes)
+            }
             _ => fail(CHANGED, span),
         }
     }
@@ -187,6 +191,13 @@ impl<'p> Runtime<'p> {
         if *j.get("denied") == Json::Bool(true) {
             self.receipt(what, args.first().map(|a| short(&a.to_string())).unwrap_or_default(), Status::Declined);
             return fail(format!("You said no to {}, so it stopped there.", what), span);
+        }
+        if let (Json::Bool(false), Some(rule)) = (j.get("ok"), j.get("rule").str()) {
+            // One of the workspace's rules. Whoever does things for real keeps them.
+            self.receipt(what, format!("{} (rule: {})", act.detail(), rule), Status::Blocked);
+            let d = Diag::new(short(j.get("error").str().unwrap_or("A rule doesn't allow this.")), span);
+            let permanent = what.split_once('.').is_some_and(|(c, o)| self.is_permanent(c, o));
+            return Err(if permanent { Ctrl::Fail(d) } else { Ctrl::Miss(d) });
         }
         if *j.get("ok") != Json::Bool(true) {
             return Err(Ctrl::Miss(Diag::new(short(j.get("error").str().unwrap_or("It didn't work.")), span)));
