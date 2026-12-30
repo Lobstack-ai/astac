@@ -52,6 +52,7 @@ fn about(r: &RuleDecl) -> String {
         ("calendar", "add") => "add an event",
         ("code", "run") => "run code",
         ("model", "answer") => "ask an AI model",
+        ("helper", "ask") => "give another agent a job",
         ("notify", "tell") => "send you a notification",
         (c, o) => explain::permanent(c, o).unwrap_or("do this"),
     }.into()
@@ -227,6 +228,8 @@ impl Words<'_> {
             ("web", "address") => "the address",
             ("web", "text") => "what’s being sent",
             ("model", "about") => "what it gives the model",
+            ("helper", "who") => "who it asks",
+            ("helper", "job") => "the job",
             (_, "amount") => "the amount",
             (_, "subject" | "note" | "text" | "title" | "day" | "time" | "command" | "message" | "question") => return Some((format!("the {}", own), true)),
             _ => return None,

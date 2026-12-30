@@ -1,4 +1,4 @@
-# Astac 0.7: the language of LobstackOS
+# Astac 0.8: the language of LobstackOS
 
 Astac was called Lob until December 24, 2026. Files end in `.astc`.
 
@@ -105,7 +105,8 @@ match state {
 - **An installed agent carries its packages.** Their text goes after the program's own, word for word, each from its `package` line on. So an agent never changes because a package did.
 - **A version never changes.** An install is refused if the package it carries isn't the same as the one that's here under that name.
 - The install question names each package and what it can touch.
-- A package can import other packages and the parts that come with Astac, and no files beside it. Two can't import each other. It can use what LobstackOS provides, not connected apps: the program does that and hands over what came back. Rules can't use packages.
+- A package can import other packages and the parts that come with Astac, and no files beside it. Two can't import each other. Rules can't use packages.
+- **A package can use a connected app** (new in 0.8). It declares the actions it uses, as a program does, and the import says so: `import "channels@1.0.0" uses slack`. Each file can call only what it declares itself, so a package can't use an action because the program has it, nor the other way round. Two files that declare the same action differently are refused. The install question lists every action any of them declares.
 - A new version of an agent is held to the old one's tests with everything only those tests use, and the packages the old one had. Nothing in the new version stands in for them. The question says which old tests changed or went, and which parts they rely on changed.
 
 **Lines, not semicolons.** Each statement goes on its own line. Inside `( )` and `[ ]` a statement can span several lines.
@@ -150,10 +151,21 @@ An agent can't start itself: saving into the folder it watches stops it.
 
 `team Reader, Writer` lets an agent hand work to others with `Reader.run("…")`. An agent's `main` can take values and give one back.
 
-- Nobody on a team can use a capability or open a website that the agent handing out the work can't. The checker refuses the program, and the runtime checks again.
+- Nobody on a team can use a capability, open a website or ask a helper that the agent handing out the work can't. The checker refuses the program, and the runtime checks again.
 - A yes given to one agent never counts for another. Each asks for itself.
 - Payments count against the limits of everyone up the line, for the whole run.
 - Teams can't go round in a circle.
+
+### Helpers (new in 0.8)
+
+`helpers "Codex", "Claude"` lets an agent give a job to agents outside the program with `helper.ask("Codex", "…")`. It waits, and gets the answer back as text.
+
+- **They are named up front.** The install question says who, and that they work with their own permissions. A name that isn't on the line is refused, by the checker when it's written out and by the runtime when it's worked out.
+- **What a helper may do isn't this agent's to give.** It uses its own tools and asks the person itself. So a helper can do things the agent that asked can't, and that is what the person says yes to when they install it.
+- **Its answer is only text.** It can't answer an `ask`, and it's no proof that the job was done. Check it: run the tests, read the file.
+- A new version that adds a helper says so. A team can't ask a helper its lead can't.
+- One run can give out 10 jobs. Rules can hold them: `on helper.ask(name, job)`.
+- In a test nobody is there unless `trial.helper("…")` says what they answer.
 
 ### Tests (new in 0.3)
 
@@ -305,7 +317,7 @@ LobstackOS runs on a Linux kernel. The kernel and drivers stay in C and Rust, as
 ## 8. What's next
 
 1. **Mail and calendars from Google.**
-2. **Outside agents** (Claude, Codex, Copilot) as team members under the same rules.
+2. **Any app can run Astac**: a written contract, and a test kit that says whether an app follows it.
 3. **The Store takes Astac programs**, with signed versions.
 4. **Compile to WebAssembly components**, so a capability an agent wasn't given isn't there at all.
 5. **A formatter and a language server.**

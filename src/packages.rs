@@ -10,7 +10,9 @@
 //      The agent that calls it still needs the same on its own uses line.
 //   2. Its names are its own. It can't call into the program that imports it,
 //      and two packages can use the same name for different things.
-//   3. It holds functions, types and enums. No agents, apps or rules.
+//   3. It holds functions, types and enums. No agents or rules.
+//   4. A connected app is only what each file declares of it. A package can't call
+//      an action it doesn't declare because the program does, nor the other way round.
 //
 // `link` gives every name that isn't the program's own a hidden mark in front,
 // saying where it's from. After that, the checker and the runtime see one
@@ -152,6 +154,9 @@ struct Link<'a> {
     /// The program's agents, which come before anything imported.
     agents: &'a HashSet<String>,
     shared: &'a HashSet<String>,
+    /// Every action of a connected app anybody here declares, and the ones this module does.
+    apps: &'a HashSet<(String, String)>,
+    acts: &'a HashSet<(String, String)>,
     /// What the program itself imports.
     main: &'a [(usize, Option<Vec<String>>)],
     problems: Vec<Diag>,
@@ -316,7 +321,16 @@ impl Link<'_> {
                         let s = *s;
                         self.name(n, What::Fn, s)
                     }
-                    Expr::Field(o, _, _) => self.owner(o),
+                    Expr::Field(o, op, s) => {
+                        let s = *s;
+                        if let Expr::Ident(app, _) = &**o {
+                            if self.apps.contains(&(app.clone(), op.clone())) && !self.scopes.iter().any(|x| x.contains(app)) && !self.acts.contains(&(app.clone(), op.clone())) && self.mods[self.me].0 != OLD_TESTS && self.problems.len() < MOST {
+                                self.problems.push(Diag::new(format!("{}.{} isn't declared in this file.", app, op), s)
+                                    .help(format!("Each file says what it uses of an app: app {} {{ fn {}(…) }}. What another file declares is that file's.", app, op)));
+                            }
+                        }
+                        self.owner(o)
+                    }
                     c => self.expr(c),
                 }
                 args.iter_mut().for_each(|a| self.expr(a));
@@ -433,14 +447,15 @@ pub fn link(mut mods: Vec<Module>, system: &Program) -> Result<Program, Vec<Diag
         }
         if m.is_package() {
             let p = &m.prog;
-            let bad = p.agents.first().map(|a| ("agents", a.span)).or(p.caps.first().map(|c| ("apps", c.span))).or(p.rules.first().map(|r| ("rules", r.span)));
+            let bad = p.agents.first().map(|a| ("agents", a.span)).or(p.rules.first().map(|r| ("rules", r.span)));
             if let Some((what, s)) = bad {
                 problems.push(Diag::new(format!("A package can't have {}. It holds functions, types and enums.", what), s).help("Put it in the program that imports the package."));
             }
-            // Apps belong to whoever connected them, and trial to whoever's tests they are.
-            let other = p.fns.iter().flat_map(|f| f.uses.iter().flatten()).find(|(u, _)| u == "trial" || !system.caps.iter().any(|c| c.name == *u));
+            // Trial belongs to whoever's tests they are, and an app has to be declared right here.
+            let mine = |u: &str| system.caps.iter().any(|c| c.name == u) || p.caps.iter().any(|c| c.app && c.name == u);
+            let other = p.fns.iter().flat_map(|f| f.uses.iter().flatten()).find(|(u, _)| u == "trial" || !mine(u));
             if let Some((u, s)) = other {
-                problems.push(Diag::new(format!("A package can't use {}.", u), *s).help("It can use what LobstackOS provides, like files or mail. Let the program use a connected app, and hand the package what came back."));
+                problems.push(Diag::new(format!("A package can't use {}.", u), *s).help("It can use what LobstackOS provides, like files or mail. For a connected app, declare what you use of it: app slack { fn … }."));
             }
         }
         // The program's own names are looked at by the checker. These would be hidden from it by their marks.
@@ -472,11 +487,13 @@ pub fn link(mut mods: Vec<Module>, system: &Program) -> Result<Program, Vec<Diag
     })).collect();
     let packages: Vec<(String, Vec<String>)> = mods.iter().zip(&all).filter(|(m, _)| m.is_package()).map(|(m, n)| (m.name.clone(), n.keys().cloned().collect())).collect();
     let mut out = Program::default();
+    let declared: Vec<HashSet<(String, String)>> = mods.iter().map(|m| m.prog.caps.iter().filter(|c| c.app).flat_map(|c| c.ops.iter().map(|o| (c.name.clone(), o.name.clone()))).collect()).collect();
+    let apps: HashSet<(String, String)> = declared.iter().flatten().cloned().collect();
     let seen_by = |m: &Module| -> Vec<(usize, Option<Vec<String>>)> { m.sees.iter().map(|(at, i)| (*at, i.only.as_ref().map(|o| o.iter().map(|x| x.0.clone()).collect()))).collect() };
     let main = seen_by(&mods[0]);
     for (me, m) in mods.iter_mut().enumerate() {
         let sees = seen_by(m);
-        let mut l = Link { mods: &names, sees: &sees, me, system: &known, scopes: vec![HashSet::new()], agent: HashSet::new(), agents: &agents, shared: if m.name == OLD_TESTS { &m.shared } else { &none }, main: &main, problems: vec![] };
+        let mut l = Link { mods: &names, sees: &sees, me, system: &known, scopes: vec![HashSet::new()], agent: HashSet::new(), agents: &agents, shared: if m.name == OLD_TESTS { &m.shared } else { &none }, main: &main, apps: &apps, acts: &declared[me], problems: vec![] };
         let p = &mut m.prog;
         p.fns.iter_mut().for_each(|f| l.func(f));
         p.types.iter_mut().flat_map(|t| &mut t.fields).for_each(|f| l.ty(&mut f.ty));
@@ -508,7 +525,9 @@ pub fn link(mut mods: Vec<Module>, system: &Program) -> Result<Program, Vec<Diag
         out.fns.append(&mut p.fns);
         out.types.append(&mut p.types);
         out.enums.append(&mut p.enums);
-        out.caps.append(&mut p.caps);
+        if let Err(d) = merge(&mut out.caps, &mut p.caps, me, &names) {
+            problems.push(d);
+        }
         out.agents.append(&mut p.agents);
         out.rules.append(&mut p.rules);
         // Everybody else's tests stay with their own file.
@@ -523,6 +542,34 @@ pub fn link(mut mods: Vec<Module>, system: &Program) -> Result<Program, Vec<Diag
     out.packages.sort();
     problems.truncate(MOST);
     if problems.is_empty() { Ok(out) } else { Err(problems) }
+}
+
+/// One app is one app, whoever declares it. Two files that say different things about an action can't both be right.
+fn merge(all: &mut Vec<CapDecl>, new: &mut Vec<CapDecl>, me: usize, names: &[(String, Names)]) -> Result<(), Diag> {
+    fn said(t: &TypeExpr) -> String {
+        match t {
+            TypeExpr::Named(n, _) => n.clone(),
+            TypeExpr::List(a, _) => format!("List[{}]", said(a)),
+            TypeExpr::Map(a, b, _) => format!("Map[{}, {}]", said(a), said(b)),
+        }
+    }
+    let whole = |o: &OpSig| (o.irreversible, o.params.iter().map(|p| (p.name.clone(), said(&p.ty))).collect::<Vec<_>>(), o.ret.as_ref().map(said));
+    for c in new.drain(..) {
+        // The program's own mistakes, like one app twice in one file, are the checker's to say.
+        let Some(at) = all.iter().position(|x| me != 0 && x.app && c.app && x.name == c.name) else {
+            all.push(c);
+            continue;
+        };
+        for o in c.ops {
+            match all[at].ops.iter().find(|x| x.name == o.name) {
+                Some(x) if whole(x) == whole(&o) => {}
+                Some(_) => return Err(Diag::new(format!("\"{}\" declares {}.{} differently from another file here.", names[me].0, c.name, o.name), o.span)
+                    .help("An action is the app's own, so everybody has to declare it the same: what it's given, what it gives back, and whether it needs !.")),
+                None => all[at].ops.push(o),
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What a package gives, for whoever writes a program: each function as written, and the words above it.

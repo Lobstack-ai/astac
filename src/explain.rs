@@ -12,6 +12,8 @@ use crate::json;
 
 /// How many questions an agent may ask a model in one run, if it doesn't say.
 pub const MODEL_LIMIT: i64 = 100;
+/// Most jobs one run may give its helpers. Each is a whole run of another agent.
+pub const HELPER_LIMIT: i64 = 10;
 
 /// Everything that can't be undone, and how a person would say it.
 pub const PERMANENT: &[(&str, &str, &str)] = &[
@@ -39,6 +41,7 @@ fn able(cap: &str) -> &'static str {
         "calendar" => "read the calendar and add events",
         "code" => "run code in a sandbox",
         "model" => "ask an AI model",
+        "helper" => "ask other agents for help",
         "clock" => "see the date and time",
         "memory" => "keep notes for itself",
         "notify" => "send you notifications",
@@ -227,6 +230,8 @@ pub struct Powers {
     pub name: String,
     pub uses: Vec<String>,
     pub sites: Vec<String>,
+    /// Agents outside the program it may hand a job to. They follow their own settings, not this agent's.
+    pub helpers: Vec<String>,
     /// None when it can pay without a limit.
     pub spend: Option<i64>,
     pub model: i64,
@@ -282,6 +287,7 @@ pub fn powers(prog: &Program, a: &AgentDecl) -> Powers {
         name: a.name.clone(),
         uses: a.uses.iter().map(|u| u.0.clone()).collect(),
         sites: a.sites.iter().map(|s| s.0.clone()).collect(),
+        helpers: a.helpers.iter().map(|h| h.0.clone()).collect(),
         spend: a.spend_limit.map(|l| l.0),
         // Its team's questions count against its own limit, so this is all of them.
         model: if a.uses.iter().any(|u| u.0 == "model") { a.model_limit.map(|l| l.0).unwrap_or(MODEL_LIMIT) } else { 0 },
@@ -322,6 +328,16 @@ pub fn reached_by_agents(prog: &Program) -> BTreeSet<String> {
     }).collect()
 }
 
+/// What one agent asked, another does with powers of its own, and the card says so.
+fn helps(who: &[String]) -> String {
+    let names = match who {
+        [a] => a.clone(),
+        [rest @ .., last] => format!("{} and {}", rest.join(", "), last),
+        [] => "other agents".into(),
+    };
+    format!("give work to {}, with {} own permissions", names, if who.len() == 1 { "its" } else { "their" })
+}
+
 fn reads_words(app: &str, ops: &[&String]) -> String {
     let ops: Vec<String> = ops.iter().map(|o| o.strip_prefix(&format!("{}_", app)).unwrap_or(o).replace('_', " ")).collect();
     format!("read from {} ({})", app_name(app), ops.join(", "))
@@ -348,7 +364,8 @@ impl Powers {
     pub fn more_than(&self, old: &Powers) -> Vec<String> {
         let mut v = Vec::new();
         for u in self.uses.iter().filter(|u| !old.uses.contains(u)) {
-            if !self.is_app(u) {
+            // Those say who or what on their own lines.
+            if !self.is_app(u) && u != "helper" {
                 v.push(able(u).to_string());
             }
         }
@@ -366,6 +383,9 @@ impl Powers {
         }
         for s in self.sites.iter().filter(|s| !site_ok(&s.to_lowercase(), &old.sites)) {
             v.push(format!("open {}", s));
+        }
+        for h in self.helpers.iter().filter(|h| !crate::check::helper_ok(h, &old.helpers)) {
+            v.push(helps(&[h.clone()]));
         }
         if self.pays() && old.pays() {
             match (old.spend, self.spend) {
@@ -391,6 +411,7 @@ impl Powers {
     pub fn can(&self) -> Vec<String> {
         self.uses.iter().map(|u| match u.as_str() {
             "web" => format!("open {}", self.sites.join(", ")),
+            "helper" => helps(&self.helpers),
             "pay" => match self.spend {
                 Some(l) => format!("pay people, up to {} per run", money(l)),
                 None => "pay people, with no limit".into(),
@@ -420,6 +441,8 @@ impl Powers {
         let can = self.can();
         s.push_str(&format!("  Can: {}.\n", if can.is_empty() { "nothing outside itself".into() } else { can.join("; ") }));
         s.push_str(&match self.permanent.len() {
+            // What a helper does is asked about by the helper.
+            0 if !self.helpers.is_empty() => format!("  Asks first: never, because it does nothing permanent itself. {} asks for what it does.\n", self.helpers.join(" or ")),
             0 => "  Asks first: never, because it does nothing permanent.\n".to_string(),
             _ => format!("  Asks first, every time: {}.\n", self.permanent.join(", ")),
         });
@@ -440,8 +463,8 @@ impl Powers {
     /// The same facts for the Store listing and the install screen.
     pub fn json(&self) -> String {
         let when = self.runs.as_deref().and_then(crate::check::when);
-        format!("{{\"name\":{},\"uses\":{},\"can\":{},\"asksFirst\":{},\"sites\":{},\"limit\":{},\"modelLimit\":{},\"team\":{},\"builds\":{},\"runs\":{},\"cron\":{},\"tests\":{},\"needs\":{},\"on\":{},\"packages\":[{}],\"apps\":[{}]}}",
-            json::q(&self.name), json::list(&self.uses), json::list(&self.can()), json::list(&self.permanent), json::list(&self.sites),
+        format!("{{\"name\":{},\"uses\":{},\"can\":{},\"asksFirst\":{},\"sites\":{},\"helpers\":{},\"limit\":{},\"modelLimit\":{},\"team\":{},\"builds\":{},\"runs\":{},\"cron\":{},\"tests\":{},\"needs\":{},\"on\":{},\"packages\":[{}],\"apps\":[{}]}}",
+            json::q(&self.name), json::list(&self.uses), json::list(&self.can()), json::list(&self.permanent), json::list(&self.sites), json::list(&self.helpers),
             json::maybe(self.spend.map(money).as_deref()), self.model, json::list(&self.team), json::list(&self.builds),
             json::maybe(self.runs.as_deref()), json::maybe(match &when { Some(When::Time(c)) => Some(c.as_str()), _ => None }), self.tests, json::list(&self.needs),
             when.as_ref().map(|w| w.json()).unwrap_or("null".into()),

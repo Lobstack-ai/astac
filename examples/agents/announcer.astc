@@ -1,0 +1,68 @@
+// Claude writes the announcement. This checks it says everything and is short enough, and saves it only then.
+// Claude works with its own permissions, and nothing is posted anywhere.
+agent Announcer {
+  uses helper, files, notify, clock
+  helpers "Claude"
+
+  fn main() {
+    let items = (files.read("release.txt") else "").lines().filter(l => l.trim() != "")
+    if items.is_empty {
+      notify.tell("There's nothing in release.txt to announce.")
+      return
+    }
+    let job = "Write an announcement of at most 60 words for these changes. Name each one word for word, and answer with the announcement only:\n{items.join("\n")}"
+    var todo = job
+    for i in 0..3 {
+      let post = helper.ask("Claude", todo) else {
+        notify.tell("Claude isn't available, so there's no announcement yet.")
+        return
+      }
+      let wrong = problems(post, items)
+      if wrong == "" {
+        let name = "announcements/{clock.today()}.txt"
+        files.save(name, post)
+        notify.tell("The announcement is in {name}. Read it before you post it.")
+        return
+      }
+      todo = "{job}\n\nYour last one wasn't right. {wrong}"
+    }
+    notify.tell("Three tries, and the announcement still leaves something out. Nothing was saved.")
+  }
+
+  // What it says about its own work doesn't count. This does.
+  fn problems(post: Text, items: List[Text]) -> Text {
+    if post.split(" ").len > 60 { return "It's over 60 words." }
+    let missing = items.filter(x => not post.lower().contains(x.trim().lower()))
+    if missing.is_empty { "" } else { "It doesn't mention: {missing.join(", ")}." }
+  }
+}
+
+test "saves one that says everything" {
+  trial.file("release.txt", "Dark mode\nFaster search\n")
+  trial.helper("Out now: dark mode, and faster search.")
+  Announcer.run()
+  expect trial.read("announcements/2026-01-05.txt") == "Out now: dark mode, and faster search."
+}
+
+test "sends it back when something is missing" {
+  trial.file("release.txt", "Dark mode\nFaster search\n")
+  trial.helper("I checked everything and it's perfect. Dark mode is here!")
+  trial.helper("Dark mode is here, with faster search.")
+  Announcer.run()
+  expect trial.read("announcements/2026-01-05.txt") == "Dark mode is here, with faster search."
+}
+
+test "saves nothing it can't stand behind" {
+  trial.file("release.txt", "Dark mode\n")
+  trial.helper("Big news!")
+  trial.helper("Bigger news!")
+  trial.helper("The biggest news!")
+  Announcer.run()
+  expect not trial.did("files.save")
+}
+
+test "says so when nobody is there" {
+  trial.file("release.txt", "Dark mode\n")
+  Announcer.run()
+  expect trial.did("notify.tell \"Claude isn't available")
+}

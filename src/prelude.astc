@@ -59,6 +59,12 @@ capability code {
   fn push!(message: Text)
 }
 
+// Another agent in Lobstack, such as Claude, Codex or Copilot. It does the job
+// with its own tools and its own permissions, and asks the person itself.
+capability helper {
+  fn ask(who: Text, job: Text) -> Text
+}
+
 // The model is picked on the agent's page. Here you only ask it things.
 capability model {
   fn answer(question: Text, about: Text) -> Text
@@ -163,6 +169,8 @@ capability trial {
   fn data(json: Text) -> Data
   // The model's next answer. Call it again for the one after that.
   fn model(answer: Text)
+  // What a helper answers next. Call it again for the one after that.
+  fn helper(answer: Text)
   // What the next workshop.rehearse gives back.
   fn rehearsal(better: Int, worse: Int, text: Text)
   // The person's next answer to an ask. With none left, the answer is no.

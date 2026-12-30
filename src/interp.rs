@@ -206,6 +206,7 @@ struct Frame {
     name: String,
     uses: Vec<String>,
     sites: Vec<String>,
+    helpers: Vec<String>,
     builds: Vec<String>,
     spend_limit: Option<i64>,
     model_limit: i64,
@@ -217,6 +218,7 @@ impl Frame {
             name: a.name.clone(),
             uses: a.uses.iter().map(|u| u.0.clone()).collect(),
             sites: a.sites.iter().map(|s| s.0.clone()).collect(),
+            helpers: a.helpers.iter().map(|h| h.0.clone()).collect(),
             builds: a.builds.iter().map(|b| b.0.clone()).collect(),
             spend_limit: a.spend_limit.map(|l| l.0),
             model_limit: a.model_limit.map(|l| l.0).unwrap_or(explain::MODEL_LIMIT),
@@ -254,6 +256,7 @@ pub struct Runtime<'p> {
     /// By agent, for the whole run, so calling one again doesn't start its limit over.
     spent: HashMap<String, i64>,
     asked: HashMap<String, i64>,
+    asked_helpers: i64,
     approved: usize,
     approver: Approver,
     pub receipts: Vec<Receipt>,
@@ -293,6 +296,7 @@ pub struct Runtime<'p> {
     allows: HashMap<*const Block, Vec<String>>,
     trial: bool,
     answers: std::collections::VecDeque<String>,
+    helped: std::collections::VecDeque<String>,
     /// What workshop.rehearse gives back in a test.
     rehearsals: std::collections::VecDeque<Val>,
     app_answers: HashMap<String, std::collections::VecDeque<String>>,
@@ -332,6 +336,7 @@ pub fn run_tests(prog: &Program, nest: usize) -> Vec<TestResult> {
         rt.fixed_clock("2026-01-05", "09:00");
         rt.frames[0].uses = vec!["*".into()];
         rt.frames[0].sites = vec!["*".into()];
+        rt.frames[0].helpers = vec!["*".into()];
         let r = crate::program::guarded(|| rt.block(&t.body, &mut vec![HashMap::new()]));
         let problem = match r.unwrap_or_else(|| fail("Astac hit a problem inside itself while running this test.", t.span)) {
             Err(Ctrl::Fail(d)) | Err(Ctrl::Miss(d)) => Some(d),
@@ -404,6 +409,7 @@ impl<'p> Runtime<'p> {
                 name: String::new(),
                 uses: prog.fns.iter().find(|f| f.name == "main").and_then(|f| f.uses.as_ref()).map(|u| u.iter().map(|x| x.0.clone()).collect()).unwrap_or_default(),
                 sites: vec![],
+                helpers: vec![],
                 builds: vec![],
                 spend_limit: None,
                 model_limit: explain::MODEL_LIMIT,
@@ -411,6 +417,7 @@ impl<'p> Runtime<'p> {
             lead: agent.map(|a| a.name.clone()).unwrap_or_default(),
             spent: HashMap::new(),
             asked: HashMap::new(),
+            asked_helpers: 0,
             approved: 0,
             approver,
             receipts: vec![],
@@ -428,6 +435,7 @@ impl<'p> Runtime<'p> {
             model_command: None,
             trial: false,
             answers: Default::default(),
+            helped: Default::default(),
             rehearsals: Default::default(),
             app_answers: HashMap::new(),
             nest: 0,
@@ -546,6 +554,7 @@ impl<'p> Runtime<'p> {
             // Each run a test starts is a run of its own, so its limits start again.
             self.spent.clear();
             self.asked.clear();
+            self.asked_helpers = 0;
             self.starts_on = starts_on(a);
         }
         self.frames.push(Frame::of(a));
@@ -1283,6 +1292,23 @@ impl<'p> Runtime<'p> {
         page_file(url).ok_or_else(|| Ctrl::Fail(Diag::new(format!("\"{}\" isn't an address Astac can open.", url), span)))
     }
 
+    /// Only the agents on its helpers line, and on the line of everyone who handed this work down. Second lock: the checker looks too.
+    fn may_ask_helper(&mut self, who: &str, job: &str, span: Span) -> R<()> {
+        if self.frames.iter().any(|f| !f.helpers.iter().any(|h| h == "*") && !crate::check::helper_ok(who, &f.helpers)) {
+            self.receipt("helper.ask", format!("{} (not on its list)", workshop::one_line(who)), Status::Blocked);
+            return fail(format!("{} isn't one of this agent's helpers, so it wasn't asked.", workshop::one_line(who)), span);
+        }
+        if job.trim().is_empty() {
+            return fail(format!("There's nothing for {} to do: the job is empty.", workshop::one_line(who)), span);
+        }
+        if self.asked_helpers >= explain::HELPER_LIMIT {
+            self.receipt("helper.ask", format!("over the limit of {} per run", explain::HELPER_LIMIT), Status::Blocked);
+            return fail(format!("This agent already asked its helpers {} times in this run, which is the most it can.", explain::HELPER_LIMIT), span);
+        }
+        self.asked_helpers += 1;
+        Ok(())
+    }
+
     /// The limits on a payment. They hold even after a yes.
     fn may_spend(&mut self, action: &str, args: &[Val], span: Span) -> R<()> {
         let Val::Money(amt) = args[1] else { unreachable!() };
@@ -1401,6 +1427,9 @@ impl<'p> Runtime<'p> {
         if self.live.is_some() && (app.is_some() || live::outside(cap) || (cap, op) == ("workshop", "rehearse")) {
             if cap == "model" {
                 self.may_ask_model(span)?;
+            }
+            if cap == "helper" {
+                self.may_ask_helper(&text(0), &text(1), span)?;
             }
             let v = self.do_live(act.clone(), app, span)?;
             if (cap, op) == ("pay", "send") {
@@ -1553,6 +1582,14 @@ impl<'p> Runtime<'p> {
                 // The model an agent uses is picked on its page, not in its code.
                 let s = self.ask_model(&text(0), &text(1), span)?;
                 self.receipt(&action, format!("\"{}\"", text(0)), status);
+                Val::Text(s.trim_end().to_string())
+            }
+            ("helper", "ask") => {
+                self.may_ask_helper(&text(0), &text(1), span)?;
+                let Some(s) = self.helped.pop_front() else {
+                    return Err(Ctrl::Miss(Diag::new(format!("{} isn't here to ask.", text(0)), span)));
+                };
+                self.receipt(&action, act.detail(), status);
                 Val::Text(s.trim_end().to_string())
             }
             ("memory" | "notify" | "workshop" | "trial", _) => return self.system(cap, op, &args, status, span),

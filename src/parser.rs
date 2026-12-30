@@ -439,7 +439,7 @@ impl Parser {
         let start = self.expect(&Tok::Agent, "agent")?;
         let (name, _) = self.ident("an agent name")?;
         self.expect(&Tok::LBrace, "'{'")?;
-        let mut a = AgentDecl { name, uses: vec![], spend_limit: None, model_limit: None, team: vec![], builds: vec![], sites: vec![], runs: None, fns: vec![], span: start };
+        let mut a = AgentDecl { name, uses: vec![], spend_limit: None, model_limit: None, team: vec![], builds: vec![], sites: vec![], helpers: vec![], runs: None, fns: vec![], span: start };
         while !self.at(&Tok::RBrace) {
             match self.peek() {
                 Tok::Uses => {
@@ -487,6 +487,15 @@ impl Parser {
                         }
                     }
                 }
+                Tok::Ident(w) if w == "helpers" => {
+                    self.bump();
+                    loop {
+                        a.helpers.push(self.plain_text("an agent's name in quotes, like \"Codex\"")?);
+                        if !self.eat(&Tok::Comma) {
+                            break;
+                        }
+                    }
+                }
                 Tok::Ident(w) if w == "team" => {
                     self.bump();
                     a.team.push(self.ident("an agent's name")?);
@@ -508,7 +517,7 @@ impl Parser {
                 }
                 t => {
                     return Err(Diag::new(
-                        format!("Inside an agent, expected uses, sites, runs, limit, team, builds or fn, but found {}.", tok_name(t)),
+                        format!("Inside an agent, expected uses, sites, helpers, runs, limit, team, builds or fn, but found {}.", tok_name(t)),
                         self.span(),
                     ))
                 }

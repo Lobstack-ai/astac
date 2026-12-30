@@ -5,7 +5,7 @@ Thanks for looking. Astac is licensed under [Apache-2.0](./LICENSE), and contrib
 ## Before you start
 
 - **Bugs and small fixes:** open a pull request.
-- **Anything that changes the language:** open an issue first, and say what someone can't write today. A language is easy to add to and hard to take away from.
+- **Anything that changes the language:** open an issue first. [GOVERNANCE.md](./GOVERNANCE.md) says what goes in it. A language is easy to add to and hard to take away from.
 
 ## The rules a change can't break
 
