@@ -103,6 +103,8 @@ pub struct AgentDecl {
     pub builds: Vec<(String, Span)>,
     /// The only websites this agent may open or send to.
     pub sites: Vec<(String, Span)>,
+    /// The agents outside this program it may hand a job to, by their names in Lobstack.
+    pub helpers: Vec<(String, Span)>,
     /// When LobstackOS starts it, in plain words: "every weekday at 8:00".
     pub runs: Option<(String, Span)>,
     pub fns: Vec<FnDecl>,

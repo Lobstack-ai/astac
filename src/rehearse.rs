@@ -149,6 +149,7 @@ fn answer(rt: &mut Runtime, w: &live::Want) -> Json {
                 }
                 past.unknown = Some(match a.what.as_str() {
                     "model.answer" => "it asks the model something new".into(),
+                    "helper.ask" => "it gives another agent a new job".into(),
                     w => format!("it uses {} for something the old run didn't", w),
                 });
             }

@@ -96,6 +96,7 @@ fn say(s: State) -> Text {
 - `calendar`: `events(day)` gives `List[Event]` (`title`, `day`, `time`). `add(title, day, time) invite!(who, title, day, time) remove!(title, day)`
 - `code`: `run(command)` gives `Outcome` (`ok`, `text`). `push!(message)`
 - `model`: `answer(question, about)` gives Text
+- `helper`: `ask(who, job)` gives another agent in Lobstack a job, like Claude, Codex or Copilot, waits, and gives back its answer as Text. Put who on a line under `uses`: `helpers "Codex", "Claude"`. It can't see this program or its files, so say everything it needs in the job. It works with its own permissions and asks the person itself. It can be wrong or not there, so use an `else` and check what comes back before relying on it. 10 jobs per run at most.
 - `memory`: `save(name, text) read(name) names() forget(name)`, kept between runs
 - `notify`: `tell(text)` lets the person know something without waiting
 - `clock`: `today()` gives `"2026-12-31"`, `time()` gives `"09:41"`, `weekday()` gives `"Monday"`
@@ -110,8 +111,8 @@ app slack {
 - `workshop`: `guide() check(program) test(program) agents() program(name) past(name) rehearse(program, name) propose(program, why) install!(program, why)`. `check` gives `ok`, `problems`, `summary`, `needs`, `permanent`. `test` gives `ok`, `passed`, `failed`, `text`. `past` gives a list with `day`, `time`, `who`, `action`, `detail` and `status`, which is `Allowed`, `You approved`, `Declined`, `Blocked`, or `Stopped` for a run that broke off, with `detail` like `line 12`. For any other agent, `detail` is empty otherwise. `rehearse` tries a program on runs that agent already did, with nothing real happening, and gives `runs`, `same`, `better`, `worse`, `different`, `unknown`, `text`. It doesn't work out when no runs are kept. `install!` gives true or false.
 
 ## Tests
-A test runs in a made-up world. Nothing in it is real, an `ask` with no answer set up is a no, and a `model.answer` with no answer set up doesn't work out.
-- Set up: `trial.file(path, text) trial.mail(from, subject, body) trial.page(address, text) trial.event(title, day, time) trial.code(command, ok, text) trial.model(answer) trial.app(action, answer) trial.yes() trial.no() trial.today(day) trial.remember(agent, name, text)`
+A test runs in a made-up world. Nothing in it is real, an `ask` with no answer set up is a no, and a `model.answer` or `helper.ask` with no answer set up doesn't work out.
+- Set up: `trial.file(path, text) trial.mail(from, subject, body) trial.page(address, text) trial.event(title, day, time) trial.code(command, ok, text) trial.model(answer) trial.helper(answer) trial.app(action, answer) trial.yes() trial.no() trial.today(day) trial.remember(agent, name, text)`
 - What an app sends back is JSON in raw text: `trial.app("slack.list_channels", """{"channels": []}""")`. `trial.data(json)` makes Data to start an agent with a row. What was done reads like `trial.did("slack.post_message channel_id C1, text Hello")`.
 - For agents that build agents: `trial.installed(program) trial.past(agent, action, detail, status) trial.rehearsal(better, worse, text)`
 - Each `trial.yes()` or `trial.no()` answers one `ask`, in order. `workshop.install!` takes two: LobstackOS asks once more, in its own words.
@@ -132,7 +133,7 @@ A package is shared code with a name and an exact version: `import "dates@1.0.0"
 - Its functions are called by name: `add_days("2026-12-31", 1)`.
 - One that touches something says so on the import: `import "bills@2.1.0" uses files`. Your agent needs the same on its own `uses` line. One with no `uses` on its import needs nothing on yours.
 - If two packages have a function with the same name, take only what you need from one: `import "tables@1.0.0" only table, cell`. Your own functions come before a package's.
-- To write one, start the file with `package "dates@1.0.0"`, then the functions, each with a `//` line above it that says what it does, and tests. It can't have an agent, use a connected app or import a file.
+- To write one, start the file with `package "dates@1.0.0"`, then the functions, each with a `//` line above it that says what it does, and tests. It can't have an agent or import a file. One that uses a connected app declares the actions it uses, as a program does, and the import says so: `import "channels@1.0.0" uses slack`. The program declares only what it uses of that app itself.
 
 ## Common mistakes
 - Leaving the quotes off `runs "every hour"`.

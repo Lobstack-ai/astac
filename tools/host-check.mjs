@@ -133,3 +133,12 @@ console.log(`The build that runs for real works. 5,000 actions: ${ms} ms, ${Math
   assert.equal(r.same, 1, JSON.stringify(r))
   assert.deepEqual(asked.map((a) => [a.state, a.question]), [["model", "Greet them"]])
 }
+
+// A helper is asked by name, once each, and never one that isn't on the line.
+const help = `agent H {\n  uses helper, files\n  helpers "Codex"\n  fn main() -> Text {\n    let who = files.read("who.txt") else "Codex"\n    helper.ask(who, "Fix it") else "nobody"\n  }\n}`
+const askedOf = (who, back) => { const wants = []; const { end } = live({ source: help }, (w) => { wants.push(w.want.do); return w.want.do === "files.read" ? { ...w.want, ok: true, value: who } : { ...w.want, ...back } }); return [wants.filter((x) => x === "helper.ask").length, end] }
+assert.deepEqual((([n, e]) => [n, e.gave])(askedOf("codex", { ok: true, value: "Fixed" })), [1, "Fixed"])
+assert.equal(askedOf("Codex", { ok: false, error: "Codex is busy." })[1].gave, "nobody")
+const [n, end] = askedOf("Payroll", { ok: true, value: "x" })
+assert.ok(n === 0 && /isn't one of this agent's helpers/.test(end.stopped?.msg ?? end.problem?.msg ?? JSON.stringify(end)), JSON.stringify(end))
+console.log("Helpers are asked by name.")

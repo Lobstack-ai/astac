@@ -98,6 +98,7 @@ pub struct Checker {
     pub agent_fns: HashMap<String, HashMap<String, Sig>>,
     pub agent_uses: HashMap<String, Vec<String>>,
     pub agent_sites: HashMap<String, Vec<String>>,
+    pub agent_helpers: HashMap<String, Vec<String>>,
     pub agent_team: HashMap<String, Vec<String>>,
     errors: Vec<Diag>,
 }
@@ -228,6 +229,17 @@ pub fn site_of(url: &str) -> Option<String> {
     if !h.contains('.') || !plain_site(&h) { None } else { Some(h) }
 }
 
+/// Names are people's, so capitals don't count.
+pub fn helper_ok(who: &str, helpers: &[String]) -> bool {
+    helpers.iter().any(|h| h.to_lowercase() == who.trim().to_lowercase())
+}
+
+/// A name that can stand on an install card and only be read as a name.
+fn plain_name(s: &str) -> bool {
+    !s.is_empty() && s.chars().count() <= 40 && s.trim() == s && !s.contains("  ")
+        && s.chars().all(|c| c.is_alphanumeric() || " .-_'’".contains(c)) && s.chars().any(|c| c.is_alphanumeric())
+}
+
 pub fn site_ok(host: &str, sites: &[String]) -> bool {
     sites.iter().any(|s| { let s = s.to_lowercase(); host == s || host.ends_with(&format!(".{}", s)) })
 }
@@ -243,6 +255,7 @@ impl Checker {
             agent_fns: HashMap::new(),
             agent_uses: HashMap::new(),
             agent_sites: HashMap::new(),
+            agent_helpers: HashMap::new(),
             agent_team: HashMap::new(),
             enums: HashMap::new(),
             errors: Vec::new(),
@@ -398,6 +411,24 @@ impl Checker {
                     self.err(Diag::new(format!("\"{}\" isn't a website name.", s), *sp).help("Write just the name, like \"ecb.europa.eu\". It covers everything under that name."));
                 }
             }
+            let helps = uses.iter().any(|u| u == "helper");
+            if helps && a.helpers.is_empty() {
+                let at = a.uses.iter().find(|(n, _)| n == "helper").unwrap().1;
+                self.err(Diag::new(format!("{} can ask other agents for help, but doesn't say which.", a.name), at)
+                    .help("Add a line under uses, like: helpers \"Codex\", \"Claude\". People see it before they install the agent."));
+            } else if !helps && !a.helpers.is_empty() {
+                self.err(Diag::new("This agent lists helpers but can't ask them.", a.helpers[0].1).help("Add helper to its uses line, or remove helpers."));
+            }
+            for (i, (h, sp)) in a.helpers.iter().enumerate() {
+                if !plain_name(h) {
+                    self.err(Diag::new(format!("\"{}\" can't be an agent's name.", h), *sp).help("Write the name the agent has in Lobstack, like \"Codex\"."));
+                } else if a.helpers[..i].iter().any(|x| x.0.to_lowercase() == h.to_lowercase()) {
+                    self.err(Diag::new(format!("{} is on this line twice.", h), *sp));
+                } else if prog.agents.iter().any(|x| x.name.to_lowercase() == h.to_lowercase()) {
+                    self.err(Diag::new(format!("{} is in this program, so it isn't a helper.", h), *sp).help(format!("Put it on the team line, and hand it work with {}.run(…).", h)));
+                }
+            }
+            self.agent_helpers.insert(a.name.clone(), a.helpers.iter().map(|h| h.0.clone()).collect());
             self.agent_sites.insert(a.name.clone(), a.sites.iter().map(|(s, _)| s.clone()).collect());
             if let Some((r, sp)) = &a.runs {
                 match when(r) {
@@ -488,6 +519,11 @@ impl Checker {
                     self.err(Diag::new(format!("{} can't be on {}'s team, because it opens {} and {} can't.", n, a.name, site, a.name), *s)
                         .help(format!("Add \"{}\" to {}'s sites line.", site, a.name)));
                 }
+            }
+            let helpers: Vec<String> = a.helpers.iter().map(|h| h.0.clone()).collect();
+            for (h, _) in t.helpers.iter().filter(|h| !helper_ok(&h.0, &helpers)) {
+                self.err(Diag::new(format!("{} can't be on {}'s team, because it asks {} for help and {} can't.", n, a.name, h, a.name), *s)
+                    .help(format!("Add \"{}\" to {}'s helpers line.", h, a.name)));
             }
             // Does the work ever come back around to this agent?
             let mut seen: Vec<&str> = vec![];
@@ -1313,6 +1349,9 @@ impl Checker {
                             if cap == "web" {
                                 self.address(args.first(), ctx);
                             }
+                            if cap == "helper" {
+                                self.helper(args.first(), ctx);
+                            }
                             return sig.ret;
                         }
                         if self.agent_fns.contains_key(cap) {
@@ -1333,6 +1372,17 @@ impl Checker {
                 self.err(Diag::new("Only functions and actions can be called.", other.span()));
                 Ty::Unknown
             }
+        }
+    }
+
+    /// So is the name of a helper.
+    fn helper(&mut self, a: Option<&Expr>, ctx: &Ctx) {
+        let (Some(Expr::Text(segs, s)), Some(agent)) = (a, &ctx.agent) else { return };
+        let [TextSeg::Lit(t)] = segs.as_slice() else { return };
+        let helpers = self.agent_helpers.get(agent).cloned().unwrap_or_default();
+        if !helpers.is_empty() && !helper_ok(t, &helpers) {
+            self.err(Diag::new(format!("{} isn't one of {}'s helpers.", t, agent), *s)
+                .help(format!("It can ask: {}. Add \"{}\" to its helpers line if it really needs it.", helpers.join(", "), t)));
         }
     }
 

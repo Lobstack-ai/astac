@@ -39,7 +39,7 @@ fn receipt_val(f: &[&str]) -> Val {
     record("PastAction", vec![("day", g(0)), ("time", g(1)), ("who", g(2)), ("action", g(3)), ("detail", g(4)), ("status", g(5))])
 }
 
-fn one_line(s: &str) -> String {
+pub(super) fn one_line(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
 
@@ -550,6 +550,7 @@ impl<'p> Runtime<'p> {
             "event" => self.fs.append("calendar.txt", &format!("{}\t{}\t{}\n", one_line(&text(1)), one_line(&text(2)), one_line(&text(0)))).expect(mem),
             "code" => self.fs.write(&format!("code/{}.txt", slug(&text(0))), &format!("{}\n{}", if args[1] == Val::Bool(true) { "ok" } else { "failed" }, text(2))).expect(mem),
             "model" => self.answers.push_back(text(0)),
+            "helper" => self.helped.push_back(text(0)),
             // An answer that isn't for one of this program's apps would sit there unnoticed.
             "app" => {
                 let known = text(0).split_once('.').is_some_and(|(a, o)| self.apps.get(a).is_some_and(|c| c.ops.iter().any(|x| x.name == o)));
@@ -630,7 +631,7 @@ pub fn question(c: &Candidate, src: &str, who: &str, why: &str) -> String {
         (None, true) => "It can't touch anything outside itself.".to_string(),
         (None, false) => format!("It can: {}.", c.more.join("; ")),
     };
-    let asks = if p.permanent.is_empty() { "It does nothing permanent.".to_string() } else { format!("It asks you first, every time, to: {}.", p.permanent.join(", ")) };
+    let asks = if p.permanent.is_empty() && !p.helpers.is_empty() { format!("It does nothing permanent itself. {} works with its own permissions and asks you itself.", p.helpers.join(" or ")) } else if p.permanent.is_empty() { "It does nothing permanent.".to_string() } else { format!("It asks you first, every time, to: {}.", p.permanent.join(", ")) };
     let built = p.built_with(c.old.as_ref().map(|o| &o.1)).map(|b| format!("\nIt's built with {}.", b)).unwrap_or_default();
     let runs = p.runs.as_ref().map(|r| format!(" It runs by itself {}.", r)).unwrap_or_default();
     let mut held = String::new();

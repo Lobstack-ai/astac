@@ -94,7 +94,7 @@ fn read_value(what: &str, j: &Json) -> Option<Val> {
         "mail.inbox" => list(&|x| texts("Email", &["from", "subject", "body"], x)),
         "calendar.events" => list(&|x| texts("Event", &["title", "day", "time"], x)),
         "files.list" => list(&|x| Some(Val::Text(x.str()?.to_string()))),
-        "files.read" | "web.read" | "model.answer" => Some(Val::Text(j.str()?.to_string())),
+        "files.read" | "web.read" | "model.answer" | "helper.ask" => Some(Val::Text(j.str()?.to_string())),
         "files.exists" => if let Json::Bool(b) = j { Some(Val::Bool(*b)) } else { None },
         "workshop.rehearse" => {
             let n = |k: &str| if let Json::Num(x) = j.get(k) { Some(Val::Int(*x as i64)) } else { None };
@@ -135,7 +135,7 @@ pub fn only_reads(cap: &str, op: &str) -> bool {
 
 /// Whether the outside does this one. The rest is worked out right here.
 pub fn outside(cap: &str) -> bool {
-    matches!(cap, "files" | "mail" | "pay" | "web" | "calendar" | "code" | "model" | "notify")
+    matches!(cap, "files" | "mail" | "pay" | "web" | "calendar" | "code" | "model" | "helper" | "notify")
 }
 
 /// How looking ahead stops where it can't see further.
