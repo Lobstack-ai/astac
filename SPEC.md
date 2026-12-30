@@ -317,7 +317,7 @@ LobstackOS runs on a Linux kernel. The kernel and drivers stay in C and Rust, as
 ## 8. What's next
 
 1. **Mail and calendars from Google.**
-2. **Any app can run Astac**: a written contract, and a test kit that says whether an app follows it.
+2. **Any app can run Astac**: a written contract, and a test kit that says whether an app follows it. Drafts of both are here: [HOSTS.md](./HOSTS.md) and `kit/`.
 3. **The Store takes Astac programs**, with signed versions.
 4. **Compile to WebAssembly components**, so a capability an agent wasn't given isn't there at all.
 5. **A formatter and a language server.**

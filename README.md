@@ -29,6 +29,7 @@ cargo test
   - Agents that work on agents: `builder` makes them, `learner` improves itself, `coach` improves the others, `store-review` checks what people want to publish.
 - `jobs/`: 60 jobs in plain words with hidden tests, to see which model writes the best Astac. `node tools/jobs.mjs --self` checks them.
 - `examples/refused/`: programs the checker refuses on purpose, to show the rules.
+- `HOSTS.md` and `kit/`: how to run Astac in your own app, a small app that does, and a test kit that says whether yours gets it right. Drafts for 0.9.
 - `std/`: the parts that come with Astac, written in Astac.
 - `src/prelude.astc`: the capabilities LobstackOS gives every program.
 
