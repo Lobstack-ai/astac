@@ -100,7 +100,7 @@ const uses = 'import "dates@1.0.0"\nagent P {\n  uses clock\n  fn main() { print
 assert.match(call("install", { source: uses, files: [] }).problems[0].msg, /isn't here/)
 i = call("install", { source: uses, files: shelf, by: "Smith", why: "x", day: "2026-12-26" })
 assert.match(i.question, /built with dates 1\.0\.0, which can't touch anything itself/)
-assert.deepEqual(i.agent.packages, [{ name: "dates@1.0.0", uses: [] }])
+assert.deepEqual(i.agent.packages, [{ name: "dates@1.0.0", uses: [], asksFirst: [] }])
 n = call("step", { source: i.source, day: "2026-12-26", time: "09:00", give: {}, files: [], journal: [{ do: "clock.today", args: [], ok: true, value: "2026-12-26" }] })
 assert.deepEqual([n.state, n.out], ["done", ["2026-12-26+1"]], JSON.stringify(n))
 assert.equal(call("install", { source: i.source.replace("+1", "+2"), files: shelf }).ok, false)

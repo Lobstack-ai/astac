@@ -433,11 +433,18 @@ fn add(o: &Opts) -> Out {
     if bad > 0 {
         return Err((1, format!("{} of its tests failed, so nothing was added. See: astac test {}", bad, file)));
     }
-    let id = workshop::add_package(&mut Fs::Disk(o.folder.clone()), &src).map_err(|m| (1, m))?;
-    // Whoever writes an agent here has to find these too.
-    for (n, t) in program::carried(&program::whole(&file, &src, &beside(&file)).map_err(|r| (1, r.text()))?) {
-        workshop::add_package(&mut Fs::Disk(o.folder.clone()), &t).map_err(|m| (1, format!("{} needs {}. {}", id, n, m)))?;
+    // What it imports goes first, so whoever writes an agent here finds that too.
+    let mut left = program::carried(&program::whole(&file, &src, &beside(&file)).map_err(|r| (1, r.text()))?);
+    let mut fs = Fs::Disk(o.folder.clone());
+    while !left.is_empty() {
+        let n = left.len();
+        let mut why = String::new();
+        left.retain(|(n, t)| workshop::add_package(&mut fs, t).map_err(|m| why = format!("It needs {}. {}", n, m)).is_err());
+        if left.len() == n {
+            return Err((1, why));
+        }
     }
+    let id = workshop::add_package(&mut fs, &src).map_err(|m| (1, m))?;
     println!("Added {}. Use it with: import \"{}\"", id, id);
     Ok(())
 }

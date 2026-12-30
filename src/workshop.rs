@@ -150,6 +150,7 @@ pub fn add_package(fs: &mut Fs, src: &str) -> Result<String, String> {
     let (Some(id), Some(text)) = (packages::own_id(src), packages::text_of(src)) else {
         return Err("This file isn't a package. One starts with a line like package \"dates@1.0.0\".".into());
     };
+    program::package_ok(src, &finder(fs)).map_err(|r| r.text())?;
     match package(fs, &id) {
         Some(t) if t != text => Err(format!("There's already a {} here, and it isn't the same. A version never changes, so give this one a new number.", packages::plain(&id))),
         _ => fs.write(&format!("{}/{}.astc", SHELF, id), &format!("{}\n", text)).map(|_| id).map_err(|e| format!("Couldn't save it: {}.", e)),

@@ -180,11 +180,12 @@ fn step(input: &str, host: Option<interp::live::Host>) -> String {
 
 /// Looks at a program somebody wants to install, by the same rules as `astac install`.
 ///   { source, files, by, why }  →  the question to ask, and with `install: true` the files after.
+/// `kept`: it's the program of an installed agent, looked at again, so the packages in it were let in already.
 fn install(input: &str) -> String {
     let Some(i) = json::Json::parse(input) else { return oops("That isn't JSON.") };
     let s = |k: &str| i.get(k).str().unwrap_or("").to_string();
     let mut fs = Fs::Mem(i.get("files").list().iter().filter_map(|f| Some((f.list().first()?.str()?.to_string(), f.list().get(1)?.str()?.to_string()))).collect(), 0);
-    let c = match interp::workshop::consider(&fs, &s("source"), 0, false) {
+    let c = match interp::workshop::consider(&fs, &s("source"), 0, *i.get("kept") == json::Json::Bool(true)) {
         Ok(c) => c,
         Err(m) => return oops(&m),
     };

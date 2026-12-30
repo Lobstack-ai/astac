@@ -118,6 +118,7 @@ A test runs in a made-up world. Nothing in it is real, an `ask` with no answer s
 - The day is 2026-01-05 and the time 09:00. `trial.today(day)` changes the day. The time can't be changed.
 - Each `X.run()` in a test is a run of its own: its limits start again, and what it saved is still there.
 - Run the agent: `Ledger.run()`, with whatever its `main` takes, like `Urgent.run(Email { from: "ana@a.com", subject: "Hi", body: "" })`. It gives back what `main` gives back.
+- In what was done, a new line is written as a space: `trial.did("notify.tell \"Acme owes $5 Bo owes $2")`.
 - `trial.did` looks at how what was done starts, so `"pay.send $1.00 to An"` fits a payment to Ana too.
 - Look: `expect a == b`, `expect trial.did("mail.send to ana@a.com")`, `expect not trial.did("pay.send")`, `expect trial.did("notify.tell \"Lunch at 12\"")`, `expect trial.read(path) == "…"`, `expect trial.remembered("Ledger", "last") == "…"`, `expect trial.did("files.save \"out.txt\"")`, `expect trial.did("calendar.add \"Lunch\", 2026-05-05 12:00")`, `expect trial.printed("…")`, `trial.receipts()`, `expect stop "over this agent's limit" { Ledger.run() }`
 
@@ -129,9 +130,9 @@ A test runs in a made-up world. Nothing in it is real, an `ask` with no answer s
 
 A package is shared code with a name and an exact version: `import "dates@1.0.0"`. The packages you can use are listed at the end of this page. If none are, there are none, so don't guess at one.
 - Its functions are called by name: `add_days("2026-12-31", 1)`.
-- One that touches something says so on the import: `import "bills@2.1.0" uses files`. Your agent needs the same on its own `uses` line.
+- One that touches something says so on the import: `import "bills@2.1.0" uses files`. Your agent needs the same on its own `uses` line. One with no `uses` on its import needs nothing on yours.
 - If two packages have a function with the same name, take only what you need from one: `import "tables@1.0.0" only table, cell`. Your own functions come before a package's.
-- To write one, start the file with `package "dates@1.0.0"`, then the functions, each with a `//` line above it that says what it does, and tests. It can't have an agent.
+- To write one, start the file with `package "dates@1.0.0"`, then the functions, each with a `//` line above it that says what it does, and tests. It can't have an agent, use a connected app or import a file.
 
 ## Common mistakes
 - Leaving the quotes off `runs "every hour"`.

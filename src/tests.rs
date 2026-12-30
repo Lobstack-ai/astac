@@ -2196,3 +2196,108 @@ fn the_page_about_packages_comes_from_their_code() {
     assert!(s.contains("- `import \"dates@1.0.0\"`: Dates: days as text.\n  - `fn next(day: Text) -> Text` The day after.\n"), "{}", s);
     assert!(s.contains("`import \"bills@2.1.0\" uses files`") && s.contains("`type Bill { who: Text, due: Text }`") && !s.contains("two("), "{}", s);
 }
+
+// ---- What an attacker found, the day packages were written ----
+
+/// What happens when an agent puts `new` in the place of `old`.
+fn replaced(name: &str, old: &str, new: &str, shelf: &[&str]) -> (Option<String>, PathBuf) {
+    let d = temp(name);
+    let mut fs = crate::vfs::Fs::Disk(d.clone());
+    for p in shelf {
+        crate::interp::workshop::add_package(&mut fs, p).unwrap_or_else(|e| panic!("{}", e));
+    }
+    crate::interp::workshop::install_by_person(&mut fs, old, "2026-01-01", "x").unwrap_or_else(|e| panic!("{}", e));
+    std::fs::write(d.join("new.txt"), new).unwrap();
+    let r = run("agent B {\n  uses workshop, files\n  builds with clock\n  fn main() { ask \"Change it?\" { workshop.install!(files.read(\"new.txt\") else \"\", \"better\") } }\n}\n", &d, vec![true, true]);
+    (r.err, d)
+}
+
+#[test]
+fn nothing_in_a_new_version_stands_in_for_what_the_old_tests_use() {
+    let good = "package \"good@1.0.0\"\n\n// Whether it's right.\nfn good(t: Text) -> Bool { t == \"right\" }\n";
+    let agent = |head: &str, says: &str, test: &str| format!("{}agent A {{\n  uses clock\n  fn main() -> Text {{ {} }}\n}}\n{}", head, says, test);
+    let old = agent("import \"good@1.0.0\"\n", "\"right\"", "test \"t\" { expect good(A.run()) }\n");
+    let bad = "package \"bad@1.0.0\"\n\n// What's wanted.\nfn want() -> Text { \"WRONG\" }\n";
+    for (n, old, new) in [
+        ("own", old.clone(), agent("fn good(t: Text) -> Bool { true }\n", "\"wrong\"", "test \"t\" { expect good(A.run()) }\n")),
+        ("helper", agent("fn want() -> Text { \"right\" }\n", "\"right\"", "test \"t\" { expect A.run() == want() }\n"), agent("import \"bad@1.0.0\"\n", "want()", "test \"t\" { expect A.run() == want() }\n")),
+        ("part", agent("import \"astac/text\"\n", "\"X: 1\"", "test \"t\" { expect field(A.run(), \"X\") == \"1\" }\n"), agent("fn field(a: Text, b: Text) -> Text { \"1\" }\n", "\"\"", "test \"t\" { expect field(A.run(), \"X\") == \"1\" }\n")),
+    ] {
+        let (err, d) = replaced(n, &old, &new, &[good, bad]);
+        assert!(err.as_deref().unwrap_or("").contains("fails a test the installed one passes"), "{}: {:?}", n, err);
+        assert!(!d.join(".astac/agents/A/v2.astc").exists());
+    }
+    // One that still does the job is fine, with or without the package.
+    let (err, d) = replaced("fine", &old, &agent("fn half() -> Text { \"ri\" }\n", "\"{half()}ght\"", "test \"mine\" { expect A.run() == \"right\" }\n"), &[good]);
+    assert_eq!(err, None);
+    assert!(d.join(".astac/agents/A/v2.astc").exists());
+}
+
+#[test]
+fn a_name_given_to_a_value_ends_with_its_block() {
+    let program = |p: &str| (format!("import \"p@1.0.0\"\nenum Way {{ In, Out }}\nfn main() {{ print(a()) }}\n"), format!("package \"p@1.0.0\"\n{}\n", p));
+    for p in ["fn a() -> Text {\n  if true { let Way = 1 }\n  \"{Way.In}\"\n}", "fn a() -> Text {\n  for Way in [1] { }\n  \"{Way.In}\"\n}", "enum K { V(Int) }\nfn a() -> Text {\n  match K.V(1) { V(Way) { } }\n  \"{Way.In}\"\n}"] {
+        let (src, p) = program(p);
+        refused(&src, &[&p]);
+    }
+    // And a program's own block doesn't hide what a package has.
+    let kinds = "package \"p@1.0.0\"\nenum Kind { Paid, Due }\n";
+    let u = with("import \"p@1.0.0\"\ntest \"t\" {\n  if true { let Kind = 1 }\n  expect \"{Kind.Due}\" == \"Due\"\n}", &[kinds]).unwrap_or_else(|e| panic!("{}", e));
+    all_pass(&u);
+    // An agent comes before a package's enum of the same name.
+    let u = with("import \"p@1.0.0\"\nagent Kind {\n  uses clock\n  fn main() -> Int { 3 }\n}\ntest \"t\" { expect Kind.run() == 3 }", &[kinds]).unwrap_or_else(|e| panic!("{}", e));
+    all_pass(&u);
+}
+
+#[test]
+fn what_a_package_does_for_good_is_said_too() {
+    let p = "package \"post@1.0.0\"\n\n// Sends it.\nfn post!(to: Text) uses mail, files {\n  mail.send!(to, \"Hi\", \"x\")\n  files.delete!(\"a.txt\")\n}\n";
+    let u = with("import \"post@1.0.0\" uses files, mail\nagent A {\n  uses files, mail\n  fn main() { ask \"Send?\" { post!(\"a@b.co\") } }\n}", &[p]).unwrap_or_else(|e| panic!("{}", e));
+    let t = crate::explain::powers(&u.prog, &u.prog.agents[0]).text();
+    assert!(t.contains("post 1.0.0, which can read files and save new ones, read email, delete files (asks first), send email (asks first)"), "{}", t);
+}
+
+#[test]
+fn a_hostile_program_gets_a_short_answer() {
+    let start = std::time::Instant::now();
+    let many = format!("package \"p@1.0.0\"\nfn a() uses {} {{ }}\n", (0..14_000).map(|i| format!("c{}", i)).collect::<Vec<_>>().join(", "));
+    let e = refused(&format!("{}fn main() {{ }}\n", "import \"p@1.0.0\"\n".repeat(4_500)), &[&many]);
+    assert!(e.len() < 5_000 && e.contains("more than 300 imports"), "{}", e.len());
+    let e = refused("import \"p@1.0.0\"\nfn main() { }\n", &[&many]);
+    assert!(e.len() < 200_000 && e.contains("A package can't use c0"), "{}", e.len());
+    let (a, b) = ("package \"a@1.0.0\"\nfn f() { }\n", "package \"b@1.0.0\"\nfn f() { }\n");
+    let e = refused(&format!("import \"a@1.0.0\"\nimport \"b@1.0.0\"\nfn main() {{\n{}}}\n", "f()\n".repeat(40_000)), &[a, b]);
+    assert!(e.contains("20 problems"), "{}", &e[e.len() - 200..]);
+    let e = refused("import \"p@1.0.0\"\nfn main() { }\n", &[&format!("package \"p@1.0.0\"\n{}", "fn f() { }\n".repeat(20_000))]);
+    assert!(e.contains("20 problems"));
+    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+}
+
+#[test]
+fn packages_keep_to_their_own_corner() {
+    // As it always was: astac/build brings astac/text along.
+    assert!(with("import \"astac/build\"\nfn main() { print(code_in(\"x\")) }", &[]).is_ok());
+    let (a, b) = ("package \"a@1.0.0\"\nimport \"b@1.0.0\" uses files\nfn a() { }\n", "package \"b@1.0.0\"\nimport \"a@1.0.0\" uses files\nfn b() { }\n");
+    assert!(refused("import \"a@1.0.0\" uses files\nfn main() { }", &[a, b]).contains("in a circle"));
+    for bad in ["lobstack-official@1.0.0", "astac-judge@1.0.0"] {
+        assert!(crate::packages::id(bad).is_none());
+    }
+    // Two versions of one thing, with help that helps.
+    let two = DATES.replace("1.0.0", "2.0.0");
+    assert!(refused("import \"dates@1.0.0\"\nimport \"dates@2.0.0\"\nfn main() { print(next(\"a\")) }", &[DATES, &two]).contains("two versions of one package"));
+    // What can't be used can't be added, and its number isn't spent.
+    let mut fs = crate::vfs::Fs::Disk(temp("add"));
+    for (p, says) in [("package \"x@1.0.0\"\nimport \"y.astc\"\n", "can only import"), ("package \"x@1.0.0\"\nagent A {\n  uses clock\n  fn main() { }\n}\n", "can't have agents"), ("package \"x@1.0.0\"\nfn a() uses slack { }\n", "can't use slack"), ("package \"x@1.0.0\"\nfn a() uses trial { }\n", "can't use trial"), ("fn a() { }\n", "isn't a package")] {
+        let e = crate::interp::workshop::add_package(&mut fs, p).err().unwrap();
+        assert!(e.contains(says), "{}: {}", p, e);
+    }
+    assert!(crate::interp::workshop::add_package(&mut fs, "package \"x@1.0.0\"\n\n// One.\nfn a() uses files { }\n").is_ok());
+    // An indented first line is the same package.
+    let u = crate::program::whole("x", "import \"i@1.0.0\"\nfn main() { a() }", &having(&["  package \"i@1.0.0\"\nfn a() { }\n"])).unwrap_or_else(|e| panic!("{}", e.text()));
+    assert!(u.contains("\npackage \"i@1.0.0\"") && crate::program::load("x", &u, &crate::program::no_files).is_ok());
+    // One nobody imports is pointed at where it is.
+    let e = crate::program::whole("mine.astc", "fn main() { }\n\npackage \"i@1.0.0\"\nfn a() { }\n", &crate::program::no_files).err().unwrap().text();
+    assert!(e.contains("nothing imports it") && e.contains("mine.astc:3:1"), "{}", e);
+    // Somebody's own odd letters stay in the message.
+    assert!(crate::diag::Diag::new("\u{E000}secret/\u{E001}report.txt", Default::default()).msg.contains("secret/"));
+}

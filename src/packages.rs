@@ -32,7 +32,8 @@ pub fn id(s: &str) -> Option<(&str, &str)> {
 }
 
 pub fn name_ok(n: &str) -> bool {
-    n.len() <= 40 && n.starts_with(|c: char| c.is_ascii_lowercase()) && !n.ends_with('-') && n != "astac" && n != "lobstack" && n.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+    // Nobody mistakes one of these for the system's own, as with agents.
+    n.len() <= 40 && n.starts_with(|c: char| c.is_ascii_lowercase()) && !n.ends_with('-') && !n.starts_with("astac") && !n.starts_with("lobstack") && n.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
 }
 
 /// "dates 1.0.0", for a person.
@@ -77,9 +78,11 @@ pub fn own_id(src: &str) -> Option<String> {
 pub fn text_of(src: &str) -> Option<String> {
     let root = split(src).0;
     let at = crate::parser::parse(root, 1).ok()?.package?.1.start;
-    let at = root[..at].rfind('\n').map(|n| n + 1).unwrap_or(0);
     Some(root[at..].trim_end().to_string())
 }
+
+/// The tests an installed program already has, when a new version is held to them. See `with_tests_of`.
+pub const OLD_TESTS: &str = "the tests it already has";
 
 /// One place names live: the program with the files beside it, a part that comes with Astac, or a package.
 pub struct Module {
@@ -88,6 +91,8 @@ pub struct Module {
     pub prog: Program,
     /// What it imports: the module, and the import that says so.
     pub sees: Vec<(usize, Import)>,
+    /// Only for the old tests: what the old program itself had by name, which now means the new program's.
+    pub shared: HashSet<String>,
 }
 
 impl Module {
@@ -97,7 +102,7 @@ impl Module {
 }
 
 /// What a package can end up touching: its own functions' `uses`, and what it lets its own packages use.
-fn needs(m: &Module) -> BTreeMap<String, String> {
+pub fn needs(m: &Module) -> BTreeMap<String, String> {
     let mut v = BTreeMap::new();
     for f in &m.prog.fns {
         for (u, _) in f.uses.iter().flatten() {
@@ -127,9 +132,13 @@ struct Link<'a> {
     sees: &'a [(usize, Option<Vec<String>>)],
     me: usize,
     system: &'a HashSet<String>,
-    /// Names this function gave to its own values, and the functions of the agent it's in.
-    locals: HashSet<String>,
+    /// Names given to values, one set for each block it's in, as the checker has them.
+    scopes: Vec<HashSet<String>>,
+    /// The functions of the agent it's in.
     agent: HashSet<String>,
+    /// The program's agents, which come before anything imported.
+    agents: &'a HashSet<String>,
+    shared: &'a HashSet<String>,
     problems: Vec<Diag>,
 }
 
@@ -147,13 +156,20 @@ impl Link<'_> {
             What::Type => m.types.contains(n) || m.enums.contains(n),
             What::Enum => m.enums.contains(n),
         };
-        if matches!(what, What::Fn) && self.agent.contains(n) {
-            return;
+        // The old tests are part of the program too. Whatever isn't theirs or imported is the new program's.
+        let old = self.mods[self.me].0 == OLD_TESTS;
+        match what {
+            What::Fn if self.agent.contains(n) => return,
+            What::Enum if (self.me == 0 || old) && self.agents.contains(n) => return,
+            _ => {}
         }
         if has(&self.mods[self.me].1, n) {
             if self.me != 0 {
                 *n = mark(&self.mods[self.me].0, n);
             }
+            return;
+        }
+        if self.shared.contains(n) {
             return;
         }
         // Imported twice is still one thing.
@@ -165,15 +181,21 @@ impl Link<'_> {
                     _ => self.system.contains(n),
                 };
                 // Not the program's by accident: a package never reaches back into whoever imports it.
-                if self.me != 0 && !system {
+                if self.me != 0 && !system && !old {
                     *n = mark(&self.mods[self.me].0, n);
                 }
             }
             [m] => *n = mark(&self.mods[*m].0, n),
             [a, b, ..] => {
                 let (a, b) = (self.mods[*a].0.clone(), self.mods[*b].0.clone());
-                self.problems.push(Diag::new(format!("Both \"{}\" and \"{}\" have something called {}.", a, b, n), at)
-                    .help(format!("Take only what you need from one of them, like: import \"{}\" only {}", a, n)));
+                let help = if id(&a).map(|x| x.0) == id(&b).map(|x| x.0) && id(&a).is_some() {
+                    "They're two versions of one package. Use the same one everywhere in this program.".to_string()
+                } else {
+                    format!("Take only what you need from one of them, like: import \"{}\" only {}", a, n)
+                };
+                if self.problems.len() < MOST {
+                    self.problems.push(Diag::new(format!("Both \"{}\" and \"{}\" have something called {}.", a, b, n), at).help(help));
+                }
             }
         }
     }
@@ -193,8 +215,7 @@ impl Link<'_> {
     }
 
     fn func(&mut self, f: &mut FnDecl) {
-        self.locals.clear();
-        self.locals.extend(f.params.iter().map(|p| p.name.clone()));
+        self.scopes = vec![f.params.iter().map(|p| p.name.clone()).collect()];
         f.params.iter_mut().for_each(|p| self.ty(&mut p.ty));
         if let Some(t) = &mut f.ret {
             self.ty(t);
@@ -202,7 +223,19 @@ impl Link<'_> {
         self.block(&mut f.body);
     }
 
+    fn within(&mut self, names: impl IntoIterator<Item = String>, b: &mut Block) {
+        self.scopes.push(names.into_iter().collect());
+        self.block(b);
+        self.scopes.pop();
+    }
+
     fn block(&mut self, b: &mut Block) {
+        self.scopes.push(HashSet::new());
+        self.stmts(b);
+        self.scopes.pop();
+    }
+
+    fn stmts(&mut self, b: &mut Block) {
         for s in &mut b.stmts {
             match s {
                 Stmt::Let { name, ty, value, .. } => {
@@ -210,7 +243,7 @@ impl Link<'_> {
                         self.ty(t);
                     }
                     self.expr(value);
-                    self.locals.insert(name.clone());
+                    self.scopes.last_mut().expect("a block").insert(name.clone());
                 }
                 Stmt::Assign { target, value, .. } => {
                     self.expr(target);
@@ -224,8 +257,7 @@ impl Link<'_> {
                 }
                 Stmt::For { var, iter, body, .. } => {
                     self.expr(iter);
-                    self.locals.insert(var.clone());
-                    self.block(body);
+                    self.within([var.clone()], body);
                 }
                 Stmt::ExpectStop { words, body, .. } => {
                     self.expr(words);
@@ -238,7 +270,7 @@ impl Link<'_> {
     /// `Kind` in `Kind.Paid`, or `Ledger` in `Ledger.run()`.
     fn owner(&mut self, e: &mut Expr) {
         match e {
-            Expr::Ident(n, s) if n.starts_with(|c: char| c.is_uppercase()) && !self.locals.contains(n) => {
+            Expr::Ident(n, s) if n.starts_with(|c: char| c.is_uppercase()) && !self.scopes.iter().any(|s| s.contains(n)) => {
                 let s = *s;
                 self.name(n, What::Enum, s)
             }
@@ -294,11 +326,14 @@ impl Link<'_> {
             Expr::Match { subject, arms, els, .. } => {
                 self.expr(subject);
                 for a in arms {
-                    match &mut a.pat {
-                        Pat::Variant(_, holds) => self.locals.extend(holds.iter().cloned()),
-                        Pat::Is(e) => self.expr(e),
-                    }
-                    self.block(&mut a.body);
+                    let holds = match &mut a.pat {
+                        Pat::Variant(_, holds) => holds.clone(),
+                        Pat::Is(e) => {
+                            self.expr(e);
+                            vec![]
+                        }
+                    };
+                    self.within(holds, &mut a.body);
                 }
                 if let Some(b) = els {
                     self.block(b);
@@ -312,22 +347,60 @@ impl Link<'_> {
     }
 }
 
+/// Nobody reads past the first twenty.
+const MOST: usize = 20;
+
+/// A few names, and how many more there are.
+fn some(v: &[String]) -> String {
+    if v.len() > 12 { format!("{} and {} more", v[..12].join(", "), v.len() - 12) } else { v.join(", ") }
+}
+
+/// Packages that import each other in a circle, by where one of them says so.
+fn circle(mods: &[Module]) -> Option<(usize, Span)> {
+    // 0 is not looked at, 1 is being looked at, 2 is done. There are never more than a few dozen.
+    fn walk(mods: &[Module], at: usize, seen: &mut Vec<u8>) -> Option<(usize, Span)> {
+        seen[at] = 1;
+        for (to, i) in mods[at].sees.iter().filter(|(to, _)| mods[*to].is_package()) {
+            match seen[*to] {
+                1 => return Some((*to, i.at)),
+                0 => if let Some(c) = walk(mods, *to, seen) { return Some(c) },
+                _ => {}
+            }
+        }
+        seen[at] = 2;
+        None
+    }
+    walk(mods, 0, &mut vec![0; mods.len()])
+}
+
 /// Makes one program of all of them. `system` is what LobstackOS provides.
 pub fn link(mut mods: Vec<Module>, system: &Program) -> Result<Program, Vec<Diag>> {
+    if let Some((at, s)) = circle(&mods) {
+        return Err(vec![Diag::new(format!("\"{}\" is imported in a circle.", mods[at].name), s).help("Two packages can't import each other. Put what they share in a third one.")]);
+    }
+    // astac/build has always brought astac/text along for a program that imports it.
+    for me in (0..mods.len()).filter(|m| *m == 0 || mods[*m].name == OLD_TESTS).collect::<Vec<_>>() {
+        let along: Vec<(usize, Import)> = mods[me].sees.iter().filter(|(at, i)| mods[*at].name.starts_with("astac/") && i.only.is_none())
+            .flat_map(|(at, _)| mods[*at].sees.iter().map(|(to, i)| (*to, i.clone()))).collect();
+        mods[me].sees.extend(along);
+    }
     let mut problems = Vec::new();
     let known: HashSet<String> = system.types.iter().map(|t| t.name.clone()).chain(TYPES.iter().map(|t| t.to_string())).collect();
     let all: Vec<BTreeMap<String, String>> = mods.iter().map(needs).collect();
     for m in &mods {
+        if problems.len() >= MOST {
+            break;
+        }
         for (at, i) in m.sees.iter().filter(|(at, _)| mods[*at].is_package()) {
             let missing: Vec<&String> = all[*at].keys().filter(|u| !i.uses.iter().any(|x| x.0 == **u)).collect();
             if let Some(first) = missing.first() {
-                let list = i.uses.iter().map(|u| &u.0).chain(missing.iter().copied()).cloned().collect::<Vec<_>>().join(", ");
+                let list = i.uses.iter().map(|u| &u.0).chain(missing.iter().copied()).cloned().collect::<Vec<_>>();
                 let mut line = format!("import \"{}\"", i.path);
                 if let Some(o) = &i.only {
-                    line.push_str(&format!(" only {}", o.iter().map(|x| x.0.as_str()).collect::<Vec<_>>().join(", ")));
+                    line.push_str(&format!(" only {}", some(&o.iter().map(|x| x.0.clone()).collect::<Vec<_>>())));
                 }
                 problems.push(Diag::new(format!("\"{}\" uses {}, and this import doesn't say it may: {}.", i.path, first, all[*at][*first]), i.at)
-                    .help(format!("If that's all right, write: {} uses {}", line, list)));
+                    .help(format!("If that's all right, write: {} uses {}", line, some(&list))));
             }
             if let Some((u, s)) = i.uses.iter().find(|u| !all[*at].contains_key(&u.0)) {
                 problems.push(Diag::new(format!("\"{}\" doesn't use {}.", i.path, u), *s).help("Take it off this line, so the line says what's true."));
@@ -347,6 +420,11 @@ pub fn link(mut mods: Vec<Module>, system: &Program) -> Result<Program, Vec<Diag
             if let Some((what, s)) = bad {
                 problems.push(Diag::new(format!("A package can't have {}. It holds functions, types and enums.", what), s).help("Put it in the program that imports the package."));
             }
+            // Apps belong to whoever connected them, and trial to whoever's tests they are.
+            let other = p.fns.iter().flat_map(|f| f.uses.iter().flatten()).find(|(u, _)| u == "trial" || !system.caps.iter().any(|c| c.name == *u));
+            if let Some((u, s)) = other {
+                problems.push(Diag::new(format!("A package can't use {}.", u), *s).help("It can use what LobstackOS provides, like files or mail. Let the program use a connected app, and hand the package what came back."));
+            }
         }
         // The program's own names are looked at by the checker. These would be hidden from it by their marks.
         if !m.name.is_empty() {
@@ -364,9 +442,12 @@ pub fn link(mut mods: Vec<Module>, system: &Program) -> Result<Program, Vec<Diag
         }
     }
     if !problems.is_empty() {
+        problems.truncate(MOST);
         return Err(problems);
     }
 
+    let agents: HashSet<String> = mods[0].prog.agents.iter().map(|a| a.name.clone()).collect();
+    let none = HashSet::new();
     let names: Vec<(String, Names)> = mods.iter().map(|m| (m.name.clone(), Names {
         fns: m.prog.fns.iter().map(|f| f.name.clone()).collect(),
         types: m.prog.types.iter().map(|t| t.name.clone()).collect(),
@@ -376,7 +457,7 @@ pub fn link(mut mods: Vec<Module>, system: &Program) -> Result<Program, Vec<Diag
     let mut out = Program::default();
     for (me, m) in mods.iter_mut().enumerate() {
         let sees: Vec<(usize, Option<Vec<String>>)> = m.sees.iter().map(|(at, i)| (*at, i.only.as_ref().map(|o| o.iter().map(|x| x.0.clone()).collect()))).collect();
-        let mut l = Link { mods: &names, sees: &sees, me, system: &known, locals: HashSet::new(), agent: HashSet::new(), problems: vec![] };
+        let mut l = Link { mods: &names, sees: &sees, me, system: &known, scopes: vec![HashSet::new()], agent: HashSet::new(), agents: &agents, shared: if m.name == OLD_TESTS { &m.shared } else { &none }, problems: vec![] };
         let p = &mut m.prog;
         p.fns.iter_mut().for_each(|f| l.func(f));
         p.types.iter_mut().flat_map(|t| &mut t.fields).for_each(|f| l.ty(&mut f.ty));
@@ -386,11 +467,11 @@ pub fn link(mut mods: Vec<Module>, system: &Program) -> Result<Program, Vec<Diag
             c.ret.iter_mut().for_each(|t| l.ty(t));
         }
         for t in &mut p.tests {
-            l.locals.clear();
+            l.scopes = vec![];
             l.block(&mut t.body);
         }
         for r in &mut p.rules {
-            l.locals.clear();
+            l.scopes = vec![r.with.iter().map(|w| w.0.clone()).collect()];
             r.lines.iter_mut().filter_map(|x| x.when.as_mut()).for_each(|e| l.expr(e));
         }
         for a in &mut p.agents {
@@ -411,14 +492,17 @@ pub fn link(mut mods: Vec<Module>, system: &Program) -> Result<Program, Vec<Diag
         out.caps.append(&mut p.caps);
         out.agents.append(&mut p.agents);
         out.rules.append(&mut p.rules);
-        if me == 0 {
-            // Everybody else's tests stay with their own file.
+        // Everybody else's tests stay with their own file.
+        if me == 0 || m.name == OLD_TESTS {
             out.tests.append(&mut p.tests);
+        }
+        if me == 0 {
             out.package = p.package.take();
         }
     }
     out.packages = packages;
     out.packages.sort();
+    problems.truncate(MOST);
     if problems.is_empty() { Ok(out) } else { Err(problems) }
 }
 
@@ -426,7 +510,7 @@ pub fn link(mut mods: Vec<Module>, system: &Program) -> Result<Program, Vec<Diag
 pub fn page(src: &str) -> Option<String> {
     let p = crate::parser::parse(split(src).0, 1).ok()?;
     let (id, at) = p.package.clone()?;
-    let need: Vec<String> = needs(&Module { name: id.clone(), prog: p.clone(), sees: p.imports.iter().map(|i| (0, i.clone())).collect() }).into_keys().collect();
+    let need: Vec<String> = needs(&Module { name: id.clone(), prog: p.clone(), sees: p.imports.iter().map(|i| (0, i.clone())).collect(), shared: HashSet::new() }).into_keys().collect();
     let above = |start: usize| {
         let lines: Vec<&str> = src[..start].trim_end_matches([' ', '\n']).lines().rev().take_while(|l| l.starts_with("//")).collect();
         lines.into_iter().rev().map(|l| l.trim_start_matches('/').trim()).collect::<Vec<_>>().join(" ")

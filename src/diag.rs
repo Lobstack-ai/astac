@@ -29,7 +29,9 @@ pub fn bare(s: &str) -> String {
     let mut rest = s;
     while let Some(a) = rest.find(FROM) {
         let Some(b) = rest[a..].find(TO) else { break };
-        out.push_str(&rest[..a]);
+        // Only a mark of ours. Somebody's text can hold these two letters, and none of it may go missing.
+        let ours = by_name(&rest[a + FROM.len_utf8()..a + b]) || &rest[a + FROM.len_utf8()..a + b] == crate::packages::OLD_TESTS;
+        out.push_str(if ours { &rest[..a] } else { &rest[..a + b + TO.len_utf8()] });
         rest = &rest[a + b + TO.len_utf8()..];
     }
     out + rest

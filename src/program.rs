@@ -3,7 +3,7 @@
 
 use crate::ast::{Expr, Import, Program, TextSeg};
 use crate::check::Checker;
-use crate::diag::{by_name, Diag, Sources};
+use crate::diag::{by_name, Diag, Sources, Span};
 use crate::explain;
 use crate::packages::{self, Module};
 use crate::parser;
@@ -63,21 +63,41 @@ struct Gathered {
 
 /// Enough for any agent, and few enough that a hostile one can't fill the memory.
 const MAX_MODULES: usize = 60;
+const MAX_IMPORTS: usize = 300;
 
 fn gather(name: &str, src: &str, find: Finder) -> Result<Gathered, Refused> {
     let (root, carried) = packages::split(src);
-    let mut sources = Sources { files: vec![("<LobstackOS>".into(), PRELUDE.into()), (name.into(), root.into())] };
+    let sources = Sources { files: vec![("<LobstackOS>".into(), PRELUDE.into()), (name.into(), src.into())] };
     let prog = match parser::parse_all(root, 1) {
         Ok(p) => p,
         Err(problems) => return Err(Refused { sources, problems }),
     };
-    let mut todo: Vec<(usize, Import)> = prog.imports.iter().map(|i| (0, i.clone())).collect();
     let me = prog.package.as_ref().map(|p| p.0.clone());
-    let mut mods = vec![Module { name: String::new(), prog, sees: vec![] }];
-    let mut packs: Vec<(String, String)> = Vec::new();
+    let mut g = Gathered { sources, mods: vec![Module { name: String::new(), prog, sees: vec![], shared: Default::default() }], packs: vec![] };
+    if let Err(d) = follow(&mut g, 0, &carried, me, find) {
+        return Err(Refused { sources: g.sources, problems: vec![d] });
+    }
+    // Whatever comes after a package's first line is that package. Left alone, it would look like part of the program and do nothing.
+    if let Some((n, t)) = carried.iter().find(|(n, _)| !g.packs.iter().any(|p| p.0 == *n)) {
+        let start = t.as_ptr() as usize - src.as_ptr() as usize;
+        let d = Diag::new(format!("This program carries the package \"{}\", but nothing imports it.", n), Span { file: 1, start, end: start + "package".len() }).help("Take it out, or import it.");
+        return Err(Refused { sources: g.sources, problems: vec![d] });
+    }
+    g.packs.sort();
+    Ok(g)
+}
+
+/// Finds and reads everything one module imports, and everything those do.
+fn follow(g: &mut Gathered, root: usize, carried: &[(String, &str)], me: Option<String>, find: Finder) -> Result<(), Diag> {
+    let Gathered { sources, mods, packs } = g;
+    let mut todo: std::collections::VecDeque<(usize, Import)> = mods[root].prog.imports.iter().map(|i| (root, i.clone())).collect();
     let mut beside: Vec<String> = Vec::new();
-    while !todo.is_empty() {
-        let (from, i) = todo.remove(0);
+    let mut count = 0;
+    while let Some((from, i)) = todo.pop_front() {
+        count += 1;
+        if count > MAX_IMPORTS {
+            return Err(Diag::new(format!("This program has more than {} imports.", MAX_IMPORTS), i.at));
+        }
         let path = i.path.clone();
         if !beside.contains(&path) {
             if let Some(at) = mods.iter().position(|m| !m.name.is_empty() && m.name == path) {
@@ -110,7 +130,7 @@ fn gather(name: &str, src: &str, find: Finder) -> Result<Gathered, Refused> {
                 d(format!("Astac has no part called \"{}\". It has: {}.", path, PARTS.iter().map(|p| p.0).collect::<Vec<_>>().join(", ")))
             } else if packages::name_ok(first) {
                 Err(Diag::new(if ver.is_empty() { format!("Which version of {}?", first) } else { format!("\"{}\" isn't an exact version.", ver) }, i.at).help(format!("Write all three numbers, like \"{}@1.0.0\". It stays that version until you change it.", first)))
-            } else if from != 0 {
+            } else if from != root {
                 d("A package can only import parts that come with Astac, and other packages.".into())
             } else if path.split(['/', '\\']).any(|c| c == ".." || c.is_empty()) || !path.ends_with(".astc") {
                 d(format!("\"{}\" isn't a file Astac can import. Use a path beside this file, like \"shared/invoices.astc\".", path))
@@ -119,37 +139,30 @@ fn gather(name: &str, src: &str, find: Finder) -> Result<Gathered, Refused> {
             }
         };
         if mods.len() + beside.len() >= MAX_MODULES {
-            return Err(Refused { sources, problems: vec![Diag::new(format!("This program is made of more than {} files.", MAX_MODULES), i.at)] });
+            return Err(Diag::new(format!("This program is made of more than {} files.", MAX_MODULES), i.at));
         }
-        let text = match found {
-            Ok(t) => t,
-            Err(d) => return Err(Refused { sources, problems: vec![d] }),
-        };
+        let text = found?;
         let id = sources.files.len();
         sources.files.push((path.clone(), text.clone()));
-        let p = match parser::parse(&text, id) {
-            Ok(p) => p,
-            Err(d) => return Err(Refused { sources, problems: vec![d] }),
-        };
+        let p = parser::parse(&text, id)?;
         let own = is_pack || path.starts_with("astac/");
         if let Some((n, s)) = p.package.as_ref().filter(|_| !is_pack) {
-            let d = Diag::new(format!("This file is the package \"{}\", so it's imported by its name.", n), *s).help(format!("Put it at {} and write: import \"{}\"", packages::file(n), n));
-            return Err(Refused { sources, problems: vec![d] });
+            return Err(Diag::new(format!("This file is the package \"{}\", so it's imported by its name.", n), *s).help(format!("Put it at {} and write: import \"{}\"", packages::file(n), n)));
         }
         // A file beside the program is part of it. Anything else keeps its names to itself.
-        let to = if own { mods.len() } else { 0 };
+        let to = if own { mods.len() } else { root };
         todo.extend(p.imports.iter().map(|x| (to, x.clone())));
         if own {
             if is_pack {
                 packs.push((path.clone(), text));
             }
-            mods.push(Module { name: path, prog: p, sees: vec![] });
+            mods.push(Module { name: path, prog: p, sees: vec![], shared: Default::default() });
             mods[from].sees.push((to, i));
         } else {
             if let Some((n, s)) = i.only.as_ref().and_then(|o| o.first()) {
-                return Err(Refused { sources, problems: vec![Diag::new(format!("A file beside this one is part of the program, so all of it comes, not only {}.", n), *s)] });
+                return Err(Diag::new(format!("A file beside this one is part of the program, so all of it comes, not only {}.", n), *s));
             }
-            let (mut p, r) = (p, &mut mods[0].prog);
+            let (mut p, r) = (p, &mut mods[root].prog);
             r.types.append(&mut p.types);
             r.enums.append(&mut p.enums);
             r.caps.append(&mut p.caps);
@@ -159,9 +172,7 @@ fn gather(name: &str, src: &str, find: Finder) -> Result<Gathered, Refused> {
             beside.push(path);
         }
     }
-    // Two files of one program can import the same thing. It's still one thing.
-    packs.sort();
-    Ok(Gathered { sources, mods, packs })
+    Ok(())
 }
 
 fn join(g: Gathered) -> Result<(Sources, Program), Refused> {
@@ -174,11 +185,6 @@ fn join(g: Gathered) -> Result<(Sources, Program), Refused> {
 
 pub fn load(name: &str, src: &str, find: Finder) -> Result<Unit, Refused> {
     let g = gather(name, src, find)?;
-    // Whatever comes after a package's first line is that package. Left alone, it would look like part of the program and do nothing.
-    let spare = packages::split(src).1.into_iter().find(|(n, _)| !g.packs.iter().any(|p| p.0 == *n));
-    if let Some((n, _)) = spare {
-        return Err(Refused { sources: g.sources, problems: vec![Diag::new(format!("This program carries the package \"{}\", but nothing imports it.", n), Default::default()).help("Take it out, or import it.")] });
-    }
     let (sources, prog) = join(g)?;
     finish(sources, prog)
 }
@@ -249,42 +255,56 @@ fn check(sources: Sources, prog: Program) -> Result<Unit, Refused> {
     if problems.is_empty() { Ok(Unit { sources, prog }) } else { Err(Refused { sources, problems }) }
 }
 
-/// The new program, with the tests the old one had to pass. Functions only the
-/// tests use come from the old program too, so a new version can't soften them.
+/// The new program, held to the tests the old one had to pass. They come with everything only they
+/// use and with what the old program imported, and nothing in the new version stands in for any of it.
 /// Also gives the functions both the tests and the agent rely on that changed.
 pub fn with_tests_of(new: &str, old: &str) -> Result<(Unit, Vec<String>), Refused> {
     let mut g = gather("new.astc", new, &no_files)?;
-    let (new, old) = (packages::split(new).0, packages::split(old).0);
-    let (sources, prog) = (&mut g.sources, &mut g.mods[0].prog);
     let mut changed = Vec::new();
-    let id = sources.files.len();
-    sources.files.push(("the tests it already has".into(), old.into()));
-    match parser::parse(old, id) {
-        Ok(mut p) => {
-            let by_agents = explain::reached_by_agents(&p);
-            let by_tests = explain::reached(&p, &p.tests.iter().map(|t| &t.body).collect::<Vec<_>>(), &Default::default());
-            let words = |text: &str, f: &crate::ast::FnDecl| text[f.span.start..f.span.end].to_string();
-            for f in std::mem::take(&mut p.fns) {
-                let now = prog.fns.iter().position(|x| x.name == f.name);
-                if by_agents.contains(&f.name) {
-                    if let (true, Some(i)) = (by_tests.contains(&f.name), now) {
-                        if prog.fns[i].span.file != 1 || words(new, &prog.fns[i]) != words(old, &f) {
-                            changed.push(f.name.clone());
-                        }
-                    }
-                } else {
-                    match now {
-                        Some(i) => prog.fns[i] = f,
-                        None => prog.fns.push(f),
-                    }
-                }
-            }
-            prog.tests = p.tests;
-        }
+    let id = g.sources.files.len();
+    let (root, carried) = packages::split(old);
+    g.sources.files.push((packages::OLD_TESTS.into(), old.into()));
+    let mut p = match parser::parse(root, id) {
+        Ok(p) => p,
         Err(d) => return Err(Refused { sources: g.sources, problems: vec![d] }),
+    };
+    if let Some((n, _)) = carried.iter().find(|(n, t)| g.packs.iter().any(|p| p.0 == *n && p.1 != *t)) {
+        let d = Diag::new(format!("The {} in this version isn't the one the installed version has.", packages::plain(n)), Default::default());
+        return Err(Refused { sources: g.sources, problems: vec![d] });
+    }
+    let by_agents = explain::reached_by_agents(&p);
+    let by_tests = explain::reached(&p, &p.tests.iter().map(|t| &t.body).collect::<Vec<_>>(), &Default::default());
+    let mut shared: std::collections::HashSet<String> = p.types.iter().map(|t| t.name.clone()).chain(p.enums.iter().map(|e| e.name.clone())).collect();
+    let now = &g.mods[0].prog.fns;
+    for f in p.fns.iter().filter(|f| by_agents.contains(&f.name)) {
+        shared.insert(f.name.clone());
+        let same = now.iter().find(|x| x.name == f.name).is_some_and(|x| x.span.file == 1 && new[x.span.start..x.span.end] == old[f.span.start..f.span.end]);
+        if by_tests.contains(&f.name) && !same {
+            changed.push(f.name.clone());
+        }
+    }
+    p.fns.retain(|f| !by_agents.contains(&f.name));
+    let old_tests = Program { imports: p.imports, fns: p.fns, tests: p.tests, ..Default::default() };
+    // Its own new tests are run apart from these.
+    g.mods[0].prog.tests.clear();
+    g.mods.push(Module { name: packages::OLD_TESTS.into(), prog: old_tests, sees: vec![], shared });
+    let at = g.mods.len() - 1;
+    if let Err(d) = follow(&mut g, at, &carried, None, &no_files) {
+        return Err(Refused { sources: g.sources, problems: vec![d] });
     }
     let (sources, prog) = join(g)?;
     finish(sources, prog).map(|u| (u, changed))
+}
+
+/// Whether a package can be used as it is: read the way a program that imports it would.
+pub fn package_ok(src: &str, find: Finder) -> Result<(), Refused> {
+    let g = gather("package.astc", src, find)?;
+    let (Some((id, _)), Some(text)) = (g.mods[0].prog.package.clone(), packages::text_of(src)) else {
+        return Err(Refused { sources: g.sources, problems: vec![Diag::new("This file isn't a package.", Default::default()).help("One starts with a line like package \"dates@1.0.0\".")] });
+    };
+    let uses = packages::needs(&g.mods[0]).into_keys().collect::<Vec<_>>().join(", ");
+    let program = format!("import \"{}\"{}{}\n", id, if uses.is_empty() { "" } else { " uses " }, uses);
+    load("a program that imports it", &program, &|p| if p == packages::file(&id) { Ok(text.clone()) } else { find(p) }).map(|_| ())
 }
 
 /// One file with everything the program imports from beside it, ready to install.
@@ -293,8 +313,9 @@ pub fn bundle(name: &str, src: &str, find: Finder) -> Result<String, Refused> {
     let mut heads: Vec<String> = Vec::new();
     let mut body = String::new();
     for (n, text) in g.sources.files.iter().skip(1).filter(|(n, _)| !by_name(n)) {
+        let text = packages::split(text).0;
         let p = parser::parse(text, 1).unwrap_or_default();
-        let mut keep = text.clone();
+        let mut keep = text.to_string();
         // Tests of imported files stay behind, and import lines are written once at the top.
         let mut cuts: Vec<(usize, usize)> = p.imports.iter().map(|i| (i.span.start, i.span.end)).collect();
         if n != name {
