@@ -141,6 +141,204 @@ pub fn load(src: &str) -> Result<Unit, Refused> {
     crate::program::load_rules(src)
 }
 
+/// "18:00" the way people say it.
+fn clock_words(t: &str) -> Option<String> {
+    let (h, m) = t.split_once(':')?;
+    let (h, m): (u32, u32) = (h.parse().ok().filter(|h| *h < 24)?, m.parse().ok().filter(|m| *m < 60)?);
+    Some(format!("{}:{:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, m, if h < 12 { "am" } else { "pm" }))
+}
+
+fn or_list(v: &[String]) -> String {
+    match v {
+        [] => "nothing".into(),
+        [a] => a.clone(),
+        [first @ .., last] => format!("{} or {}", first.join(", "), last),
+    }
+}
+
+/// A condition in plain words, worked out from the code and never from what its author said about it.
+/// None as soon as any part of it can't be put exactly, and then a person is shown the code.
+struct Words<'a> {
+    rule: &'a RuleDecl,
+    /// The names the action itself has for what it takes.
+    given: Vec<String>,
+}
+
+impl Words<'_> {
+    fn lit(e: &Expr) -> Option<String> {
+        match e {
+            Expr::Text(segs, _) => segs.iter().map(|s| if let TextSeg::Lit(l) = s { Some(l.as_str()) } else { None }).collect(),
+            Expr::Int(n, _) => Some(n.to_string()),
+            Expr::Money(c, _) => Some(money(*c).trim_end_matches(".00").into()),
+            _ => None,
+        }
+    }
+
+    fn list(e: &Expr) -> Option<Vec<String>> {
+        if let Expr::List(v, _) = e { v.iter().map(Self::lit).collect() } else { None }
+    }
+
+    fn clock(e: &Expr) -> Option<&str> {
+        match e {
+            Expr::Call { callee, args, .. } if args.is_empty() => match &**callee {
+                Expr::Field(o, f, _) if matches!(&**o, Expr::Ident(n, _) if n == "clock") => Some(f),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A method called on something: what on, its name, and what with.
+    fn method(e: &Expr) -> Option<(&Expr, &str, &[Expr])> {
+        match e {
+            Expr::Call { callee, args, .. } => match &**callee {
+                Expr::Field(o, f, _) => Some((o, f, args)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// One of the things the action was given, and whether capitals count in it.
+    fn thing(&self, e: &Expr) -> Option<(String, bool)> {
+        if let Some((o, "lower" | "trim", [])) = Self::method(e) {
+            let lower = Self::method(e)?.1 == "lower";
+            return self.thing(o).map(|(w, c)| (w, c && !lower));
+        }
+        // What an app was given, by the app's own name for it. The rule says what to use when it isn't there.
+        if let Expr::Or { try_, other, .. } = e {
+            if let (Some((o, "text" | "int" | "float", [name])), true) = (Self::method(try_), Self::lit(other).is_some_and(|x| x.is_empty() || x == "0")) {
+                if self.rule.app && matches!(o, Expr::Ident(n, _) if self.rule.with.first().is_some_and(|w| w.0 == *n)) {
+                    return Some((format!("its {}", Self::lit(name)?.replace('_', " ")), false));
+                }
+            }
+            return None;
+        }
+        let Expr::Ident(n, _) = e else { return None };
+        let i = self.rule.with.iter().position(|w| w.0 == *n)?;
+        let own = self.given.get(i)?.as_str();
+        let words = match (self.rule.cap.as_str(), own) {
+            ("mail", "to") => "who it’s going to",
+            ("mail", "body") => "the message",
+            ("pay", "to") => "who’s being paid",
+            ("files", "path") => "the file",
+            ("files", "folder") => "the folder",
+            ("calendar", "who") => "who’s invited",
+            ("web", "address") => "the address",
+            ("web", "text") => "what’s being sent",
+            ("model", "about") => "what it gives the model",
+            (_, "amount") => "the amount",
+            (_, "subject" | "note" | "text" | "title" | "day" | "time" | "command" | "message" | "question") => return Some((format!("the {}", own), true)),
+            _ => return None,
+        };
+        Some((words.into(), own != "amount"))
+    }
+
+    fn exactly(capitals: bool, x: &str) -> &'static str {
+        if capitals && x.chars().any(|c| c.is_alphabetic()) { ", with exactly these capitals" } else { "" }
+    }
+
+    fn say(&self, e: &Expr, not: bool, inside: bool) -> Option<String> {
+        match e {
+            Expr::Un(UnOp::Not, x, _) => self.say(x, !not, inside),
+            Expr::Bin(op @ (BinOp::And | BinOp::Or), a, b, _) => {
+                let and = (*op == BinOp::And) != not;
+                let mut parts = Vec::new();
+                for x in [a, b] {
+                    // "a and b and c" is one list, not a list in a list.
+                    let same = matches!(&**x, Expr::Bin(o, ..) if o == op);
+                    parts.push(self.say(x, not, !same)?);
+                }
+                let s = parts.join(if and { ", and " } else { ", or " });
+                Some(if inside { format!("{} {}", if and { "both" } else { "either" }, s) } else { s })
+            }
+            Expr::Bin(op, a, b, _) => self.compare(*op, a, b, not),
+            Expr::Bool(b, _) => Some(if *b != not { "always".into() } else { "never".into() }),
+            _ => self.question(e, not),
+        }
+    }
+
+    fn compare(&self, op: BinOp, a: &Expr, b: &Expr, not: bool) -> Option<String> {
+        use BinOp::*;
+        let turned = |op| match op { Lt => Gt, Le => Ge, Gt => Lt, Ge => Le, o => o };
+        // The thing first: `$500 < amount` is `amount > $500`.
+        let (op, a, b) = if Self::lit(a).is_some() { (turned(op), b, a) } else { (op, a, b) };
+        let op = if not { match op { Lt => Ge, Le => Gt, Gt => Le, Ge => Lt, Eq => Ne, Ne => Eq, _ => return None } } else { op };
+        let x = Self::lit(b)?;
+        if let Some(c) = Self::clock(a) {
+            if c == "weekday" {
+                return match op { Eq => Some(format!("it’s {}", x)), Ne => Some(format!("it isn’t {}", x)), _ => None };
+            }
+            let x = if c == "time" { clock_words(&x)? } else { x };
+            return Some(match op {
+                Lt => format!("it’s before {}", x),
+                Le => format!("it’s {} or earlier", x),
+                Gt => format!("it’s after {}", x),
+                Ge => format!("it’s {} or later", x),
+                Eq => format!("it’s exactly {}", x),
+                Ne => format!("it isn’t exactly {}", x),
+                _ => return None,
+            });
+        }
+        if matches!(a, Expr::Ident(n, _) if n == WHO) {
+            return match op { Eq => Some(format!("the agent is {}", x)), Ne => Some(format!("the agent isn’t {}", x)), _ => None };
+        }
+        let (w, capitals) = self.thing(a)?;
+        let number = !matches!(b, Expr::Text(..));
+        Some(match op {
+            Eq if number => format!("{} is {}", w, x),
+            Ne if number => format!("{} isn’t {}", w, x),
+            Eq => format!("{} is “{}”{}", w, x, Self::exactly(capitals, &x)),
+            Ne => format!("{} isn’t “{}”{}", w, x, Self::exactly(capitals, &x)),
+            Gt if number => format!("{} is more than {}", w, x),
+            Ge if number => format!("{} is {} or more", w, x),
+            Lt if number => format!("{} is less than {}", w, x),
+            Le if number => format!("{} is {} or less", w, x),
+            _ => return None,
+        })
+    }
+
+    fn question(&self, e: &Expr, not: bool) -> Option<String> {
+        let Expr::Call { callee, args, .. } = e else { return None };
+        if let Expr::Ident(f, _) = &**callee {
+            let [to, at] = &args[..] else { return None };
+            // Only for who an email goes to, which is what these read.
+            if self.thing(to)?.0 != "who it’s going to" {
+                return None;
+            }
+            let at = match f.as_str() {
+                "all_at" => vec![Self::lit(at)?],
+                "all_at_any" => Self::list(at)?,
+                _ => return None,
+            };
+            return Some(if not { format!("anyone it’s going to isn’t at {}", or_list(&at)) } else { format!("everyone it’s going to is at {}", or_list(&at)) });
+        }
+        let (o, m, with) = Self::method(e)?;
+        if let (Some(l), "contains", [x]) = (Self::list(o), m, with) {
+            let is = if not { "isn’t" } else { "is" };
+            if Self::clock(x) == Some("weekday") {
+                return Some(format!("it{} {}", if not { " isn’t" } else { "’s" }, or_list(&l)));
+            }
+            if matches!(x, Expr::Ident(n, _) if n == WHO) {
+                return Some(format!("the agent {} {}", is, or_list(&l)));
+            }
+            let (w, capitals) = self.thing(x)?;
+            return Some(format!("{} {} {}{}", w, is, or_list(&l.iter().map(|x| format!("“{}”", x)).collect::<Vec<_>>()), Self::exactly(capitals, &l.concat())));
+        }
+        let (w, capitals) = self.thing(o)?;
+        let one = with.first().and_then(Self::lit);
+        let caps = Self::exactly(capitals, one.as_deref().unwrap_or(""));
+        Some(match (m, one) {
+            ("is_empty", None) if with.is_empty() => format!("{} is{} empty", w, if not { "n’t" } else { "" }),
+            ("starts_with", Some(x)) if w == "the file" && x.ends_with('/') && x.len() > 1 => format!("the file is{} in the folder “{}”{}", if not { "n’t" } else { "" }, x.trim_end_matches('/'), caps),
+            ("starts_with", Some(x)) => format!("{} {} “{}”{}", w, if not { "doesn’t start with" } else { "starts with" }, x, caps),
+            ("ends_with", Some(x)) => format!("{} {} “{}”{}", w, if not { "doesn’t end with" } else { "ends with" }, x, caps),
+            ("contains", Some(x)) => format!("{} {} “{}” in it{}", w, if not { "doesn’t have" } else { "has" }, x, caps),
+            _ => return None,
+        })
+    }
+}
+
 /// What each rule says, for a person: its name, what it's about, and when.
 pub fn json(u: &Unit) -> String {
     let all: Vec<String> = u.prog.rules.iter().map(|r| {
@@ -150,7 +348,13 @@ pub fn json(u: &Unit) -> String {
                 Some(_) => u.sources.files[l.span.file].1[l.words.0..l.words.1].split_whitespace().collect::<Vec<_>>().join(" "),
             }).collect()
         };
-        format!("{{\"name\":{},\"about\":{},\"cap\":{},\"app\":{},\"action\":{},\"refuse\":{},\"ask\":{}}}", json::q(&r.name), json::q(&about(r)), json::q(&r.cap), r.app,
+        let system = crate::parser::parse(crate::program::PRELUDE, 0).unwrap_or_default();
+        let given = system.caps.iter().filter(|c| !r.app && c.name == r.cap).flat_map(|c| &c.ops).find(|o| Some(&o.name) == r.op.as_ref()).map(|o| o.params.iter().map(|p| p.name.clone()).collect()).unwrap_or_default();
+        let words = Words { rule: r, given };
+        let src = |s: Span| u.sources.files[s.file].1.as_str();
+        let lines: Vec<String> = r.lines.iter().map(|l| format!("{{\"refuse\":{},\"words\":{},\"code\":{}}}", l.refuse,
+            json::maybe(match &l.when { None => Some("always".into()), Some(e) => words.say(e, false, false) }.as_deref()), json::q(&src(l.span)[l.span.start..l.span.end]))).collect();
+        format!("{{\"name\":{},\"code\":{},\"lines\":[{}],\"about\":{},\"cap\":{},\"app\":{},\"action\":{},\"refuse\":{},\"ask\":{}}}", json::q(&r.name), json::q(&src(r.span)[r.span.start..r.span.end]), lines.join(","), json::q(&about(r)), json::q(&r.cap), r.app,
             json::maybe(r.op.as_deref()), json::list(&when(true)), json::list(&when(false)))
     }).collect();
     format!("[{}]", all.join(","))

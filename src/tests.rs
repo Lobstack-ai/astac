@@ -1959,3 +1959,33 @@ fn a_yes_to_a_question_that_named_nothing_is_not_enough_for_a_rule_that_asks() {
     assert_eq!(sent(vec![true, true]), 1);
     assert_eq!(sent(vec![true, true, true]), 2);
 }
+
+#[test]
+fn a_rule_is_read_back_in_plain_words_from_its_code() {
+    let words = |on: &str, line: &str| {
+        let u = crate::interp::rules::load(&format!("rule \"R\" {{\n on {}\n refuse when {}\n}}\nfn late() -> Bool uses clock {{ clock.time() > \"18:00\" }}", on, line)).unwrap_or_else(|r| panic!("{}", r.text()));
+        let j = crate::json::Json::parse(&crate::interp::rules::json(&u)).unwrap();
+        j.list()[0].get("lines").list()[0].get("words").str().map(|s| s.to_string())
+    };
+    for (on, line, want) in [
+        ("mail.send(to)", "not all_at(to, \"northwind.co\") and clock.time() >= \"18:00\"", "anyone it’s going to isn’t at northwind.co, and it’s 6:00 pm or later"),
+        ("mail.send(to)", "not all_at(to, \"a.co\") and (clock.time() >= \"18:00\" or clock.time() < \"08:00\")", "anyone it’s going to isn’t at a.co, and either it’s 6:00 pm or later, or it’s before 8:00 am"),
+        ("mail.send(to)", "not (all_at_any(to, [\"a.co\", \"b.co\"]) or who == \"Ledger\")", "anyone it’s going to isn’t at a.co or b.co, and the agent isn’t Ledger"),
+        ("mail.send(to)", "to.lower().contains(\"@competitor.com\")", "who it’s going to has “@competitor.com” in it"),
+        ("mail.send(to, subject)", "subject.contains(\"Draft\")", "the subject has “Draft” in it, with exactly these capitals"),
+        ("pay.send(to, amount)", "$500 < amount", "the amount is more than $500"),
+        ("pay.send(to, amount)", "not amount > $12.50", "the amount is $12.50 or less"),
+        ("pay", "who != \"Ledger\" and who != \"Payroll\"", "the agent isn’t Ledger, and the agent isn’t Payroll"),
+        ("files.read(p)", "p.lower().starts_with(\"contracts/\")", "the file is in the folder “contracts”"),
+        ("notify", "[\"Saturday\", \"Sunday\"].contains(clock.weekday())", "it’s Saturday or Sunday"),
+        ("app slack.post_message(with)", "(with.text(\"channel_id\") else \"\") == \"C1\"", "its channel id is “C1”"),
+        ("calendar.invite(guest)", "guest.is_empty()", "who’s invited is empty"),
+        ("web.send(a)", "clock.time() == \"00:30\"", "it’s exactly 12:30 am"),
+    ] {
+        assert_eq!(words(on, line).as_deref(), Some(want), "{}", line);
+    }
+    // What can't be put exactly is left to the code.
+    for (on, line) in [("mail.send(to)", "late()"), ("mail.send(to, s, b)", "b.len() > 500"), ("mail.send(to)", "to.lower() == to"), ("app slack.post(with)", "(with.text(\"x\") else \"no\") == \"no\""), ("mail.send(to, s)", "all_at(s, \"a.co\")"), ("pay.send(to, n)", "n * 2 > $5")] {
+        assert_eq!(words(on, line), None, "{}", line);
+    }
+}
