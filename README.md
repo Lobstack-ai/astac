@@ -52,4 +52,4 @@ cargo build --release --target wasm32-unknown-unknown --lib --features host && n
 
 ## Licence
 
-[Apache-2.0](./LICENSE). The names are Lobstack's: see [TRADEMARKS.md](./TRADEMARKS.md). To help, start with [CONTRIBUTING.md](./CONTRIBUTING.md).
+[Apache-2.0](./LICENSE). The names are Lobstack's: see [TRADEMARKS.md](./TRADEMARKS.md). To help, start with [CONTRIBUTING.md](./CONTRIBUTING.md). Who decides, and how, is in [GOVERNANCE.md](./GOVERNANCE.md).

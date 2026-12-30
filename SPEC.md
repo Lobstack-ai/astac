@@ -164,7 +164,7 @@ An agent can't start itself: saving into the folder it watches stops it.
 - **What a helper may do isn't this agent's to give.** It uses its own tools and asks the person itself. So a helper can do things the agent that asked can't, and that is what the person says yes to when they install it.
 - **Its answer is only text.** It can't answer an `ask`, and it's no proof that the job was done. Check it: run the tests, read the file.
 - A new version that adds a helper says so. A team can't ask a helper its lead can't.
-- One run can give out 10 jobs. Rules can hold them: `on helper.ask(who, job)`.
+- One run can give out 10 jobs. Rules can hold them: `on helper.ask(name, job)`.
 - In a test nobody is there unless `trial.helper("…")` says what they answer.
 
 ### Tests (new in 0.3)
