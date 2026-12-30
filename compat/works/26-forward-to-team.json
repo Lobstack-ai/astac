@@ -1,0 +1,37 @@
+{
+ "agents": [
+  {
+   "name": "Router",
+   "uses": [
+    "files",
+    "mail"
+   ],
+   "can": [
+    "read files and save new ones",
+    "read email"
+   ],
+   "asksFirst": [
+    "send email"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 1,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "routes",
+   "ok": true
+  }
+ ]
+}

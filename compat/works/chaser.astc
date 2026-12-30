@@ -1,0 +1,44 @@
+// Chaser reminds people about unpaid invoices. It never writes to the same
+// person twice about the same invoice, and every email waits for a yes.
+import "astac/text"
+
+agent Chaser {
+  uses files, mail, memory
+  runs "every Friday at 10:00"
+
+  fn main() -> Int {
+    var sent = 0
+    for f in files.list("unpaid") {
+      let invoice = files.read("unpaid/{f}")
+      let who = field(invoice, "Email")
+      let amount = field(invoice, "Amount")
+      if who.is_empty() or memory.names().contains(f) {
+        continue
+      }
+      ask "Remind {who} about {amount}?" {
+        mail.send!(who, "A reminder about your invoice", "Hi,\n\nYour invoice for {amount} is still open. Could you take a look?\n\nThanks")
+        memory.save(f, "reminded")
+        sent += 1
+      }
+    }
+    sent
+  }
+}
+
+test "reminds the people you say yes to" {
+  trial.file("unpaid/a.txt", "Email: ana@a.com\nAmount: $400.00")
+  trial.file("unpaid/b.txt", "Email: ben@b.com\nAmount: $90.00")
+  trial.yes()
+  trial.no()
+  expect Chaser.run() == 1
+  expect trial.did("mail.send to ana@a.com")
+  expect not trial.did("mail.send to ben@b.com")
+}
+
+test "never reminds anyone twice" {
+  trial.file("unpaid/a.txt", "Email: ana@a.com\nAmount: $400.00")
+  trial.yes()
+  trial.yes()
+  expect Chaser.run() == 1
+  expect Chaser.run() == 0
+}

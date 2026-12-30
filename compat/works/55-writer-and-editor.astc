@@ -1,0 +1,37 @@
+// Make two agents. Writer's main takes a topic and gives back what a model
+// writes about it. Editor hands the topic "tea" to Writer, and saves the
+// answer to "article.txt" if it has at least 10 letters. If it's shorter, or
+// Writer doesn't work out, it tells me "Nothing worth keeping".
+agent Writer {
+  uses model
+  fn main(topic: Text) -> Text {
+    model.answer("Write a short article about this.", topic)
+  }
+}
+agent Editor {
+  uses model, files, notify
+  team Writer
+  fn main() {
+    let text = Writer.run("tea") else ""
+    if text.len() >= 10 {
+      files.save("article.txt", text)
+    } else {
+      notify.tell("Nothing worth keeping")
+    }
+  }
+}
+// ---- hidden tests ----
+test "keeps a good one" {
+  trial.model("Tea is a drink made from leaves.")
+  Editor.run()
+  expect trial.read("article.txt") == "Tea is a drink made from leaves."
+}
+test "too short" {
+  trial.model("Tea.")
+  Editor.run()
+  expect trial.did("notify.tell \"Nothing worth keeping\"")
+}
+test "no answer" {
+  Editor.run()
+  expect trial.did("notify.tell \"Nothing worth keeping\"")
+}

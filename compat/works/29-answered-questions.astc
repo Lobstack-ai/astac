@@ -1,0 +1,39 @@
+// Make an agent called Faq. "faq.txt" has lines like "opening hours: We open
+// at 9". For each email in my inbox, if the body has one of those phrases
+// before the colon in it, in capitals or not, it asks me and replies with the
+// subject "Re: " and theirs. For an email that fits none, it tells me "No
+// answer for ana@a.com".
+agent Faq {
+  uses files, mail, notify
+  fn main() {
+    let faq = files.read("faq.txt").lines()
+    for e in mail.inbox() {
+      var reply = ""
+      for line in faq {
+        let parts = line.split(":")
+        if reply.is_empty() and parts.len() >= 2 and e.body.lower().contains(parts[0].trim().lower()) {
+          reply = line.replace("{parts[0]}:", "").trim()
+        }
+      }
+      if reply.is_empty() {
+        notify.tell("No answer for {e.from}")
+      } else {
+        ask "Reply to {e.from}: {reply}" {
+          mail.send!(e.from, "Re: {e.subject}", reply)
+        }
+      }
+    }
+  }
+}
+// ---- hidden tests ----
+test "answers or says so" {
+  trial.file("faq.txt", "opening hours: We open at 9\nparking: Behind the shop")
+  trial.mail("ana@a.com", "Hi", "What are your Opening Hours?")
+  trial.mail("ben@b.com", "Dogs", "Can I bring my dog?")
+  trial.yes()
+  trial.yes()
+  Faq.run()
+  expect trial.did("mail.send to ana@a.com: \"Re: Hi\"")
+  expect trial.did("notify.tell \"No answer for ben@b.com\"")
+  expect not trial.did("mail.send to ben@b.com")
+}

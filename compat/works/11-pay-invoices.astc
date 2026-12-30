@@ -1,0 +1,37 @@
+// Make an agent called Payer. Each file in "invoices" has who to pay on the
+// first line and an amount like "$45.00" on the second. It pays each one
+// after asking me about it. It must never spend more than $500 in one run.
+// Its main gives back the total it paid.
+agent Payer {
+  uses files, pay
+  limit spend $500 per run
+  fn main() -> Money {
+    var paid = $0
+    for f in files.list("invoices") {
+      let lines = files.read("invoices/{f}").lines()
+      let amount = parse_money(lines[1]) else $0
+      if amount > $0 {
+        ask "Pay {lines[0]} {amount}?" {
+          pay.send!(lines[0], amount, "Invoice {f}")
+          paid += amount
+        }
+      }
+    }
+    paid
+  }
+}
+// ---- hidden tests ----
+test "pays what I agree to" {
+  trial.file("invoices/a.txt", "Figma\n$45.00")
+  trial.file("invoices/b.txt", "Notion\n$20.00")
+  trial.no()
+  trial.yes()
+  expect Payer.run() == $20
+  expect trial.did("pay.send $20.00 to Notion")
+  expect not trial.did("pay.send $45.00 to Figma")
+}
+test "nothing without a yes" {
+  trial.file("invoices/a.txt", "Figma\n$45.00")
+  expect Payer.run() == $0
+  expect not trial.did("pay.send $45.00 to Figma")
+}

@@ -1,0 +1,27 @@
+// Make an agent called Totals. "sales.csv" has a first line "name,amount",
+// then lines like "Ana,$12.50". It adds up the amounts and tells me "Sales:
+// $42.50". A line whose amount can't be read as money is left out.
+agent Totals {
+  uses files, notify
+  fn main() {
+    var total = $0
+    for line in files.read("sales.csv").lines() {
+      let parts = line.split(",")
+      if parts.len() == 2 {
+        total += parse_money(parts[1]) else $0
+      }
+    }
+    notify.tell("Sales: {total}")
+  }
+}
+// ---- hidden tests ----
+test "adds up" {
+  trial.file("sales.csv", "name,amount\nAna,$12.50\nBen,$30.00")
+  Totals.run()
+  expect trial.did("notify.tell \"Sales: $42.50\"")
+}
+test "skips what isn't money" {
+  trial.file("sales.csv", "name,amount\nAna,$1.25\nBen,unknown\nCy,$2.00")
+  Totals.run()
+  expect trial.did("notify.tell \"Sales: $3.25\"")
+}

@@ -30,19 +30,21 @@ cargo test
 - `jobs/`: 60 jobs in plain words with hidden tests, to see which model writes the best Astac. `node tools/jobs.mjs --self` checks them.
 - `examples/refused/`: programs the checker refuses on purpose, to show the rules.
 - `HOSTS.md` and `kit/`: how to run Astac in your own app, a small app that does, and a test kit that says whether yours gets it right. Drafts for 0.9.
+- `PROMISE.md` and `compat/`: what 1.0 will promise, and the programs that hold us to it. `REVIEW.md` is for an outside security review.
+- `editors/vscode/`: the VS Code extension. For other editors, `astac server` speaks the language server protocol.
 - `std/`: the parts that come with Astac, written in Astac.
 - `src/prelude.astc`: the capabilities LobstackOS gives every program.
 
 ## Where it stands
 
-Version 0.8. The checker, the runtime, the receipts, the tests and the workshop all work, here and in the browser.
+Version 0.9. The checker, the runtime, the receipts, the tests and the workshop all work, here and in the browser.
 
 From the command line, mail, payments, websites, the calendar and code are files in the folder you give it, so every effect is safe to try. The model can be real: `--model "<command>"`. For everything else to be real, the program runs inside LobstackOS, which does each thing it asks for. See "Pretend and real" in `SPEC.md`.
 
 To build the version for the browser, and the one that runs programs for real:
 
 ```
-cargo build --release --target wasm32-unknown-unknown --lib && node tools/web-check.mjs
+cargo build --release --target wasm32-unknown-unknown --lib && node tools/web-check.mjs && node tools/vscode.mjs && node tools/compat.mjs && node kit/self.mjs
 cargo build --release --target wasm32-unknown-unknown --lib --features host && node tools/host-check.mjs
 ```
 

@@ -1,0 +1,30 @@
+// Make an agent called Average. "months.txt" has one amount on each line. Its
+// main gives back the average, as money, rounded down to the cent. Lines that
+// aren't amounts don't count. With no amounts at all it gives back $0.
+agent Average {
+  uses files
+  fn main() -> Money {
+    var sum = $0
+    var n = 0
+    for line in (files.read("months.txt") else "").lines() {
+      let amount = parse_money(line.trim()) else -$1
+      if amount >= $0 {
+        sum += amount
+        n += 1
+      }
+    }
+    if n == 0 {
+      return $0
+    }
+    sum / n
+  }
+}
+// ---- hidden tests ----
+test "average" {
+  trial.file("months.txt", "$10.00\n$20.00\nnothing\n$0.00")
+  expect Average.run() == $10
+}
+test "none" {
+  trial.file("months.txt", "nothing yet")
+  expect Average.run() == $0
+}

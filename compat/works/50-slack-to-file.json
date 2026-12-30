@@ -1,0 +1,54 @@
+{
+ "agents": [
+  {
+   "name": "Channels",
+   "uses": [
+    "slack",
+    "files",
+    "notify"
+   ],
+   "can": [
+    "read from Slack (list channels)",
+    "read files and save new ones",
+    "send you notifications"
+   ],
+   "asksFirst": [],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 2,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": [
+    {
+     "name": "slack",
+     "actions": [
+      {
+       "name": "list_channels",
+       "permanent": false,
+       "with": [
+        "limit"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "tests": [
+  {
+   "name": "quiet ones",
+   "ok": true
+  },
+  {
+   "name": "no answer",
+   "ok": true
+  }
+ ]
+}

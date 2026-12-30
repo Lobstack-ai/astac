@@ -1,0 +1,44 @@
+{
+ "agents": [
+  {
+   "name": "Urgent",
+   "uses": [
+    "mail",
+    "notify"
+   ],
+   "can": [
+    "read email",
+    "send you notifications"
+   ],
+   "asksFirst": [],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": "when mail arrives",
+   "cron": null,
+   "tests": 2,
+   "needs": [
+    "email"
+   ],
+   "on": {
+    "kind": "mail",
+    "of": ""
+   },
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "urgent",
+   "ok": true
+  },
+  {
+   "name": "not urgent",
+   "ok": true
+  }
+ ]
+}

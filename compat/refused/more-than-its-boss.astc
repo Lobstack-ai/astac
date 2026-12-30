@@ -1,0 +1,15 @@
+// Refused: Clerk can send money and Boss can't, so Boss can't hand it work.
+agent Clerk {
+  uses pay
+  limit spend $50 per run
+  fn main() {
+    ask "Pay?" { pay.send!("Fly.io", $20, "Invoice") }
+  }
+}
+agent Boss {
+  uses files
+  team Clerk
+  fn main() {
+    Clerk.run()
+  }
+}

@@ -1,0 +1,5 @@
+// The smallest Astac program.
+fn main() {
+  let name = "Dana"
+  print("Hello, {name}. Astac is running.")
+}

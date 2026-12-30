@@ -1,0 +1,35 @@
+// Make an agent called TodoFinder. It looks at every file in "docs" and finds
+// the lines that start with "TODO:". It saves "todos.txt" with one line for
+// each, like "plan.txt: call the bank", in order of file name. If there are
+// none, it saves nothing and tells me "Nothing to do".
+agent TodoFinder {
+  uses files, notify
+  fn main() {
+    var found: List[Text] = []
+    for f in files.list("docs").sort() {
+      for line in files.read("docs/{f}").lines() {
+        if line.trim().starts_with("TODO:") {
+          found.push("{f}: {line.trim().replace("TODO:", "").trim()}")
+        }
+      }
+    }
+    if found.is_empty() {
+      notify.tell("Nothing to do")
+    } else {
+      files.save("todos.txt", found.join("\n"))
+    }
+  }
+}
+// ---- hidden tests ----
+test "finds them" {
+  trial.file("docs/plan.txt", "Hello\nTODO: call the bank\nNot a TODO here")
+  trial.file("docs/a.txt", "TODO: buy milk\nTODO: post letter")
+  TodoFinder.run()
+  expect trial.read("todos.txt") == "a.txt: buy milk\na.txt: post letter\nplan.txt: call the bank"
+}
+test "none" {
+  trial.file("docs/a.txt", "all done")
+  TodoFinder.run()
+  expect trial.did("notify.tell \"Nothing to do\"")
+  expect not trial.did("files.save")
+}

@@ -1,0 +1,40 @@
+// Make an agent called Checks. "checks.txt" has one command on each line. It
+// runs each of them, all of them even if one fails, and tells me either "All
+// 3 passed" or "Failed: npm test, npm run lint", in the order of the file.
+agent Checks {
+  uses files, code, notify
+  fn main() {
+    var bad: List[Text] = []
+    var n = 0
+    for line in files.read("checks.txt").lines() {
+      let command = line.trim()
+      if not command.is_empty() {
+        n += 1
+        if not code.run(command).ok {
+          bad.push(command)
+        }
+      }
+    }
+    if bad.is_empty() {
+      notify.tell("All {n} passed")
+    } else {
+      notify.tell("Failed: {bad.join(", ")}")
+    }
+  }
+}
+// ---- hidden tests ----
+test "all good" {
+  trial.file("checks.txt", "make\nmake test")
+  trial.code("make", true, "")
+  trial.code("make test", true, "")
+  Checks.run()
+  expect trial.did("notify.tell \"All 2 passed\"")
+}
+test "some fail" {
+  trial.file("checks.txt", "npm test\nmake\nnpm run lint")
+  trial.code("npm test", false, "x")
+  trial.code("make", true, "")
+  trial.code("npm run lint", false, "y")
+  Checks.run()
+  expect trial.did("notify.tell \"Failed: npm test, npm run lint\"")
+}

@@ -1,0 +1,30 @@
+// Make an agent called Focus. If nothing on my calendar starts at 14:00 today,
+// it adds an event called "Focus" today at 14:00. If something does, it tells
+// me "14:00 is taken by Review", with that event's title.
+agent Focus {
+  uses calendar, clock, notify
+  fn main() {
+    let today = clock.today()
+    for e in calendar.events(today) {
+      if e.time == "14:00" {
+        notify.tell("14:00 is taken by {e.title}")
+        return
+      }
+    }
+    calendar.add("Focus", today, "14:00")
+  }
+}
+// ---- hidden tests ----
+test "free" {
+  trial.today("2026-05-05")
+  trial.event("Lunch", "2026-05-05", "12:00")
+  Focus.run()
+  expect trial.did("calendar.add \"Focus\", 2026-05-05 14:00")
+}
+test "taken" {
+  trial.today("2026-05-05")
+  trial.event("Review", "2026-05-05", "14:00")
+  Focus.run()
+  expect trial.did("notify.tell \"14:00 is taken by Review\"")
+  expect not trial.did("calendar.add")
+}

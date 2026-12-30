@@ -1,0 +1,45 @@
+{
+ "agents": [
+  {
+   "name": "Installer",
+   "uses": [
+    "files",
+    "workshop",
+    "notify"
+   ],
+   "can": [
+    "read files and save new ones",
+    "write and test agents",
+    "send you notifications"
+   ],
+   "asksFirst": [
+    "install or change an agent"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [
+    "files"
+   ],
+   "runs": null,
+   "cron": null,
+   "tests": 2,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "installs",
+   "ok": true
+  },
+  {
+   "name": "not ready",
+   "ok": true
+  }
+ ]
+}

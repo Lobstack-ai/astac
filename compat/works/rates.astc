@@ -1,0 +1,19 @@
+// Rates writes down today's exchange rate. It can open one website and save
+// files, and nothing else. If the website doesn't answer, it says so and stops.
+
+agent Rates {
+  uses web, files, clock
+  sites "ecb.europa.eu"
+  runs "every weekday at 8:00"
+
+  fn main() {
+    let page = web.read("https://www.ecb.europa.eu/rates/usd") else ""
+    if page.is_empty() {
+      print("The bank's page didn't answer. I'll try again tomorrow")
+      return
+    }
+    let rate = page.lines()[0].trim()
+    files.save("rates/{clock.today()}.txt", "1 euro = {rate} dollars")
+    print("1 euro is {rate} dollars today")
+  }
+}

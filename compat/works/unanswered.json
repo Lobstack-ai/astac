@@ -1,0 +1,73 @@
+{
+ "agents": [
+  {
+   "name": "Unanswered",
+   "uses": [
+    "slack"
+   ],
+   "can": [
+    "read from Slack (list channels, get channel history)"
+   ],
+   "asksFirst": [
+    "reply to thread in Slack"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": "every weekday at 9:00",
+   "cron": "0 9 * * 1-5",
+   "tests": 3,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": [
+    {
+     "name": "slack",
+     "actions": [
+      {
+       "name": "list_channels",
+       "permanent": false,
+       "with": [
+        "limit"
+       ]
+      },
+      {
+       "name": "get_channel_history",
+       "permanent": false,
+       "with": [
+        "channel_id",
+        "limit"
+       ]
+      },
+      {
+       "name": "reply_to_thread",
+       "permanent": true,
+       "with": [
+        "channel_id",
+        "thread_ts",
+        "text"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "tests": [
+  {
+   "name": "replies only to the question nobody answered",
+   "ok": true
+  },
+  {
+   "name": "a no posts nothing",
+   "ok": true
+  },
+  {
+   "name": "says so when the channel isn't there",
+   "ok": true
+  }
+ ]
+}

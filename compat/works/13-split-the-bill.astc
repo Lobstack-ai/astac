@@ -1,0 +1,30 @@
+// Make an agent called Splitter. Its main takes a total and a number of
+// people, and gives back a list with what each pays, so that it adds up to
+// the total exactly. When it doesn't divide evenly, the first people pay one
+// cent more. $10.00 for 3 people is $3.34, $3.33, $3.33.
+agent Splitter {
+  fn main(total: Money, people: Int) -> List[Money] {
+    let each = total / people
+    var left = total - each * people
+    var out: List[Money] = []
+    for i in 0..people {
+      if left > $0 {
+        out.push(each + $0.01)
+        left -= $0.01
+      } else {
+        out.push(each)
+      }
+    }
+    out
+  }
+}
+// ---- hidden tests ----
+test "uneven" {
+  expect Splitter.run($10, 3) == [$3.34, $3.33, $3.33]
+}
+test "even" {
+  expect Splitter.run($10, 2) == [$5, $5]
+}
+test "two cents over" {
+  expect Splitter.run($0.05, 3) == [$0.02, $0.02, $0.01]
+}

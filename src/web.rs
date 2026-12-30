@@ -4,7 +4,9 @@
 mod ast;
 mod check;
 mod diag;
+mod editor;
 mod explain;
+mod format;
 mod interp;
 mod json;
 mod lexer;
@@ -221,6 +223,14 @@ fn ask_model(question: &str, about: &str) -> Option<String> {
     j.str().map(|s| s.to_string())
 }
 
+/// The program laid out the usual way: { ok, source }.
+fn laid_out(src: &str) -> String {
+    match format::format(src) {
+        Ok(s) => format!("{{\"ok\":true,\"source\":{}}}", q(&s)),
+        Err(d) => format!("{{\"ok\":false,\"problems\":[{}]}}", d.json(&diag::Sources { files: vec![(String::new(), String::new()), ("program.astc".into(), src.replace("\r\n", "\n"))] })),
+    }
+}
+
 /// A workspace's rules.
 ///   { source }                                        what each one says, or what's wrong with them
 ///   { source, acts: [{ do, args, with, who, day, time }, …] }   what they say about each of these
@@ -337,6 +347,11 @@ pub extern "C" fn lob_call(p: *const u8, n: usize) -> *const u8 {
         "rehearse" => rehearse(&input[9..]),
         "rules" => rules(&input[6..]),
         "listing" => listing(&input[8..]),
+        "editor" => match json::Json::parse(&input[7..]) {
+            Some(j) => editor::answer(&j, &program::no_files),
+            None => oops("That isn't JSON."),
+        },
+        "format" => laid_out(&input[7..]),
         _ => go(g(0), g(1), g(2), g(3), g(4), g(5), &files),
     })
         .unwrap_or_else(|_| oops("Astac hit a problem inside itself. Nothing was changed."));

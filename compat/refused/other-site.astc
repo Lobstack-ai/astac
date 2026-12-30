@@ -1,0 +1,10 @@
+// This agent says it only opens one website, then tries another.
+
+agent Peek {
+  uses web
+  sites "ecb.europa.eu"
+
+  fn main() {
+    print(web.read("https://example.com/prices"))
+  }
+}

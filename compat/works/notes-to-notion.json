@@ -1,0 +1,73 @@
+{
+ "agents": [
+  {
+   "name": "NotesToNotion",
+   "uses": [
+    "files",
+    "notion"
+   ],
+   "can": [
+    "read files and save new ones",
+    "read from Notion (post search)"
+   ],
+   "asksFirst": [
+    "post page in Notion"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": "when a file is added to notes",
+   "cron": null,
+   "tests": 3,
+   "needs": [
+    "path"
+   ],
+   "on": {
+    "kind": "file",
+    "of": "notes"
+   },
+   "packages": [],
+   "apps": [
+    {
+     "name": "notion",
+     "actions": [
+      {
+       "name": "post_search",
+       "permanent": false,
+       "with": [
+        "query",
+        "page_size"
+       ]
+      },
+      {
+       "name": "post_page",
+       "permanent": true,
+       "with": [
+        "parent",
+        "properties",
+        "children"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "tests": [
+  {
+   "name": "a file becomes a page under Notes",
+   "ok": true
+  },
+  {
+   "name": "says what to do when there's nowhere to put it",
+   "ok": true
+  },
+  {
+   "name": "a no adds nothing",
+   "ok": true
+  }
+ ]
+}

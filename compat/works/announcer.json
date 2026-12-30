@@ -1,0 +1,53 @@
+{
+ "agents": [
+  {
+   "name": "Announcer",
+   "uses": [
+    "helper",
+    "files",
+    "notify",
+    "clock"
+   ],
+   "can": [
+    "give work to Claude, with its own permissions",
+    "read files and save new ones",
+    "send you notifications",
+    "see the date and time"
+   ],
+   "asksFirst": [],
+   "sites": [],
+   "helpers": [
+    "Claude"
+   ],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 4,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "saves one that says everything",
+   "ok": true
+  },
+  {
+   "name": "sends it back when something is missing",
+   "ok": true
+  },
+  {
+   "name": "saves nothing it can't stand behind",
+   "ok": true
+  },
+  {
+   "name": "says so when nobody is there",
+   "ok": true
+  }
+ ]
+}

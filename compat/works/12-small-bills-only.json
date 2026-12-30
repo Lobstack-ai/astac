@@ -1,0 +1,39 @@
+{
+ "agents": [
+  {
+   "name": "SmallBills",
+   "uses": [
+    "files",
+    "pay",
+    "notify"
+   ],
+   "can": [
+    "read files and save new ones",
+    "pay people, up to $300.00 per run",
+    "send you notifications"
+   ],
+   "asksFirst": [
+    "send money"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": "$300.00",
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 1,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "small and big",
+   "ok": true
+  }
+ ]
+}

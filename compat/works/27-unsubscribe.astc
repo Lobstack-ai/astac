@@ -1,0 +1,45 @@
+// Make an agent called Leaver. When someone's email in my inbox has a body
+// that is just "unsubscribe", in capitals or not and maybe with spaces around
+// it, it takes their address out of "people.txt" (one address on each line).
+// It asks me once, and only if there's someone to take out.
+agent Leaver {
+  uses mail, files
+  fn main() {
+    var leaving: List[Text] = []
+    for e in mail.inbox() {
+      if e.body.trim().lower() == "unsubscribe" {
+        leaving.push(e.from)
+      }
+    }
+    var stay: List[Text] = []
+    var gone: List[Text] = []
+    for who in files.read("people.txt").lines() {
+      if leaving.contains(who.trim()) {
+        gone.push(who.trim())
+      } else {
+        stay.push(who)
+      }
+    }
+    if not gone.is_empty() {
+      ask "Take {gone.join(", ")} out of people.txt?" {
+        files.write!("people.txt", stay.join("\n"))
+      }
+    }
+  }
+}
+// ---- hidden tests ----
+test "takes them out" {
+  trial.file("people.txt", "ana@a.com\nben@b.com\ncy@c.com")
+  trial.mail("ben@b.com", "", " Unsubscribe ")
+  trial.mail("cy@c.com", "", "please unsubscribe my boss")
+  trial.yes()
+  Leaver.run()
+  expect trial.read("people.txt").trim() == "ana@a.com\ncy@c.com"
+}
+test "nobody to take out" {
+  trial.file("people.txt", "ana@a.com")
+  trial.mail("new@n.com", "", "unsubscribe")
+  trial.yes()
+  Leaver.run()
+  expect not trial.did("files.write")
+}

@@ -1,0 +1,39 @@
+{
+ "agents": [
+  {
+   "name": "Faq",
+   "uses": [
+    "files",
+    "mail",
+    "notify"
+   ],
+   "can": [
+    "read files and save new ones",
+    "read email",
+    "send you notifications"
+   ],
+   "asksFirst": [
+    "send email"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 1,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "answers or says so",
+   "ok": true
+  }
+ ]
+}

@@ -1,0 +1,38 @@
+// Make an agent called Failed. It uses the app stripe, which has the action
+// list_charges(limit: Int) -> Data, which only reads. The answer has "data",
+// a list, and each has "status" (Text), "amount" (Int, in cents) and
+// "customer.email". It looks at the last 50 and gives back, from main, how
+// many have the status "failed", and saves "failed.txt" with their emails,
+// one on each line. An email that's missing is written as "unknown". If none
+// failed it saves nothing.
+app stripe {
+  fn list_charges(limit: Int) -> Data
+}
+agent Failed {
+  uses stripe, files
+  fn main() -> Int {
+    var who: List[Text] = []
+    for charge in stripe.list_charges(50).list("data") {
+      let status = charge.text("status") else ""
+      if status == "failed" {
+        let email = charge.text("customer.email") else "unknown"
+        who.push(email)
+      }
+    }
+    if not who.is_empty() {
+      files.save("failed.txt", who.join("\n"))
+    }
+    who.len()
+  }
+}
+// ---- hidden tests ----
+test "lists them" {
+  trial.app("stripe.list_charges", """{"data": [{"status": "failed", "amount": 100, "customer": {"email": "ana@a.com"}}, {"status": "succeeded", "amount": 5, "customer": {"email": "ben@b.com"}}, {"status": "failed", "amount": 9}]}""")
+  expect Failed.run() == 2
+  expect trial.read("failed.txt") == "ana@a.com\nunknown"
+}
+test "none" {
+  trial.app("stripe.list_charges", """{"data": []}""")
+  expect Failed.run() == 0
+  expect not trial.did("files.save")
+}

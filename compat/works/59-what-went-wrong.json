@@ -1,0 +1,39 @@
+{
+ "agents": [
+  {
+   "name": "Auditor",
+   "uses": [
+    "workshop",
+    "notify"
+   ],
+   "can": [
+    "write and test agents",
+    "send you notifications"
+   ],
+   "asksFirst": [],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 2,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "counts them",
+   "ok": true
+  },
+  {
+   "name": "none",
+   "ok": true
+  }
+ ]
+}

@@ -1,0 +1,45 @@
+{
+ "agents": [
+  {
+   "name": "ReleaseNotes",
+   "uses": [
+    "code",
+    "model",
+    "files",
+    "clock"
+   ],
+   "can": [
+    "run code in a sandbox",
+    "ask an AI model, up to 100 times per run",
+    "read files and save new ones",
+    "see the date and time"
+   ],
+   "asksFirst": [
+    "replace files"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 100,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 2,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "writes notes from the commits",
+   "ok": true
+  },
+  {
+   "name": "asks before it replaces notes that are already there",
+   "ok": true
+  }
+ ]
+}

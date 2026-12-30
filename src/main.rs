@@ -6,13 +6,16 @@
 mod ast;
 mod check;
 mod diag;
+mod editor;
 mod explain;
+mod format;
 mod interp;
 mod json;
 mod lexer;
 mod packages;
 mod parser;
 mod program;
+mod server;
 mod trace;
 mod vfs;
 
@@ -102,10 +105,12 @@ const HELP: &str = "Astac, the language of LobstackOS
 Write
   astac new <Name>               Start a new agent, with a test
   astac check <file>             Check it without running it
+  astac format <file> …          Lay it out the usual way (--check only says what it would change)
   astac test <file>…             Run its tests, on made-up files
   astac rehearse <file> <runs>   Try it on kept runs: a file with one run as JSON on
                                  each line, newest first. Nothing real happens
   astac explain <file>           Say in plain words what it can do
+  astac server                   Talk to an editor (the language server protocol)
   astac guide                    The whole language on one page, for a person or a model
   astac guide rules              The same for the rules of a workspace
 
@@ -160,12 +165,14 @@ struct Opts {
     receipts: Option<String>,
     why: Option<String>,
     json: bool,
+    /// Look and say, change nothing.
+    look: bool,
     each: Option<String>,
     day: Option<String>,
 }
 
 fn options(args: &[String]) -> Result<Opts, String> {
-    let mut o = Opts { words: vec![], agent: None, folder: PathBuf::from("."), give: vec![], model: None, answer: None, receipts: None, why: None, json: false, each: None, day: None };
+    let mut o = Opts { words: vec![], agent: None, folder: PathBuf::from("."), give: vec![], model: None, answer: None, receipts: None, why: None, json: false, look: false, each: None, day: None };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or(format!("{} needs something after it.", a));
@@ -185,6 +192,7 @@ fn options(args: &[String]) -> Result<Opts, String> {
             "--yes" => o.answer = Some(true),
             "--no" => o.answer = Some(false),
             "--json" => o.json = true,
+            "--check" => o.look = true,
             _ if a.starts_with("--") => return Err(format!("Unknown option {}.", a)),
             _ => o.words.push(a.clone()),
         }
@@ -221,8 +229,10 @@ fn go() -> ExitCode {
             print!("{}", if o.words.first().is_some_and(|w| w == "rules") { program::RULES_GUIDE } else { program::GUIDE });
             Ok(())
         }
+        "server" => server::serve(&mut std::io::stdin().lock(), &mut std::io::stdout().lock()).map_err(|e| (1, e.to_string())),
         "new" => new(&o),
         "check" => check_cmd(&o),
+        "format" | "fmt" => format_cmd(&o),
         "test" => test(&o),
         "explain" => explain_cmd(&o),
         "rehearse" => rehearse_cmd(&o),
@@ -280,6 +290,31 @@ fn the_name(o: &Opts, cmd: &str) -> Result<String, (u8, String)> {
     let n = o.words.first().ok_or((2, format!("Which agent? For example: astac {} Ledger", cmd)))?;
     let all = workshop::installed(&Fs::Disk(o.folder.clone()));
     if all.contains(n) { Ok(n.clone()) } else { Err((1, format!("There's no agent called {} in {}.", n, o.folder.display()))) }
+}
+
+/// Lays programs out. With --check it changes nothing, and says which ones it would.
+fn format_cmd(o: &Opts) -> Out {
+    if o.words.is_empty() {
+        return Err((2, "Which file? For example: astac format ledger.astc".into()));
+    }
+    let mut off = vec![];
+    for file in &o.words {
+        let src = read(file)?;
+        let new = format::format(&src).map_err(|d| (1, Sources { files: vec![(String::new(), String::new()), (file.clone(), src.clone())] }.render(&d, "error")))?;
+        if new == src {
+            continue;
+        }
+        if !o.look {
+            std::fs::write(file, &new).map_err(|e| (1, format!("Couldn't write {}: {}.", file, e)))?;
+        }
+        off.push(file.as_str());
+    }
+    match (off.is_empty(), o.look) {
+        (true, _) => println!("Nothing to change."),
+        (false, true) => return Err((1, format!("These aren't laid out yet:\n{}\nRun astac format to do it.", off.join("\n")))),
+        (false, false) => println!("Laid out {}.", off.join(", ")),
+    }
+    Ok(())
 }
 
 fn check_cmd(o: &Opts) -> Out {

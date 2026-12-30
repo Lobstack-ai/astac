@@ -1,0 +1,72 @@
+{
+ "agents": [
+  {
+   "name": "BugReports",
+   "uses": [
+    "linear"
+   ],
+   "can": [
+    "read from Linear (search issues)"
+   ],
+   "asksFirst": [
+    "create issue in Linear"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": "when a row is added to Bug reports",
+   "cron": null,
+   "tests": 3,
+   "needs": [
+    "row"
+   ],
+   "on": {
+    "kind": "row",
+    "of": "Bug reports"
+   },
+   "packages": [],
+   "apps": [
+    {
+     "name": "linear",
+     "actions": [
+      {
+       "name": "search_issues",
+       "permanent": false,
+       "with": [
+        "query",
+        "limit"
+       ]
+      },
+      {
+       "name": "create_issue",
+       "permanent": true,
+       "with": [
+        "title",
+        "teamId",
+        "description",
+        "priority"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "tests": [
+  {
+   "name": "files what isn't there yet",
+   "ok": true
+  },
+  {
+   "name": "doesn't file it twice",
+   "ok": true
+  },
+  {
+   "name": "a row with no title is left alone",
+   "ok": true
+  }
+ ]
+}

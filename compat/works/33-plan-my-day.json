@@ -1,0 +1,41 @@
+{
+ "agents": [
+  {
+   "name": "Day",
+   "uses": [
+    "calendar",
+    "clock",
+    "notify"
+   ],
+   "can": [
+    "read the calendar and add events",
+    "see the date and time",
+    "send you notifications"
+   ],
+   "asksFirst": [],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": "every weekday at 7:00",
+   "cron": "0 7 * * 1-5",
+   "tests": 2,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "in order",
+   "ok": true
+  },
+  {
+   "name": "empty day",
+   "ok": true
+  }
+ ]
+}

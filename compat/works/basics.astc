@@ -1,0 +1,45 @@
+// The everyday parts of Astac: values, lists, records, loops and money.
+
+type Item {
+  name: Text
+  price: Money
+  count: Int
+}
+
+fn total(items: List[Item]) -> Money {
+  var sum = $0
+  for it in items {
+    sum += it.price * it.count
+  }
+  sum
+}
+
+fn label(n: Int) -> Text {
+  if n == 1 { "item" } else { "items" }
+}
+
+fn main() {
+  let cart = [
+    Item { name: "Cedar boards", price: $12.50, count: 40 },
+    Item { name: "Post caps", price: $3.25, count: 12 },
+    Item { name: "Gate kit", price: $89, count: 1 },
+  ]
+  print("{cart.len()} {label(cart.len())}, {total(cart)} in all")
+
+  var big: List[Text] = []
+  for it in cart {
+    if it.price * it.count > $100 {
+      big.push(it.name)
+    }
+  }
+  print("Over $100: {big.join(", ")}")
+
+  var i = 0
+  while i < 3 {
+    i += 1
+  }
+  print("Counted to {i}")
+  for n in 1..4 {
+    print("{n} x $1.10 = {$1.10 * n}")
+  }
+}

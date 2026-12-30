@@ -2469,3 +2469,149 @@ fn a_package_can_use_a_connected_app_it_declares() {
     assert!(refused(&agent("", ask), &[&CHANNELS.replace("app slack {\n  fn list_channels(limit: Int) -> Data\n  fn post_message!(channel_id: Text, text: Text)\n}\n", "")]).contains("A package can't use slack"));
     assert!(refused(&agent("", ask).replace("uses slack", "uses files, slack"), &[&CHANNELS.replace("app slack {", "app files { fn read(path: Text) -> Data }\napp slack {")]).contains("files"));
 }
+
+fn laid_out(src: &str) -> String {
+    let s = crate::format::format(src).unwrap_or_else(|d| panic!("{}", d.msg));
+    assert_eq!(crate::format::format(&s).ok().as_deref(), Some(s.as_str()), "a second time changes nothing");
+    s
+}
+
+#[test]
+fn format_moves_spaces_and_nothing_else() {
+    let messy = "\r\n\r\n// First.\nagent   A{\n uses files ,notify   // both\n\n\n\n      limit spend $10   per run\n fn main( ){\n\n   var n=-1\n n+=2*( 3-1 )\n if n>1 and n<9{print( \"{n} is  {n+1}\" )}\n else{ }\n   let all=[1,2,\n 3]\n  let t=files.read( \"a\" )else \"\"\n    let u = t\n  .trim()\n .lower()\n let raw = \"\"\"\n   keep   this\n     and this\n   \"\"\"\n for x in all.filter(x=>x>1){print(x)}\n  // Last.\n\n }\n}\n\n\n";
+    let want = "// First.\nagent A {\n  uses files, notify  // both\n\n  limit spend $10 per run\n  fn main() {\n    var n = -1\n    n += 2 * (3 - 1)\n    if n > 1 and n < 9 { print(\"{n} is  {n+1}\") }\n    else { }\n    let all = [1, 2,\n      3]\n    let t = files.read(\"a\") else \"\"\n    let u = t\n      .trim()\n      .lower()\n    let raw = \"\"\"\n   keep   this\n     and this\n   \"\"\"\n    for x in all.filter(x => x > 1) { print(x) }\n    // Last.\n  }\n}\n";
+    assert_eq!(laid_out(messy), want);
+    assert_eq!(laid_out(""), "\n");
+    assert_eq!(laid_out("// Only this."), "// Only this.\n");
+    assert!(crate::format::format("agent A { \"never closed }").is_err());
+}
+
+#[test]
+fn every_program_here_is_laid_out_already() {
+    fn go(dir: &std::path::Path, n: &mut usize) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                go(&p, n);
+            } else if p.extension().is_some_and(|x| x == "astc") {
+                let src = std::fs::read_to_string(&p).unwrap();
+                assert!(laid_out(&src) == src, "{}: run astac format on it", p.display());
+                *n += 1;
+            }
+        }
+    }
+    let mut n = 0;
+    for d in ["examples", "std", "jobs", "src"] {
+        go(std::path::Path::new(d), &mut n);
+    }
+    assert!(n > 80, "{}", n);
+}
+
+#[test]
+fn format_never_changes_a_program_however_its_spaces_are_thrown_about() {
+    // Every program here, with spaces put in and taken out at random where that changes no word.
+    let mut seed = 7u64;
+    let mut dice = |n: u64| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) % n };
+    for dir in ["examples", "examples/agents", "std", "jobs"] {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().is_none_or(|x| x != "astc") { continue }
+            let src = std::fs::read_to_string(&p).unwrap();
+            let toks = crate::lexer::lex(&src, 1, 0).unwrap();
+            let (mut s, mut at) = (String::new(), 0);
+            for t in &toks {
+                let gap = &src[at..t.span.start];
+                s.push_str(gap);
+                if !gap.is_empty() || at == 0 { s.push_str(&" ".repeat(dice(5) as usize)) }
+                s.push_str(&src[t.span.start..t.span.end]);
+                at = t.span.end;
+            }
+            assert!(laid_out(&s) == src, "{}", p.display());
+        }
+    }
+}
+
+const HALF: &str = "import \"astac/text\"\n\n// Adds them up.\nfn total(a: Int, b: Int) -> Int { a + b }\n\nagent Ünï {\n  uses mail, slack\n  fn main() {\n    let n = total(1, 2)\n    mail.\n  }\n}\n";
+
+#[test]
+fn an_editor_can_ask_while_a_line_is_half_written() {
+    use crate::editor::*;
+    let none = &crate::program::no_files;
+    let at = |s: &str| HALF.find(s).unwrap() + s.len();
+    // What it is, with the words above it.
+    let h = hover(HALF, at("let n = tot"), none).unwrap();
+    assert!(h.0.contains("fn total(a: Int, b: Int) -> Int") && h.0.contains("Adds them up."), "{}", h.0);
+    assert_eq!(&HALF[h.1.0..h.1.1], "total");
+    assert_eq!(made_at(HALF, at("let n = tot")).map(|r| r.0), HALF.find("total(a"));
+    assert!(hover(HALF, at("  use"), none).unwrap().0.contains("Everything this can touch"));
+    // What can come next, and an action that can't be undone keeps its mark.
+    let after: Vec<String> = next(HALF, at("mail."), none).iter().map(insert).collect();
+    assert_eq!(after, ["inbox", "send!"]);
+    let any: Vec<String> = next(HALF, at("let n = "), none).iter().map(insert).collect();
+    for w in ["total", "mail", "ask", "Email"] { assert!(any.iter().any(|x| x == w), "{} in {:?}", w, any) }
+    let send = "agent A {\n  uses mail\n  fn main() { ask \"x\" { mail.send!(\"a\", \"b\", \"c\") } }\n}";
+    assert!(hover(send, send.find("send").unwrap() + 1, none).unwrap().0.contains("can't be undone"));
+    // A method of a value isn't an action with the same name.
+    assert!(hover("fn a(x: Text) -> Text { x.send() }", 27, none).is_none());
+    // Not in a comment, not in a text.
+    assert!(next("// mail.", 8, none).is_empty());
+    assert!(next("let a = \"mail.", 14, none).is_empty());
+    // Nowhere in any program, at any place, does it break.
+    for src in [HALF, include_str!("../examples/agents/coach.astc"), "", "\"", "{", "é", "import \"", "agent", "fn", "a."] {
+        for i in 0..=src.len() {
+            if src.is_char_boundary(i) {
+                let part = &src[..i];
+                let (_, _, _) = (hover(src, i, none), next(src, i, none), made_at(src, i));
+                if i % 7 == 0 { let (_, _) = (next(part, i, none), known(part, true)); }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_language_server_answers_an_editor() {
+    use crate::json::Json;
+    let send = |m: &str| format!("Content-Length: {}\r\n\r\n{}", m.len(), m);
+    let q = crate::json::q;
+    let doc = "\"textDocument\":{\"uri\":\"file:///nowhere/a%20b.astc\"";
+    let bad = "// ü🦞\nfn a() -> Int { \"🦞\" + 1 }\n";
+    let ask = |id: u32, what: &str, line: u32, ch: u32| send(&format!("{{\"id\":{},\"method\":\"textDocument/{}\",\"params\":{{{}}},\"position\":{{\"line\":{},\"character\":{}}}}}}}", id, what, doc, line, ch));
+    let talk = [
+        send("{\"id\":1,\"method\":\"initialize\",\"params\":{}}"),
+        send("{\"method\":\"initialized\",\"params\":{}}"),
+        send(&format!("{{\"method\":\"textDocument/didOpen\",\"params\":{{{},\"text\":{}}}}}}}", doc, q(bad))),
+        send(&format!("{{\"method\":\"textDocument/didChange\",\"params\":{{{}}},\"contentChanges\":[{{\"text\":{}}}]}}}}", doc, q(HALF))),
+        ask(2, "hover", 8, 14),
+        ask(3, "completion", 9, 9),
+        ask(4, "definition", 8, 14),
+        send(&format!("{{\"id\":5,\"method\":\"textDocument/formatting\",\"params\":{{{}}}}}}}", doc)),
+        send("{\"id\":\"six\",\"method\":\"workspace/none\"}"),
+        send("not json"),
+        send("{\"id\":7,\"method\":\"shutdown\"}"),
+        send("{\"method\":\"exit\"}"),
+        send("{\"id\":8,\"method\":\"shutdown\"}"),
+    ].concat();
+    let mut out = vec![];
+    crate::server::serve(&mut talk.as_bytes(), &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    let mut said: Vec<Json> = vec![];
+    let mut rest = &out[..];
+    while let Some(r) = rest.strip_prefix("Content-Length: ") {
+        let (n, r) = r.split_once("\r\n\r\n").unwrap();
+        let n: usize = n.parse().unwrap();
+        said.push(Json::parse(&r[..n]).expect("JSON"));
+        rest = &r[n..];
+    }
+    assert_eq!(rest, "");
+    let by = |id: &str| said.iter().find(|m| m.get("id").to_string() == id).unwrap_or_else(|| panic!("no answer to {}", id)).get("result").to_string();
+    // Counted the way editors count, past letters that take two.
+    let first = said[1].get("params").get("diagnostics").list()[0].clone();
+    let r = first.get("range").get("start");
+    assert_eq!((r.get("line").to_string(), r.get("character").to_string().parse::<u32>().unwrap() >= 16), ("1".into(), true), "{}", first);
+    assert!(by("2").contains("fn total"));
+    assert!(by("3").contains("\"send!\""));
+    assert!(by("4").contains("\"line\":3"));
+    assert_eq!(by("5"), "[]");
+    assert!(said.iter().any(|m| m.get("id").str() == Some("six") && m.get("error").get("code").to_string() == "-32601"));
+    assert!(said.iter().all(|m| m.get("id").to_string() != "8"), "nothing after exit");
+}

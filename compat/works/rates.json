@@ -1,0 +1,34 @@
+{
+ "agents": [
+  {
+   "name": "Rates",
+   "uses": [
+    "web",
+    "files",
+    "clock"
+   ],
+   "can": [
+    "open ecb.europa.eu",
+    "read files and save new ones",
+    "see the date and time"
+   ],
+   "asksFirst": [],
+   "sites": [
+    "ecb.europa.eu"
+   ],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": "every weekday at 8:00",
+   "cron": "0 8 * * 1-5",
+   "tests": 0,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": []
+}

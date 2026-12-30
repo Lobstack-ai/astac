@@ -1,0 +1,66 @@
+{
+ "agents": [
+  {
+   "name": "Pricer",
+   "uses": [
+    "files"
+   ],
+   "can": [
+    "read files and save new ones"
+   ],
+   "asksFirst": [],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 2,
+   "needs": [
+    "name"
+   ],
+   "on": null,
+   "packages": [],
+   "apps": []
+  },
+  {
+   "name": "Shop",
+   "uses": [
+    "files"
+   ],
+   "can": [
+    "read files and save new ones"
+   ],
+   "asksFirst": [],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [
+    "Pricer"
+   ],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 2,
+   "needs": [
+    "names"
+   ],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "adds up",
+   "ok": true
+  },
+  {
+   "name": "one",
+   "ok": true
+  }
+ ]
+}

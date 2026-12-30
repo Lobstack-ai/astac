@@ -1,0 +1,39 @@
+{
+ "agents": [
+  {
+   "name": "Once",
+   "uses": [
+    "files",
+    "pay",
+    "memory"
+   ],
+   "can": [
+    "read files and save new ones",
+    "pay people, up to $1,000.00 per run",
+    "keep notes for itself"
+   ],
+   "asksFirst": [
+    "send money"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": "$1,000.00",
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 1,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "never twice",
+   "ok": true
+  }
+ ]
+}

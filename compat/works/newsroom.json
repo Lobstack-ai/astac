@@ -1,0 +1,107 @@
+{
+ "agents": [
+  {
+   "name": "Reader",
+   "uses": [
+    "web"
+   ],
+   "can": [
+    "open ecb.europa.eu, wikipedia.org"
+   ],
+   "asksFirst": [],
+   "sites": [
+    "ecb.europa.eu",
+    "wikipedia.org"
+   ],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 3,
+   "needs": [
+    "address"
+   ],
+   "on": null,
+   "packages": [],
+   "apps": []
+  },
+  {
+   "name": "Writer",
+   "uses": [
+    "model"
+   ],
+   "can": [
+    "ask an AI model, up to 3 times per run"
+   ],
+   "asksFirst": [],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 3,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 3,
+   "needs": [
+    "topic",
+    "notes"
+   ],
+   "on": null,
+   "packages": [],
+   "apps": []
+  },
+  {
+   "name": "Editor",
+   "uses": [
+    "web",
+    "model",
+    "files"
+   ],
+   "can": [
+    "open ecb.europa.eu, wikipedia.org",
+    "ask an AI model, up to 100 times per run",
+    "read files and save new ones"
+   ],
+   "asksFirst": [],
+   "sites": [
+    "ecb.europa.eu",
+    "wikipedia.org"
+   ],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 100,
+   "team": [
+    "Writer",
+    "Reader"
+   ],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 3,
+   "needs": [
+    "topic"
+   ],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "reads, writes and saves",
+   "ok": true
+  },
+  {
+   "name": "says so when no website answers",
+   "ok": true
+  },
+  {
+   "name": "Reader is stopped at a website that isn't on its list",
+   "ok": true
+  }
+ ]
+}

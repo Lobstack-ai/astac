@@ -1,0 +1,57 @@
+{
+ "agents": [
+  {
+   "name": "Coach",
+   "uses": [
+    "workshop",
+    "model",
+    "memory",
+    "notify"
+   ],
+   "can": [
+    "write and test agents",
+    "ask an AI model, up to 10 times per run",
+    "keep notes for itself",
+    "send you notifications"
+   ],
+   "asksFirst": [
+    "install or change an agent"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 10,
+   "team": [],
+   "builds": [],
+   "runs": "every Friday at 16:00",
+   "cron": "0 16 * * 5",
+   "tests": 5,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "installs a version that did better on past runs",
+   "ok": true
+  },
+  {
+   "name": "tries again when the first one is no better, and gives up in the end",
+   "ok": true
+  },
+  {
+   "name": "a version that breaks an old test is never installed",
+   "ok": true
+  },
+  {
+   "name": "an agent it has dealt with isn't picked again for the same runs",
+   "ok": true
+  },
+  {
+   "name": "notices an agent that keeps breaking off",
+   "ok": true
+  }
+ ]
+}

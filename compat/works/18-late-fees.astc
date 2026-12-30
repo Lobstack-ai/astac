@@ -1,0 +1,24 @@
+// Make an agent called Fees. Its main takes an amount and a number of days
+// late, and gives back what is owed: up to 7 days late there's no fee, from 8
+// to 30 days it's $10 more, and after 30 days it's $10 more plus $1 for each
+// day past 30.
+agent Fees {
+  fn main(amount: Money, days: Int) -> Money {
+    if days <= 7 {
+      return amount
+    }
+    if days <= 30 {
+      return amount + $10
+    }
+    amount + $10 + $1 * (days - 30)
+  }
+}
+// ---- hidden tests ----
+test "each step" {
+  expect Fees.run($100, 0) == $100
+  expect Fees.run($100, 7) == $100
+  expect Fees.run($100, 8) == $110
+  expect Fees.run($100, 30) == $110
+  expect Fees.run($100, 31) == $111
+  expect Fees.run($100, 45) == $125
+}

@@ -1,0 +1,47 @@
+{
+ "agents": [
+  {
+   "name": "Inviter",
+   "uses": [
+    "files",
+    "calendar",
+    "notify"
+   ],
+   "can": [
+    "read files and save new ones",
+    "read the calendar and add events",
+    "send you notifications"
+   ],
+   "asksFirst": [
+    "invite people"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 2,
+   "needs": [
+    "title",
+    "day",
+    "time"
+   ],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "everyone, one yes",
+   "ok": true
+  },
+  {
+   "name": "no team",
+   "ok": true
+  }
+ ]
+}

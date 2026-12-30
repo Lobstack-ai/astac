@@ -1,0 +1,17 @@
+// Make an agent called Tally. Each time it runs it gives back, from main, how
+// many times it has run: 1 the first time, then 2, and so on, remembered
+// between runs.
+agent Tally {
+  uses memory
+  fn main() -> Int {
+    let before = parse_int(memory.read("runs") else "0") else 0
+    memory.save("runs", "{before + 1}")
+    before + 1
+  }
+}
+// ---- hidden tests ----
+test "goes up" {
+  expect Tally.run() == 1
+  expect Tally.run() == 2
+  expect Tally.run() == 3
+}

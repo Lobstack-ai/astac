@@ -165,6 +165,10 @@ pub enum Status {
     YourPermission,
     Declined,
     Blocked,
+    /// It was tried, and it didn't work.
+    Failed,
+    /// Whoever was doing it stopped in the middle, so nobody can say whether it happened.
+    NotKnown,
 }
 
 impl Status {
@@ -175,6 +179,8 @@ impl Status {
             Status::YourPermission => "Your permission",
             Status::Declined => "Declined",
             Status::Blocked => "Blocked",
+            Status::Failed => "Failed",
+            Status::NotKnown => "Not known",
         }
     }
 }

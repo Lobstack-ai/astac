@@ -1,0 +1,41 @@
+// Make an agent called Meeting. It uses the app notion, which has the action
+// create_page!(title: Text, text: Text). Each file in "meetings" becomes a
+// page, after asking me about each: the title is the file's name without
+// ".txt", and the text is what's in the file. It remembers which it has done,
+// so a page is never made twice.
+app notion {
+  fn create_page!(title: Text, text: Text)
+}
+agent Meeting {
+  uses notion, files, memory
+  fn main() {
+    for f in files.list("meetings") {
+      if memory.names().contains(f) {
+        continue
+      }
+      let title = f.replace(".txt", "")
+      ask "Make a Notion page called {title}?" {
+        notion.create_page!(title, files.read("meetings/{f}"))
+        memory.save(f, "done")
+      }
+    }
+  }
+}
+// ---- hidden tests ----
+test "once" {
+  trial.file("meetings/kickoff.txt", "We start")
+  trial.app("notion.create_page", """{"id": "1"}""")
+  trial.app("notion.create_page", """{"id": "2"}""")
+  trial.yes()
+  trial.yes()
+  Meeting.run()
+  Meeting.run()
+  expect trial.did("notion.create_page title kickoff, text We start")
+  var made = 0
+  for r in trial.receipts() {
+    if r.action == "notion.create_page" and r.status == "You approved" {
+      made += 1
+    }
+  }
+  expect made == 1
+}

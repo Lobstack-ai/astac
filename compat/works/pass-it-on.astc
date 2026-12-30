@@ -1,0 +1,13 @@
+// Allowed: a helper marked ! may do irreversible things,
+// because whoever calls it has to ask first.
+agent Ledger {
+  uses pay
+  fn pay_rent!(amount: Money) {
+    pay.send!("Landlord", amount, "Rent")
+  }
+  fn main() {
+    ask "Pay rent of $1,800?" {
+      pay_rent!($1,800)
+    }
+  }
+}

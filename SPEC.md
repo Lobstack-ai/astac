@@ -1,4 +1,4 @@
-# Astac 0.8: the language of LobstackOS
+# Astac 0.9: the language of LobstackOS
 
 Astac was called Lob until December 24, 2026. Files end in `.astc`.
 
@@ -41,7 +41,7 @@ On top of the three rules, an agent can declare `limit spend $500 per run` and `
 
 ## 2. Receipts
 
-Every capability action is recorded: when it happened, which agent did it, what it did, and whether it was **Allowed** (nothing permanent), **You approved**, **Your permission**, **Declined** or **Blocked**. `astac run` prints the receipts at the end, and `--receipts file.json` saves them. These are the same receipts the Lobstack app shows.
+Every capability action is recorded: when it happened, which agent did it, what it did, and whether it was **Allowed** (nothing permanent), **You approved**, **Your permission**, **Declined** or **Blocked**. For real, one that was tried and didn't work is **Failed**, and one that was cut off in the middle is **Not known** (new in 0.9). `astac run` prints the receipts at the end, and `--receipts file.json` saves them. These are the same receipts the Lobstack app shows.
 
 ## 3. The language
 
@@ -285,6 +285,7 @@ The browser build has the journal as `step`, and the app's build waits, as `live
 ```
 astac new Digest                            start a new agent, with a test
 astac check digest.astc                    check without running
+astac format digest.astc                   lay it out the usual way (0.9)
 astac test digest.astc                     run its tests
 astac rehearse digest.astc runs.jsonl      try it on runs that already happened
 astac explain digest.astc                  what it can do, in plain words
@@ -294,6 +295,7 @@ astac start Digest --folder ./desk          run an installed agent
 astac agents, history and restore           see versions and go back
 astac allow and disallow                    payments that don't need to ask
 astac rules, rules <file> and rules off      what every agent here is held to
+astac server                                for editors: the language server protocol (0.9)
 astac guide                                 the language on one page, for people and models
 ```
 
@@ -320,4 +322,4 @@ LobstackOS runs on a Linux kernel. The kernel and drivers stay in C and Rust, as
 2. **Any app can run Astac**: a written contract, and a test kit that says whether an app follows it. Drafts of both are here: [HOSTS.md](./HOSTS.md) and `kit/`.
 3. **The Store takes Astac programs**, with signed versions.
 4. **Compile to WebAssembly components**, so a capability an agent wasn't given isn't there at all.
-5. **A formatter and a language server.**
+5. **1.0:** a promise that a program that works keeps working. The draft is [PROMISE.md](./PROMISE.md).

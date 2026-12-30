@@ -1,0 +1,41 @@
+{
+ "agents": [
+  {
+   "name": "Signup",
+   "uses": [
+    "files",
+    "web",
+    "memory"
+   ],
+   "can": [
+    "read files and save new ones",
+    "open club.example.com",
+    "keep notes for itself"
+   ],
+   "asksFirst": [
+    "send something to a website"
+   ],
+   "sites": [
+    "club.example.com"
+   ],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 1,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "once each",
+   "ok": true
+  }
+ ]
+}

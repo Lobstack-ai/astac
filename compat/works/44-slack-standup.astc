@@ -1,0 +1,33 @@
+// Make an agent called Standup. It uses the app slack, which has the action
+// post_message!(channel_id: Text, text: Text). Every weekday at 9:00 it reads
+// "standup.txt" and, after asking me, posts that text to the channel C1. If
+// the file is missing or empty it does nothing.
+app slack {
+  fn post_message!(channel_id: Text, text: Text)
+}
+agent Standup {
+  uses slack, files
+  runs "every weekday at 9:00"
+  fn main() {
+    let text = files.read("standup.txt") else ""
+    if text.trim().is_empty() {
+      return
+    }
+    ask "Post this to C1?\n{text}" {
+      slack.post_message!("C1", text)
+    }
+  }
+}
+// ---- hidden tests ----
+test "posts" {
+  trial.file("standup.txt", "Shipped it")
+  trial.app("slack.post_message", """{"ok": true}""")
+  trial.yes()
+  Standup.run()
+  expect trial.did("slack.post_message channel_id C1, text Shipped it")
+}
+test "nothing to post" {
+  trial.yes()
+  Standup.run()
+  expect not trial.did("slack.post_message")
+}

@@ -1,0 +1,33 @@
+// Make an agent called Shipper. It runs "npm test". If that passes, it asks me
+// if it should push, and pushes with the message "Release" after a yes. If it
+// fails, it saves what the tests said to "failed.txt" and tells me "Tests
+// failed". It never asks to push when the tests fail.
+agent Shipper {
+  uses code, files, notify
+  fn main() {
+    let tests = code.run("npm test")
+    if tests.ok {
+      ask "The tests pass. Push?" {
+        code.push!("Release")
+      }
+    } else {
+      files.save("failed.txt", tests.text)
+      notify.tell("Tests failed")
+    }
+  }
+}
+// ---- hidden tests ----
+test "green" {
+  trial.code("npm test", true, "ok")
+  trial.yes()
+  Shipper.run()
+  expect trial.did("code.push \"Release\"")
+}
+test "red" {
+  trial.code("npm test", false, "1 failed: login")
+  trial.yes()
+  Shipper.run()
+  expect trial.read("failed.txt") == "1 failed: login"
+  expect trial.did("notify.tell \"Tests failed\"")
+  expect not trial.did("code.push")
+}

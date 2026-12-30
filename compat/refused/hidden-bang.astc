@@ -1,0 +1,9 @@
+// Refused: deleting a file without the ! that marks it can't be undone.
+agent Cleaner {
+  uses files
+  fn main() {
+    for f in files.list("tmp") {
+      files.delete("tmp/{f}")
+    }
+  }
+}

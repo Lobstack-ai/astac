@@ -1,0 +1,71 @@
+// Overdue looks up open invoices in Stripe and writes down what's late.
+// It can only read: nothing here can charge, refund or change anything.
+//
+// Stripe's own server has one action for reading, which takes the name of a
+// Stripe API call. Its details could only be read in Stripe's documentation,
+// not tried. Lobstack compares them with the real thing when it's installed.
+
+app stripe {
+  fn stripe_api_read(stripe_api_operation_id: Text, parameters: Invoices) -> Data
+}
+
+type Invoices {
+  status: Text
+  limit: Int
+}
+
+agent Overdue {
+  uses stripe, clock, files, notify
+  runs "every Monday at 8:00"
+
+  fn main() {
+    let found = stripe.stripe_api_read("GetInvoices", Invoices { status: "open", limit: 100 })
+    var lines: List[Text] = []
+    var owed: Map[Text, Int] = Map[Text, Int]
+    for i in found.list("data") {
+      let late = i.int("attempt_count") else 0
+      if late > 0 {
+        let who = i.text("customer_name") else "No name"
+        let currency = i.text("currency").upper()
+        let cents = i.int("amount_remaining")
+        owed.set(currency, (owed.get(currency) else 0) + cents)
+        lines.push("{who}: {amount(cents)} {currency}, tried {late} times")
+      }
+    }
+    if lines.is_empty() {
+      print("Nothing is late.")
+      return
+    }
+    files.save("overdue/{clock.today()}.txt", lines.sort().join("\n"))
+    for c in owed.names() {
+      notify.tell("{amount(owed.get(c))} {c} is late. The list is in overdue/{clock.today()}.txt")
+    }
+  }
+
+  // Stripe counts in cents.
+  fn amount(cents: Int) -> Text {
+    let c = cents % 100
+    let two = if c < 10 { "0{c}" } else { "{c}" }
+    "{cents / 100}.{two}"
+  }
+}
+
+test "adds up what's late, each currency by itself" {
+  trial.today("2026-12-28")
+  trial.app("stripe.stripe_api_read", """{"object":"list","data":[
+    {"customer_name":"Northwind","amount_remaining":240005,"currency":"usd","attempt_count":2},
+    {"customer_name":"Acme","amount_remaining":9900,"currency":"usd","attempt_count":1},
+    {"customer_name":"Ola","amount_remaining":5000,"currency":"eur","attempt_count":1},
+    {"customer_name":"New","amount_remaining":100,"currency":"usd","attempt_count":0}]}""")
+  Overdue.run()
+  expect trial.did("notify.tell 2499.05 USD is late")
+  expect trial.did("notify.tell 50.00 EUR is late")
+  expect trial.read("overdue/2026-12-28.txt").contains("Northwind: 2400.05 USD, tried 2 times")
+  expect not trial.read("overdue/2026-12-28.txt").contains("New")
+}
+
+test "quiet when nothing is" {
+  trial.app("stripe.stripe_api_read", """{"object":"list","data":[]}""")
+  Overdue.run()
+  expect trial.printed("Nothing is late")
+}

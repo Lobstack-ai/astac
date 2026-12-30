@@ -1,0 +1,37 @@
+// Make an agent called Signup. Each line of "names.txt" is a name. For each it
+// asks me, then sends the text "name=Ana" to https://club.example.com/join.
+// It remembers who it signed up, so nobody is signed up twice, even if the
+// name is in the file twice.
+agent Signup {
+  uses files, web, memory
+  sites "club.example.com"
+  fn main() {
+    for line in files.read("names.txt").lines() {
+      let name = line.trim()
+      if name.is_empty() or memory.names().contains(name) {
+        continue
+      }
+      ask "Sign up {name}?" {
+        web.send!("https://club.example.com/join", "name={name}")
+        memory.save(name, "joined")
+      }
+    }
+  }
+}
+// ---- hidden tests ----
+test "once each" {
+  trial.file("names.txt", "Ana\nAna\nBen")
+  trial.yes()
+  trial.no()
+  trial.yes()
+  Signup.run()
+  expect trial.did("web.send to https://club.example.com/join")
+  expect trial.receipts().len() > 0
+  var sent = 0
+  for r in trial.receipts() {
+    if r.action == "web.send" and r.status == "You approved" {
+      sent += 1
+    }
+  }
+  expect sent == 1
+}

@@ -1,0 +1,38 @@
+// Make an agent called Stale. It uses the app github, which has the action
+// list_issues(repo: Text) -> Data, which only reads. The answer has "issues",
+// a list, and each has a "number", a "title" and "labels", a list of texts.
+// For the repo "acme/app" it tells me the ones without any labels in one
+// message, like "No labels: #4 Crash, #9 Typo". If every issue has a label it
+// says nothing.
+app github {
+  fn list_issues(repo: Text) -> Data
+}
+agent Stale {
+  uses github, notify
+  fn main() {
+    let answer = github.list_issues("acme/app")
+    var bare: List[Text] = []
+    for issue in answer.list("issues") {
+      let labels = issue.list("labels") else []
+      if labels.is_empty() {
+        let n = issue.int("number") else 0
+        let title = issue.text("title") else ""
+        bare.push("#{n} {title}")
+      }
+    }
+    if not bare.is_empty() {
+      notify.tell("No labels: {bare.join(", ")}")
+    }
+  }
+}
+// ---- hidden tests ----
+test "finds them" {
+  trial.app("github.list_issues", """{"issues": [{"number": 4, "title": "Crash", "labels": []}, {"number": 5, "title": "Slow", "labels": ["bug"]}, {"number": 9, "title": "Typo", "labels": []}]}""")
+  Stale.run()
+  expect trial.did("notify.tell \"No labels: #4 Crash, #9 Typo\"")
+}
+test "all labelled" {
+  trial.app("github.list_issues", """{"issues": [{"number": 5, "title": "Slow", "labels": ["bug"]}]}""")
+  Stale.run()
+  expect not trial.did("notify.tell")
+}

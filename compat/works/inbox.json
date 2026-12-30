@@ -1,0 +1,34 @@
+{
+ "agents": [
+  {
+   "name": "Inbox",
+   "uses": [
+    "mail",
+    "files",
+    "clock"
+   ],
+   "can": [
+    "read email",
+    "read files and save new ones",
+    "see the date and time"
+   ],
+   "asksFirst": [
+    "send email"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 0,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": []
+}

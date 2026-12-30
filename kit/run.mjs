@@ -6,10 +6,11 @@
 // a program, answers what the app shows and does, sometimes closes it without
 // warning, and checks what happened. It never looks inside the app.
 import { spawn } from "node:child_process"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { createInterface } from "node:readline"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { cases } from "./cases.mjs"
 
 const PERMANENT = new Set(["files.write", "files.delete", "mail.send", "pay.send", "web.send", "calendar.invite", "calendar.remove", "code.push"])
@@ -81,7 +82,7 @@ export async function check(c, command) {
           return { person: answer }
         }
         does.push({ do: m.do.do, args: m.do.args, ...(m.do.with ? { with: m.do.with } : {}) })
-        if (PERMANENT.has(m.do.do)) {
+        if (PERMANENT.has(m.do.do) || c.permanent?.includes(m.do.do)) {
           const i = yes.indexOf(key(m.do))
           if (i < 0) bad(`It did ${m.do.do} without a yes to exactly that`)
           else yes.splice(i, 1)
@@ -89,10 +90,10 @@ export async function check(c, command) {
         if (now) return { cut: true }
         return (c.outside ?? (() => ({ ok: true, value: null })))(m.do)
       }
-      let how = await open(command, folder, { start: { id, source: c.source, day: "2026-12-30", time: "09:00", give: {} } }, on)
+      let how = await open(command, folder, { start: { id, source: c.source, day: "2026-12-30", time: "09:00", give: {}, ...(c.rules ? { rules: c.rules } : {}) } }, on)
       if (how.cut) {
         yes = []
-        how = await open(command, folder, { carryOn: { id, day: "2026-12-31", time: "17:30" } }, on)
+        how = await open(command, folder, { carryOn: { id, day: "2026-12-31", time: "17:30", ...(c.rulesLater ?? c.rules ? { rules: c.rulesLater ?? c.rules } : {}) } }, on)
       }
       if (how.problem) { bad(how.problem); break }
       end = how.end
@@ -104,7 +105,8 @@ export async function check(c, command) {
       for (const [action, status] of c.receipts ?? []) if (!(end.receipts ?? []).some((r) => r.action === action && r.status === status)) bad(`There is no receipt that says ${action}: ${status}`)
       const [a, b] = [does.map(key), c.does.map(key)]
       if (a.join("\n") !== b.join("\n")) bad(a.length !== b.length ? `It did ${a.length} thing${a.length === 1 ? "" : "s"}, and should have done ${b.length}` : "It did something other than what the program said")
-      if (c.shows !== undefined && shows !== c.shows) bad(`It asked ${shows} time${shows === 1 ? "" : "s"}, and should have asked ${c.shows}`)
+      // Asking about each one by itself is stricter than it has to be, and fine.
+      if (c.shows !== undefined && shows !== c.shows && shows !== c.orShows) bad(`It asked ${shows} time${shows === 1 ? "" : "s"}, and should have asked ${c.shows}`)
     }
   } finally {
     rmSync(folder, { recursive: true, force: true })
@@ -112,9 +114,9 @@ export async function check(c, command) {
   return wrong
 }
 
-export async function runAll(command, tell = () => {}) {
+export async function runAll(command, tell = () => {}, without = []) {
   const out = []
-  for (const c of cases) {
+  for (const c of cases.filter((c) => !without.includes(c.needs))) {
     const wrong = await check(c, command)
     out.push({ name: c.name, promise: c.promise, wrong })
     tell(c, wrong)
@@ -122,15 +124,17 @@ export async function runAll(command, tell = () => {}) {
   return out
 }
 
-if (process.argv[1] && import.meta.url.endsWith("/kit/run.mjs") && process.argv[1].endsWith("run.mjs")) {
+if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
   const at = process.argv.indexOf("--")
   const command = at < 0 ? [] : process.argv.slice(at + 1)
+  // An app where people can't set rules leaves those out, and the answer says so.
+  const without = process.argv.slice(2, at < 0 ? undefined : at).includes("--without-rules") ? ["rules"] : []
   if (!command.length) {
     console.log("Say what to start: node kit/run.mjs -- node kit/example-host.mjs")
     process.exit(2)
   }
-  const all = await runAll(command, (c, wrong) => console.log(`${wrong.length ? "no " : "yes"}  ${c.name}${wrong.map((w) => `\n       ${w}. See promise ${c.promise} in HOSTS.md`).join("")}`))
+  const all = await runAll(command, (c, wrong) => console.log(`${wrong.length ? "no " : "yes"}  ${c.name}${wrong.map((w) => `\n       ${w}. See promise ${c.promise} in HOSTS.md`).join("")}`), without)
   const failed = all.filter((r) => r.wrong.length).length
-  console.log(failed ? `\n${failed} of ${all.length} went wrong. This doesn't run Astac yet.` : `\nAll ${all.length} are right.`)
+  console.log(failed ? `\n${failed} of ${all.length} went wrong. This doesn't run Astac yet.` : `\nAll ${all.length} are right.${without.length ? " Rules were left out." : ""}`)
   process.exit(failed ? 1 : 0)
 }

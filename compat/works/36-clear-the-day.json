@@ -1,0 +1,37 @@
+{
+ "agents": [
+  {
+   "name": "DayOff",
+   "uses": [
+    "calendar"
+   ],
+   "can": [
+    "read the calendar and add events"
+   ],
+   "asksFirst": [
+    "remove events"
+   ],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 1,
+   "needs": [
+    "day"
+   ],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "keeps lunch",
+   "ok": true
+  }
+ ]
+}

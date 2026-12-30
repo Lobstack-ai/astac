@@ -1,0 +1,40 @@
+{
+ "agents": [
+  {
+   "name": "Splitter",
+   "uses": [],
+   "can": [],
+   "asksFirst": [],
+   "sites": [],
+   "helpers": [],
+   "limit": null,
+   "modelLimit": 0,
+   "team": [],
+   "builds": [],
+   "runs": null,
+   "cron": null,
+   "tests": 3,
+   "needs": [
+    "total",
+    "people"
+   ],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "uneven",
+   "ok": true
+  },
+  {
+   "name": "even",
+   "ok": true
+  },
+  {
+   "name": "two cents over",
+   "ok": true
+  }
+ ]
+}
