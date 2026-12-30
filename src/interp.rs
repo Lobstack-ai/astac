@@ -303,6 +303,9 @@ pub struct Runtime<'p> {
     trial: bool,
     answers: std::collections::VecDeque<String>,
     helped: std::collections::VecDeque<String>,
+    /// What workshop.declined gives back in a test, and how many this run has read.
+    refusals: Vec<Val>,
+    read_declined: usize,
     /// What workshop.rehearse gives back in a test.
     rehearsals: std::collections::VecDeque<Val>,
     app_answers: HashMap<String, std::collections::VecDeque<String>>,
@@ -443,6 +446,8 @@ impl<'p> Runtime<'p> {
             answers: Default::default(),
             helped: Default::default(),
             rehearsals: Default::default(),
+            refusals: vec![],
+            read_declined: 0,
             app_answers: HashMap::new(),
             nest: 0,
             depth: 0,
@@ -1430,7 +1435,7 @@ impl<'p> Runtime<'p> {
         if self.rules.is_some() {
             self.keep_rules(&act, irreversible, span)?;
         }
-        if self.live.is_some() && (app.is_some() || live::outside(cap) || (cap, op) == ("workshop", "rehearse")) {
+        if self.live.is_some() && (app.is_some() || live::outside(cap) || matches!((cap, op), ("workshop", "rehearse" | "declined"))) {
             if cap == "model" {
                 self.may_ask_model(span)?;
             }
@@ -1438,6 +1443,9 @@ impl<'p> Runtime<'p> {
                 self.may_ask_helper(&text(0), &text(1), span)?;
             }
             let v = self.do_live(act.clone(), app, span)?;
+            if let ("workshop", "declined", Val::List(l)) = (cap, op, &v) {
+                self.read_declined += l.len();
+            }
             if (cap, op) == ("pay", "send") {
                 self.spent_more(&args);
                 self.note_paid(&args);
@@ -1761,8 +1769,13 @@ pub fn calm(s: &str) -> String {
 
 /// A text cut to fit in a message.
 pub fn short(t: &str) -> String {
+    cut(t, 160)
+}
+
+/// On one line, and no longer than `most` letters.
+pub fn cut(t: &str, most: usize) -> String {
     let one: String = calm(t).trim().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    if one.chars().count() > 160 { format!("{}…", one.chars().take(159).collect::<String>()) } else { one }
+    if one.chars().count() > most { format!("{}…", one.chars().take(most - 1).collect::<String>()) } else { one }
 }
 
 pub fn slug(t: &str) -> String {

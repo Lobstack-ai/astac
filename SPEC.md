@@ -205,6 +205,14 @@ An agent gets the counts and the kinds of change, never what was in a run. Whoev
 
 This doesn't promise that a version is good, only how it compares on work that has already happened.
 
+### What a person said no to (new in 0.9)
+`workshop.declined(who)` gives the requests a person said no to from an installed agent: the day, the question, and what a yes would have done. The app decides whether to give them. It asks the person first, unless they already allowed it, and a no is an ordinary miss the program carries on from.
+
+An agent that calls it, itself or through its team, can only use `workshop, model, memory, notify, clock`, and can't have a `builds` line, so it has no way to send what it read anywhere but to its model. After it has looked it can't save notes in that run. The question before an install says how many requests its author read.
+
+### A team before it's installed (new in 0.9)
+The question says what each member can do alone, not only what they can do together. For the lead that is what its own code uses, since it has to hold whatever its team holds. In a new version, something a member couldn't do before counts as new, even when another member could. An agent can only install a team that has a test starting with the lead.
+
 ### Connected apps (new in 0.5)
 
 A program declares the actions it uses from an app, and puts the app on its `uses` line:
@@ -256,7 +264,7 @@ rule "No email outside the company after 6 pm" {
 | `clock` | `today()`, `time()` |
 | `memory` (0.3) | `save(name, text)`, `read(name)`, `names()`, `forget(name)`. Kept between runs |
 | `notify` (0.3) | `tell(text)`. Doesn't wait for an answer |
-| `workshop` (0.3) | `guide()`, `check(program)`, `test(program)`, `rehearse(program, who)` (0.6), `agents()`, `program(who)`, `past(who)`, `propose(program, why)`, `install!(program, why)` |
+| `workshop` (0.3) | `guide()`, `check(program)`, `test(program)`, `rehearse(program, who)` (0.6), `declined(who)` (0.9), `agents()`, `program(who)`, `past(who)`, `propose(program, why)`, `install!(program, why)` |
 | `trial` (0.3) | Only in tests. See `astac guide` |
 | `web` (0.2) | `read(address)`, `send!(address, text)`. Only the sites on the `sites` line |
 | `calendar` (0.2) | `events(day)`, `add(title, day, time)`, `invite!(who, title, day, time)`, `remove!(title, day)` |

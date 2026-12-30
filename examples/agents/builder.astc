@@ -86,3 +86,46 @@ test "can't hand out what isn't on its builds line" {
     Builder.run("Pay someone")
   }
 }
+
+test "makes a team, when the parts should touch different things" {
+  trial.model("""
+    agent Reader {
+      uses mail
+      fn main() -> Int { mail.inbox().len() }
+    }
+    agent Desk {
+      uses mail, files
+      team Reader
+      fn main() { files.save("count.txt", "{Reader.run()}") }
+    }
+    test "counts the mail" {
+      trial.mail("sam@oak.example", "Hi", "Hello")
+      Desk.run()
+      expect trial.read("count.txt") == "1"
+    }
+  """)
+  trial.yes()
+  trial.yes()
+  expect Builder.run("Count my mail into a file") == "It's installed"
+  expect trial.did("workshop.install Desk version 1")
+}
+
+test "a team nobody tried together is refused" {
+  trial.model("""
+    agent Reader {
+      uses mail
+      fn main() -> Int { mail.inbox().len() }
+    }
+    agent Desk {
+      uses mail, files
+      team Reader
+      fn main() { files.save("count.txt", "{Reader.run()}") }
+    }
+    test "reads alone" { expect Reader.run() == 0 }
+  """)
+  trial.yes()
+  trial.yes()
+  expect stop "none of its tests tries it together" {
+    Builder.run("Count my mail into a file")
+  }
+}

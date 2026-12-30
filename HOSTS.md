@@ -83,6 +83,8 @@ Send `rules`, U+0001, and this. `with` only comes with a connected app's action:
 
 You don't have to offer all of them. For one you don't, answer `ok: false` and say so.
 
+`workshop.declined` gives a list of `{ day, question, about }`, all text: what the person said no to from the agent named. Ask them before you give any, unless they allowed this agent and that one ahead. Never include something a rule refused or they approved, and take out passwords and card and account numbers where you can spot them. When they'd rather not, answer `denied`. If your app doesn't offer it, answer `ok: false`, and the program carries on without.
+
 ## The test kit
 
 ```

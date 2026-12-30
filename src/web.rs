@@ -181,6 +181,7 @@ fn step(input: &str, host: Option<interp::live::Host>) -> String {
 }
 
 /// Looks at a program somebody wants to install, by the same rules as `astac install`.
+/// `read`: how many things the person said no to `by` looked at first.
 ///   { source, files, by, why }  →  the question to ask, and with `install: true` the files after.
 /// `kept`: it's the program of an installed agent, looked at again, so the packages in it were let in already.
 fn install(input: &str) -> String {
@@ -191,7 +192,7 @@ fn install(input: &str) -> String {
         Ok(c) => c,
         Err(m) => return oops(&m),
     };
-    let ask = interp::workshop::question(&c, &c.source, &s("by"), &s("why"));
+    let ask = interp::workshop::question(&c, &c.source, &s("by"), &s("why"), if let json::Json::Num(n) = i.get("read") { *n as usize } else { 0 });
     if *i.get("install") == json::Json::Bool(true) {
         if let Err(m) = interp::workshop::keep(&mut fs, &c.now.name, &c.source, &s("day"), &s("by"), &s("why")) {
             return oops(&m.to_string());

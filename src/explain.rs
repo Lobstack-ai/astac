@@ -75,6 +75,12 @@ pub fn app_acts(prog: &Program) -> HashMap<(String, String), String> {
 pub type Apps = HashMap<(String, String), String>;
 type Fns<'p> = HashMap<String, &'p FnDecl>;
 
+const READS_DECLINED: &str = "read what you said no to, once you let it";
+const DECLINED: &str = "workshop.declined";
+
+/// What an agent that reads what a person said no to may hold. Nothing here can send it anywhere.
+pub const QUIET: &[&str] = &["workshop", "model", "memory", "notify", "clock"];
+
 struct Walk<'a, 'p> {
     own: &'a Fns<'p>,
     shared: &'a Fns<'p>,
@@ -84,6 +90,8 @@ struct Walk<'a, 'p> {
     /// How often each function has been looked into. Twice is enough to know it can happen more than once.
     seen: HashMap<String, u8>,
     found: Vec<(String, usize)>,
+    /// The capabilities and apps it calls, permanent or not.
+    caps: BTreeSet<String>,
 }
 
 impl<'p> Walk<'_, 'p> {
@@ -166,6 +174,10 @@ impl<'p> Walk<'_, 'p> {
                 match &**callee {
                     Expr::Field(o, m, _) => {
                         if let Expr::Ident(cap, _) = &**o {
+                            self.caps.insert(cap.clone());
+                            if cap == "workshop" && m == "declined" {
+                                self.caps.insert(DECLINED.into());
+                            }
                             let app = self.apps.get(&(cap.clone(), m.clone())).cloned();
                             if let (true, Some(what)) = (*bang, app.as_deref().or(permanent(cap, m))) {
                                 self.add(what, many);
@@ -193,7 +205,7 @@ impl<'p> Walk<'_, 'p> {
 
 /// What one yes would allow, for the approval card: "send email", "send money, more than once".
 pub fn a_yes_allows(b: &Block, own: &Fns, shared: &Fns, apps: &Apps) -> Vec<String> {
-    let mut w = Walk { own, shared, apps, all: false, seen: HashMap::new(), found: vec![] };
+    let mut w = Walk { own, shared, apps, all: false, seen: HashMap::new(), found: vec![], caps: BTreeSet::new() };
     w.block(b, false);
     w.found.iter().map(|(s, n)| if *n > 1 { format!("{}, possibly more than once", s) } else { s.clone() }).collect()
 }
@@ -238,7 +250,13 @@ pub struct Powers {
     pub builds: Vec<String>,
     pub runs: Option<String>,
     pub permanent: Vec<String>,
+    /// It reads what a person said no to, once they let it.
+    pub declined: bool,
     pub team: Vec<String>,
+    /// Everybody on it and what each can do alone, the one people talk to first. Empty without a team.
+    pub members: Vec<Member>,
+    /// Tests that start with the lead, so they try the whole team.
+    pub whole: Vec<String>,
     pub tests: usize,
     /// What it has to be given to start: the names main takes.
     pub needs: Vec<String>,
@@ -248,6 +266,50 @@ pub struct Powers {
     pub reads: Vec<(String, Vec<String>)>,
     /// The connected apps among `uses`, and every action declared for each: its name, whether it's permanent, and what it's given.
     pub apps: Vec<(String, Vec<(String, bool, Vec<String>)>)>,
+}
+
+/// One of a team, looked at alone.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Member {
+    pub name: String,
+    pub can: Vec<String>,
+    pub asks: Vec<String>,
+}
+
+impl Member {
+    fn words(&self) -> String {
+        let can = if self.can.is_empty() && self.asks.is_empty() { "nothing outside itself".to_string() } else { self.can.join("; ") };
+        match (can.is_empty(), self.asks.is_empty()) {
+            (_, true) => can,
+            (true, _) => format!("{} (asks first)", self.asks.join(", ")),
+            _ => format!("{}. Asks first: {}", can, self.asks.join(", ")),
+        }
+    }
+}
+
+/// What each of a team can do without the others. The lead has to hold whatever its
+/// team holds, so for it this is what its own code uses, not what its line says.
+fn members(prog: &Program, a: &AgentDecl, team: &[String]) -> Vec<Member> {
+    if team.is_empty() {
+        return vec![];
+    }
+    let shared: Fns = prog.fns.iter().map(|f| (f.name.clone(), f)).collect();
+    std::iter::once(a).chain(prog.agents.iter().filter(|x| team.contains(&x.name))).map(|x| {
+        let mut alone = x.clone();
+        alone.team.clear();
+        if !x.team.is_empty() {
+            let own: Fns = x.fns.iter().map(|f| (f.name.clone(), f)).collect();
+            let mut w = Walk { own: &own, shared: &shared, apps: &Apps::new(), all: true, seen: HashMap::new(), found: vec![], caps: BTreeSet::new() };
+            x.fns.iter().for_each(|f| w.block(&f.body, false));
+            alone.uses.retain(|u| w.caps.contains(&u.0));
+        }
+        let p = powers(prog, &alone);
+        let mut can = p.can();
+        if !x.team.is_empty() {
+            can.insert(0, format!("hand work to {}", x.team.iter().map(|t| t.0.as_str()).collect::<Vec<_>>().join(" and ")));
+        }
+        Member { name: x.name.clone(), can, asks: p.permanent }
+    }).collect()
 }
 
 /// The agent a program is for: the one that isn't on another agent's team.
@@ -267,21 +329,26 @@ pub fn powers(prog: &Program, a: &AgentDecl) -> Powers {
     let mut todo = vec![a.name.as_str()];
     let mut team: Vec<String> = Vec::new();
     let mut permanent: BTreeSet<String> = BTreeSet::new();
+    let mut declined = false;
     while let Some(n) = todo.pop() {
         if team.iter().any(|t| t == n) {
             continue;
         }
-        let Some(x) = prog.agents.iter().find(|x| x.name == n) else { continue };
+        // This one as it was given, which may be without its team.
+        let Some(x) = (if n == a.name { Some(a) } else { prog.agents.iter().find(|x| x.name == n) }) else { continue };
         team.push(n.into());
         let own: Fns = x.fns.iter().map(|f| (f.name.clone(), f)).collect();
         for f in &x.fns {
-            let mut w = Walk { own: &own, shared: &shared, apps: &apps, all: true, seen: HashMap::new(), found: vec![] };
+            let mut w = Walk { own: &own, shared: &shared, apps: &apps, all: true, seen: HashMap::new(), found: vec![], caps: BTreeSet::new() };
             w.block(&f.body, false);
             permanent.extend(w.found.iter().map(|f| f.0.to_string()));
+            declined |= w.caps.contains(DECLINED);
         }
         todo.extend(x.team.iter().map(|t| t.0.as_str()));
     }
     team.remove(0);
+    let members = members(prog, a, &team);
+    let whole = prog.tests.iter().filter(|t| !team.is_empty() && starts(&t.body, &a.name, &shared)).map(|t| t.name.clone()).collect();
     let mine = || prog.caps.iter().filter(|c| c.app && a.uses.iter().any(|u| u.0 == c.name));
     Powers {
         name: a.name.clone(),
@@ -294,11 +361,14 @@ pub fn powers(prog: &Program, a: &AgentDecl) -> Powers {
         builds: a.builds.iter().map(|b| b.0.clone()).collect(),
         runs: a.runs.as_ref().map(|r| r.0.clone()),
         permanent: permanent.into_iter().collect(),
+        declined,
         team,
+        members,
+        whole,
         tests: prog.tests.len(),
         packages: prog.packages.iter().map(|(id, uses)| {
             let own: Fns = Fns::new();
-            let mut w = Walk { own: &own, shared: &shared, apps: &apps, all: true, seen: HashMap::new(), found: vec![] };
+            let mut w = Walk { own: &own, shared: &shared, apps: &apps, all: true, seen: HashMap::new(), found: vec![], caps: BTreeSet::new() };
             let mark = crate::diag::mark(id, "");
             prog.fns.iter().filter(|f| f.name.starts_with(&mark)).for_each(|f| w.block(&f.body, false));
             let asks: BTreeSet<String> = w.found.into_iter().map(|f| f.0).collect();
@@ -310,11 +380,19 @@ pub fn powers(prog: &Program, a: &AgentDecl) -> Powers {
     }
 }
 
+/// Whether a test starts this agent, itself or in a function it calls.
+fn starts(b: &Block, name: &str, shared: &Fns) -> bool {
+    let own = Fns::new();
+    let mut w = Walk { own: &own, shared, apps: &Apps::new(), all: true, seen: HashMap::new(), found: vec![], caps: BTreeSet::new() };
+    w.block(b, false);
+    w.caps.contains(name)
+}
+
 /// The functions these blocks can end up calling.
 pub fn reached<'p>(prog: &'p Program, from: &[&'p Block], own: &Fns<'p>) -> BTreeSet<String> {
     let shared: Fns = prog.fns.iter().map(|f| (f.name.clone(), f)).collect();
     let apps = Apps::new();
-    let mut w = Walk { own, shared: &shared, apps: &apps, all: true, seen: HashMap::new(), found: vec![] };
+    let mut w = Walk { own, shared: &shared, apps: &apps, all: true, seen: HashMap::new(), found: vec![], caps: BTreeSet::new() };
     for b in from {
         w.block(b, false);
     }
@@ -352,6 +430,11 @@ fn able_or_app(cap: &str) -> String {
 }
 
 impl Powers {
+    /// Everybody on a team, a line each, for the question before an install.
+    pub fn each(&self) -> String {
+        self.members.iter().map(|m| format!("\n- {}: {}.", m.name, m.words())).collect()
+    }
+
     fn is_app(&self, u: &str) -> bool {
         self.reads.iter().any(|r| r.0 == u)
     }
@@ -384,6 +467,9 @@ impl Powers {
         for s in self.sites.iter().filter(|s| !site_ok(&s.to_lowercase(), &old.sites)) {
             v.push(format!("open {}", s));
         }
+        if self.declined && !old.declined {
+            v.push(READS_DECLINED.into());
+        }
         for h in self.helpers.iter().filter(|h| !crate::check::helper_ok(h, &old.helpers)) {
             v.push(helps(&[h.clone()]));
         }
@@ -396,6 +482,16 @@ impl Powers {
         }
         if self.model > old.model && old.uses.iter().any(|u| u == "model") {
             v.push(format!("ask a model {} times per run instead of {}", self.model, old.model));
+        }
+        // Moving something to a teammate that didn't have it is new, even when the team had it: it may read what strangers write.
+        for m in &self.members {
+            let had = old.members.iter().find(|o| o.name == m.name);
+            let new = |now: &[String], was: Option<&[String]>| now.iter().filter(|x| !was.is_some_and(|w| w.contains(x))).cloned().collect::<Vec<_>>();
+            if self.name != m.name {
+                for x in new(&m.can, had.map(|h| &h.can[..])).into_iter().chain(new(&m.asks, had.map(|h| &h.asks[..]))) {
+                    v.push(format!("let {} {}", m.name, x));
+                }
+            }
         }
         for b in self.builds.iter().filter(|b| !old.builds.contains(b)) {
             v.push(format!("build agents that can {}", able_or_app(b)));
@@ -422,7 +518,7 @@ impl Powers {
                 Some((app, ops)) => reads_words(app, &ops.iter().collect::<Vec<_>>()),
                 None => able(u).into(),
             },
-        }).collect()
+        }).chain(self.declined.then(|| READS_DECLINED.to_string())).collect()
     }
 
     /// The packages it's made with and what each may touch, in words. With `old`, says which are new.
@@ -448,6 +544,9 @@ impl Powers {
         });
         if !self.team.is_empty() {
             s.push_str(&format!("  Hands work to: {}.\n", self.team.join(", ")));
+            for m in &self.members {
+                s.push_str(&format!("    {} alone can: {}.\n", m.name, m.words()));
+            }
         }
         if !self.builds.is_empty() {
             s.push_str(&format!("  Can build agents that: {}. Anything permanent still asks first.\n", self.builds.iter().map(|b| able_or_app(b)).collect::<Vec<_>>().join("; ")));
@@ -463,9 +562,10 @@ impl Powers {
     /// The same facts for the Store listing and the install screen.
     pub fn json(&self) -> String {
         let when = self.runs.as_deref().and_then(crate::check::when);
-        format!("{{\"name\":{},\"uses\":{},\"can\":{},\"asksFirst\":{},\"sites\":{},\"helpers\":{},\"limit\":{},\"modelLimit\":{},\"team\":{},\"builds\":{},\"runs\":{},\"cron\":{},\"tests\":{},\"needs\":{},\"on\":{},\"packages\":[{}],\"apps\":[{}]}}",
+        format!("{{\"name\":{},\"uses\":{},\"can\":{},\"asksFirst\":{},\"sites\":{},\"helpers\":{},\"limit\":{},\"modelLimit\":{},\"team\":{},\"members\":[{}],\"declined\":{},\"whole\":{},\"builds\":{},\"runs\":{},\"cron\":{},\"tests\":{},\"needs\":{},\"on\":{},\"packages\":[{}],\"apps\":[{}]}}",
             json::q(&self.name), json::list(&self.uses), json::list(&self.can()), json::list(&self.permanent), json::list(&self.sites), json::list(&self.helpers),
-            json::maybe(self.spend.map(money).as_deref()), self.model, json::list(&self.team), json::list(&self.builds),
+            json::maybe(self.spend.map(money).as_deref()), self.model, json::list(&self.team),
+            self.members.iter().map(|m| format!("{{\"name\":{},\"can\":{},\"asksFirst\":{}}}", json::q(&m.name), json::list(&m.can), json::list(&m.asks))).collect::<Vec<_>>().join(","), self.declined, json::list(&self.whole), json::list(&self.builds),
             json::maybe(self.runs.as_deref()), json::maybe(match &when { Some(When::Time(c)) => Some(c.as_str()), _ => None }), self.tests, json::list(&self.needs),
             when.as_ref().map(|w| w.json()).unwrap_or("null".into()),
             self.packages.iter().map(|p| format!("{{\"name\":{},\"uses\":{},\"asksFirst\":{}}}", json::q(&p.id), json::list(&p.uses), json::list(&p.asks))).collect::<Vec<_>>().join(","),
