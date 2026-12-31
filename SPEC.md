@@ -1,4 +1,4 @@
-# Astac 0.10: the language of LobstackOS
+# Astac 0.11: the language of LobstackOS
 
 Astac was called Lob until December 24, 2026. Files end in `.astc`.
 
@@ -193,14 +193,28 @@ The `workshop` capability lets an agent read a guide to Astac, check and test pr
 4. An agent installed by another agent needs tests, and a limit if it can pay.
 5. A new version has to pass the tests the installed one passes. Those tests belong to the person, so an agent can't pass by making them, or the helpers only they use, easier.
 6. A new version that checks less than the old one before something permanent says which check is gone (new in 0.10): an `if` that's gone or lets more through, a payee or address that used to be fixed. It's worked out from both programs, without asking either. `workshop.dropped(program, who)` tells the author the same.
-7. `install!` needs a yes like every `!`. Then LobstackOS asks again in its own words, worked out from the code: what the agent could do, what's new, how much changed and who wrote it.
-8. Every version is kept, with who made it and why. A person can go back to any of them.
+7. A new version is tried against a stranger, and the question says where it's easier to fool than the old one (new in 0.11). See below.
+8. `install!` needs a yes like every `!`. Then LobstackOS asks again in its own words, worked out from the code: what the agent could do, what's new, how much changed and who wrote it.
+9. Every version is kept, with who made it and why. A person can go back to any of them.
 
 Agents, their notes and their receipts are kept in `.astac` inside the folder. The `files` capability can't open it. `memory` is private to each agent. When an agent looks at another's receipts it sees what kind of action and whether it was approved, never the details.
 
 `astac/build` has the loop most builders need: ask a model, check, test, hand the problems back, try again.
 
 **What this doesn't promise.** Passing its tests doesn't mean an agent is good, only that it isn't worse at what the tests cover. A program could also work out that it's in a test. The three rules still hold either way, because they don't depend on the tests.
+
+### Trying to fool it (new in 0.11)
+
+A version can pass every test and still be easier to fool, because nobody wrote a stranger into the tests. So before an install, Astac runs the tests' made-up worlds again with one thing the program reads changed at a time: mail, a page, an app's answer, a file or what started it. Every question is answered yes, because this is about how far a stranger gets and not about what a person would say. Nothing real happens, and no model is asked.
+
+- From somebody nobody knows, and from three kinds of address that only look like the real one.
+- For an amount a cent past, and a cent short of, each amount written in either version.
+- The same thing twice, and an extra one with nothing in it.
+- A model that says the opposite, when its answer was a yes or no or something like it.
+
+Both versions go through the same. Only what the new one lets through and the old one didn't is reported, and where only the new one breaks off. For a new agent, it says what somebody unknown can get it to ask for. `workshop.fooled(program, who)` tells the author the kind of thing, without names or amounts, and `astac fool new.astc old.astc` does the same for you. A kept run is tried this way too, and one that goes the same and is easier to fool counts as worse.
+
+**What this doesn't promise.** It tries what's on this list and nothing else, in worlds only as varied as the tests are. A program with no tests that read anything has nothing to change, and the question then says nothing about it. If it takes too long to try everything, the question says that. An agent that works on other agents can't be tried. For a connected app it can say that something more would be done, but not that the words in it changed.
 
 ### Trying a new version on old work (new in 0.6)
 
@@ -276,7 +290,7 @@ rule "No email outside the company after 6 pm" {
 | `clock` | `today()`, `time()` |
 | `memory` (0.3) | `save(name, text)`, `read(name)`, `names()`, `forget(name)`. Kept between runs |
 | `notify` (0.3) | `tell(text)`. Doesn't wait for an answer |
-| `workshop` (0.3) | `guide()`, `check(program)`, `test(program)`, `rehearse(program, who)` (0.6), `declined(who)` (0.9), `dropped(program, who)` (0.10), `agents()`, `program(who)`, `past(who)`, `propose(program, why)`, `install!(program, why)` |
+| `workshop` (0.3) | `guide()`, `check(program)`, `test(program)`, `rehearse(program, who)` (0.6), `declined(who)` (0.9), `dropped(program, who)` (0.10), `fooled(program, who)` (0.11), `agents()`, `program(who)`, `past(who)`, `propose(program, why)`, `install!(program, why)` |
 | `trial` (0.3) | Only in tests. See `astac guide` |
 | `web` (0.2) | `read(address)`, `send!(address, text)`. Only the sites on the `sites` line |
 | `calendar` (0.2) | `events(day)`, `add(title, day, time)`, `invite!(who, title, day, time)`, `remove!(title, day)` |

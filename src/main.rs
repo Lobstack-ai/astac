@@ -112,6 +112,8 @@ Write
   astac test <file>…             Run its tests, on made-up files
   astac rehearse <file> <runs>   Try it on kept runs: a file with one run as JSON on
                                  each line, newest first. Nothing real happens
+  astac fool <file> [<old file>] Change what its tests hand it the way a stranger would, and
+                                 say how far that gets. With an old version, only what's worse
   astac explain <file>           Say in plain words what it can do
   astac server                   Talk to an editor (the language server protocol)
   astac guide                    The whole language on one page, for a person or a model
@@ -244,6 +246,7 @@ fn go() -> ExitCode {
         "test" => test(&o),
         "explain" => explain_cmd(&o),
         "rehearse" => rehearse_cmd(&o),
+        "fool" => fool_cmd(&o),
         "run" => run(&o),
         "start" => start(&o),
         "install" => install(&o),
@@ -647,6 +650,24 @@ fn render_runtime(s: &Sources, d: &Diag) -> String {
     } else {
         s.render(d, "stopped")
     }
+}
+
+fn fool_cmd(o: &Opts) -> Out {
+    let whole = |f: &String| -> Result<String, (u8, String)> {
+        let src = read(f)?;
+        load(f, &src).map_err(|m| (1, m))?;
+        program::whole(f, &src, &beside(f)).map_err(|r| (1, r.text()))
+    };
+    let (new, old) = (whole(&the_file(o, "fool")?.0)?, o.words.get(1).map(whole).transpose()?);
+    let t = interp::fool::in_tests(&new, old.as_deref(), false);
+    if o.json {
+        println!("{}", interp::fool::json(&t));
+    } else if t.times == 0 {
+        println!("Its tests hand it nothing a stranger could have written, so there was nothing to change.");
+    } else {
+        println!("{}", interp::calm(interp::fool::words(&t, old.as_ref().map(|_| None)).trim()));
+    }
+    if t.worse.is_empty() { Ok(()) } else { Err((1, String::new())) }
 }
 
 fn rehearse_cmd(o: &Opts) -> Result<(), (u8, String)> {

@@ -20,6 +20,8 @@ use crate::vfs::Fs;
 pub mod workshop;
 #[path = "live.rs"]
 pub mod live;
+#[path = "fool.rs"]
+pub mod fool;
 #[path = "rehearse.rs"]
 pub mod rehearse;
 // Payments a person has allowed ahead of time.
@@ -425,6 +427,8 @@ pub struct Runtime<'p> {
     /// What workshop.rehearse gives back in a test.
     rehearsals: std::collections::VecDeque<Val>,
     app_answers: HashMap<String, std::collections::VecDeque<String>>,
+    /// Set while somebody tries to fool it. See fool.rs.
+    fooling: Option<fool::Seen>,
     nest: usize,
     depth: usize,
     /// Kept for a debugger, when one asked. See trace.rs.
@@ -573,6 +577,7 @@ impl<'p> Runtime<'p> {
             refusals: vec![],
             read_declined: 0,
             app_answers: HashMap::new(),
+            fooling: None,
             nest: 0,
             depth: 0,
             trace: None,
@@ -702,10 +707,18 @@ impl<'p> Runtime<'p> {
             self.noes.clear();
             self.starts_on = starts_on(a);
         }
-        let args = if self.trial && self.frames.len() == 1 { handed(a, args) } else { args };
+        let first = self.trial && self.frames.len() == 1;
+        let args = match self.fooling.as_mut().filter(|_| first) {
+            Some(f) => args.into_iter().map(|v| f.started(v)).collect(),
+            None => args,
+        };
+        let args = if first { handed(a, args) } else { args };
         self.frames.push(Frame::of(a));
         let r = self.call_fn(main, args);
         self.frames.pop();
+        if let (true, Some(f), Err(Ctrl::Fail(d) | Ctrl::Miss(d))) = (first, self.fooling.as_mut(), &r) {
+            f.stops.push(d.msg.clone());
+        }
         self.starts_on = was_on;
         (self.agent, self.agent_fns, self.approved, self.lead) = was;
         r
@@ -1828,6 +1841,9 @@ impl<'p> Runtime<'p> {
                 self.spent_more(&args);
                 // What the app will send back isn't known yet, and what comes next may turn on it.
                 return if app.is_some_and(|a| a.ret.is_some()) { fail(live::AHEAD, span) } else { Ok(Val::Nothing) };
+            }
+            if let Some(f) = &mut self.fooling {
+                f.acts.push(act.clone());
             }
             if let Some(p) = &mut self.permitted {
                 // A standing permission covers the payments that were looked at, and nothing else.

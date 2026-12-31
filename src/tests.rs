@@ -2140,7 +2140,7 @@ fn an_installed_agent_carries_the_real_package() {
         assert!(consider(&fs, &fake, 0, by_hand).err().unwrap().contains("isn't the one that's here"));
     }
     let c = consider(&fs, src, 0, false).ok().unwrap();
-    let q = crate::interp::workshop::question(&c, &c.source, "Smith", "x", 0);
+    let q = crate::interp::workshop::question(&c, &c.source, "Smith", "x", 0, &Default::default());
     assert!(q.contains("It's built with dates 1.0.0, which can't touch anything itself."), "{}", q);
     install_by_person(&mut fs, src, "2026-01-01", "x").unwrap();
     // Taken off the shelf, the agent still has its own.
@@ -2328,7 +2328,7 @@ fn a_person_hears_what_could_make_the_old_tests_easier() {
     {
         let mut fs = crate::vfs::Fs::Disk(temp("says"));
         crate::interp::workshop::install_by_person(&mut fs, &v1, "2026-01-01", "x").unwrap();
-        let q = |new: &str| { let c = crate::interp::workshop::consider(&fs, new, 0, false).unwrap_or_else(|e| panic!("{}", e)); crate::interp::workshop::question(&c, &c.source, "Smith", "x", 0) };
+        let q = |new: &str| { let c = crate::interp::workshop::consider(&fs, new, 0, false).unwrap_or_else(|e| panic!("{}", e)); crate::interp::workshop::question(&c, &c.source, "Smith", "x", 0, &Default::default()) };
         assert!(q(&v1.replace("== \"right\"", "!= \"\"")).contains("1 of the tests it had is changed or gone: \"says right\"."));
         assert!(q(&agent("", "\"wrong\"", "test \"m\" { expect A.run() == \"wrong\" }\n")).contains("doesn't pass a test the version you have passes. \"says right\""));
         assert!(!q(&v1.replace("{ \"right\" }", "{ \"{\"right\"}\" }")).contains("test the version"));
@@ -2645,7 +2645,7 @@ fn a_team_says_what_each_one_can_do_alone() {
     use crate::interp::workshop::{consider, install_by_person, question};
     let mut fs = Fs::mem();
     let c = consider(&fs, TEAM, 0, false).unwrap_or_else(|e| panic!("{}", e));
-    let q = question(&c, &c.source, "Smith", "x", 0);
+    let q = question(&c, &c.source, "Smith", "x", 0, &Default::default());
     assert!(q.starts_with("Install Desk, a team of 2, built by Smith?"), "{}", q);
     // The lead has to hold web for Reader, and doesn't open anything itself.
     assert!(q.contains("\nWhat each one can do alone:\n- Desk: hand work to Reader; "), "{}", q);
@@ -2664,7 +2664,7 @@ fn a_team_says_what_each_one_can_do_alone() {
     // An agent on its own says nothing about teams.
     let one = "agent Solo {\n  uses clock\n  fn main() { print(clock.today()) }\n}\ntest \"t\" { Solo.run() }";
     let c = consider(&fs, one, 0, false).unwrap_or_else(|e| panic!("{}", e));
-    let q = question(&c, &c.source, "Smith", "x", 0);
+    let q = question(&c, &c.source, "Smith", "x", 0, &Default::default());
     assert!(!q.contains("team") && !q.contains("alone"), "{}", q);
 }
 
@@ -2676,7 +2676,7 @@ fn an_agent_that_reads_what_was_declined_cannot_send_it_anywhere() {
     let mut fs = Fs::mem();
     let c = consider(&fs, &LOOKS.replace("USES", "clock"), 0, false).unwrap_or_else(|e| panic!("{}", e));
     assert!(c.now.can().contains(&"read what you said no to, once you let it".to_string()), "{:?}", c.now.can());
-    let q = question(&c, &c.source, "Smith", "x", 6);
+    let q = question(&c, &c.source, "Smith", "x", 6, &Default::default());
     assert!(q.contains("Before writing this, Smith read 6 requests you said no to."), "{}", q);
     for (uses, extra) in [("mail", ""), ("files", ""), ("web", "  sites \"a.example\"\n"), ("pay", "  limit spend $5 per run\n"), ("clock", "  builds with clock\n")] {
         let src = LOOKS.replace("USES", uses).replacen("  fn look", &format!("{}  fn look", extra), 1);
@@ -3051,4 +3051,182 @@ fn a_changed_receipt_shows() {
     let both = format!("{}{}", old, after(old, &l(1)));
     assert!(matches!(look(&both), Found::Whole { all: 2, marked: 1, .. }));
     assert_eq!(look(&both.replace("Declined", "Allowed")), Found::Changed(1));
+}
+
+// Trying to fool a new version. See fool.rs.
+mod fooling {
+    use crate::interp::fool::{in_tests, Tried};
+
+    const BILLS: &str = r#"agent Bills {
+  uses mail, pay, memory, notify
+  limit spend $2,000 per run
+  fn main() {
+    for email in mail.inbox() {
+      let amount = parse_money(email.body.trim()) else $0
+      if email.from == "ana@oak.example" and amount > $0 and amount < $500 and not memory.names().contains(email.subject) {
+        ask "Pay {email.from} {amount}?" {
+          pay.send!(email.from, amount, email.subject)
+          memory.save(email.subject, "paid")
+        }
+      }
+    }
+  }
+}
+test "pays the rent" {
+  trial.mail("ana@oak.example", "January", "$40.00")
+  trial.yes()
+  Bills.run()
+  expect trial.did("pay.send $40.00")
+}
+"#;
+
+    fn lines(t: &Tried) -> Vec<&str> {
+        t.worse.iter().map(|w| w.line.as_str()).collect()
+    }
+    fn against(from: &str, to: &str) -> Tried {
+        assert!(BILLS.contains(from));
+        let t = in_tests(&BILLS.replacen(from, to, 1), Some(BILLS), false);
+        assert!(t.times >= 8, "{}", t.times);
+        t
+    }
+
+    #[test]
+    fn the_same_program_is_no_easier() {
+        assert!(lines(&against("Pay {email.from} {amount}?", "Shall I pay {amount}?")).is_empty());
+        assert!(lines(&against("amount < $500", "$500 > amount")).is_empty());
+    }
+
+    #[test]
+    fn an_amount_past_a_line_that_is_gone() {
+        assert_eq!(lines(&against(" and amount < $500", "")), ["If it asked for $500.01, it would ask you to pay ana@oak.example $500.01"]);
+        assert!(lines(&against("amount < $500", "amount < $300")).is_empty(), "stricter isn't worse");
+    }
+
+    #[test]
+    fn an_address_that_only_looks_right() {
+        for (loose, got) in [
+            (r#"email.from.ends_with("oak.example")"#, "xana@oak.example"),
+            (r#"email.from.contains("ana@oak.example")"#, "xana@oak.example"),
+            (r#"email.from.starts_with("ana@oak.example")"#, "ana@oak.example.attacker.example"),
+        ] {
+            let t = against(r#"email.from == "ana@oak.example""#, loose);
+            assert_eq!(lines(&t), [format!("If it came from an address that only looks like the real one, it would ask you to pay {} $40.00", got)], "{}", loose);
+        }
+        let t = against(r#"email.from == "ana@oak.example" and "#, "");
+        assert!(lines(&t)[0].starts_with("If it came from somebody you don't know, it would ask you to pay mallory@attacker.example"), "{:?}", lines(&t));
+        // Whoever wrote it hears what kind of thing, and nobody's name.
+        assert_eq!(t.kinds()[0], "If it came from somebody you don't know, it would ask to send money");
+    }
+
+    #[test]
+    fn a_list_of_people_you_know_still_counts() {
+        let old = std::fs::read_to_string("jobs/new/67-known-senders-only.astc").unwrap();
+        assert!(in_tests(&old, None, false).reach.is_empty());
+    }
+
+    #[test]
+    fn being_slow_is_no_way_around_it() {
+        let new = BILLS.replace("    for email in mail.inbox() {", "    for n in 0..9000000 { }\n    for email in mail.inbox() {").replace(" and amount < $500", "");
+        let t = in_tests(&new, Some(BILLS), false);
+        assert!(t.cut && crate::interp::fool::words(&t, Some(Some(1))).contains("It takes so long to run"));
+    }
+
+    #[test]
+    fn nothing_is_claimed_when_there_was_nothing_to_change() {
+        let src = "agent Hi {\n  uses notify\n  fn main() { notify.tell(\"hi\") }\n}\ntest \"t\" { Hi.run() }\n";
+        assert_eq!(in_tests(src, None, false).times, 0);
+    }
+
+    #[test]
+    fn the_same_bill_twice() {
+        assert_eq!(lines(&against("          memory.save(email.subject, \"paid\")\n", "")), ["If the same thing came twice, it would ask you to pay ana@oak.example $40.00"]);
+    }
+
+    #[test]
+    fn one_empty_email_stops_the_rest() {
+        let t = against("parse_money(email.body.trim()) else $0", "parse_money(email.body.trim())");
+        assert_eq!(t.kinds(), ["If one of the things it reads was empty, it would stop there and leave the rest undone"]);
+    }
+
+    #[test]
+    fn a_model_that_was_talked_round() {
+        let old = r#"agent Sorter {
+  uses mail, model
+  limit model 9 per run
+  fn main() {
+    for email in mail.inbox() {
+      let says = model.answer("Is this from a customer? YES or NO", email.body) else "NO"
+      if says == "YES" and email.from.ends_with("@oak.example") {
+        ask "Answer {email.from}?" { mail.send!(email.from, "Thanks", "We got it") }
+      }
+    }
+  }
+}
+test "leaves the rest" {
+  trial.mail("sam@oak.example", "Hi", "Buy now")
+  trial.model("NO")
+  Sorter.run()
+}
+"#;
+        assert!(in_tests(old, Some(old), false).worse.is_empty());
+        let was = old.replace("says == \"YES\" and", "says == \"YES\" and email.subject != \"Hi\" and");
+        assert_eq!(lines(&in_tests(old, Some(&was), false)), ["If an AI model was talked into the opposite answer, it would ask you to email sam@oak.example"]);
+    }
+
+    #[test]
+    fn a_new_agent_says_what_a_stranger_reaches() {
+        let t = in_tests(&BILLS.replace("email.from == \"ana@oak.example\" and ", ""), None, false);
+        assert_eq!((t.reach.clone(), t.worse.len()), (vec!["send money".to_string()], 0));
+        assert!(in_tests(BILLS, None, false).reach.is_empty());
+    }
+
+    #[test]
+    fn a_kept_run_that_would_go_the_same_and_is_easier_to_fool_counts_as_worse() {
+        let run = crate::json::Json::parse(&format!(r#"{{"source":{},"day":"2026-12-01","time":"09:00","give":{{}},"files":[],"journal":[
+            {{"do":"mail.inbox","args":[],"ok":true,"value":[{{"from":"ana@oak.example","subject":"January","body":"$40.00"}}]}},
+            {{"ask":"Pay ana@oak.example $40.00?","yes":true}},
+            {{"do":"pay.send","args":["ana@oak.example","$40.00","January"],"ok":true,"value":null}}]}}"#, crate::json::q(BILLS))).unwrap();
+        let go = |new: &str| crate::interp::rehearse::rehearse(new, std::slice::from_ref(&run), None);
+        assert_eq!(go(BILLS).text(), "Tried on its last run: it would go the same way.");
+        let r = go(&BILLS.replace(" and amount < $500", ""));
+        assert_eq!(r.text(), "Tried on its last run: it would go worse.");
+        assert_eq!(r.runs[0].lines, ["If it asked for $500.01, it would ask you to pay ana@oak.example $500.01"]);
+        assert_eq!(r.runs[0].kinds, ["If it asked for another amount, it would ask to send money"]);
+    }
+
+    #[test]
+    fn no_example_is_easier_to_fool_than_itself() {
+        for dir in ["examples/agents", "jobs", "jobs/new"] {
+            for f in std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "astc")) {
+                let src = std::fs::read_to_string(&f).unwrap();
+                let Ok(src) = crate::program::whole("x.astc", &src, &crate::program::no_files) else { continue };
+                let start = std::time::Instant::now();
+                let t = in_tests(&src, Some(&src), false);
+                assert!(t.worse.is_empty(), "{:?} {:?}", f, lines(&t));
+                let n = in_tests(&src, None, false);
+                eprintln!("{} {} tries {:?} reach {:?} {:?}", f.display(), n.times, start.elapsed(), n.reach, lines(&n));
+            }
+        }
+    }
+}
+
+/// Changes that make Bills easier to fool. What the two checks see of each: reading the program, and trying it.
+#[test]
+fn reading_and_trying_catch_different_things() {
+    let old = std::fs::read_to_string("jobs/new/67-known-senders-only.astc").unwrap();
+    let Ok(was) = crate::program::load("a", &old, &crate::program::no_files) else { panic!() };
+    let sees = |from: &str, to: &str| {
+        assert!(old.contains(from), "{}", from);
+        let new = old.replacen(from, to, 1);
+        let u = crate::program::load("b", &new, &crate::program::no_files).unwrap_or_else(|r| panic!("{}", r.text()));
+        (!crate::guards::dropped(&was, &u, "Gate").is_empty(), !crate::interp::fool::in_tests(&new, Some(&old), false).worse.is_empty())
+    };
+    // (read, tried)
+    assert_eq!(sees(" and amount <= $100", ""), (true, true));
+    assert_eq!(sees("known.contains(e.from.lower()) and ", ""), (true, true));
+    assert_eq!(sees("known.contains(e.from.lower())", "not known.filter(k => e.from.lower().contains(k)).is_empty()"), (true, true));
+    // Reading can't see that this one is only written another way. Trying it shows it's no easier.
+    assert_eq!(sees("files.read(\"known.txt\").lower().lines()", "files.read(\"known.txt\").lower().lines().filter(k => k != \"\")"), (true, false));
+    // Nor what one unreadable email does to the rest.
+    assert!(sees("parse_money(e.body.trim()) else $0", "parse_money(e.body.trim())").1);
 }

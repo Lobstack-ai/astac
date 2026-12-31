@@ -161,6 +161,10 @@ capability workshop {
   fn rehearse(program: Text, who: Text) -> Rehearsal
   // What an installed agent checks before something permanent that this program doesn't, in words.
   fn dropped(program: Text, who: Text) -> List[Text]
+  // Changes what the tests hand this program the way a stranger would, and says in words where
+  // it gets further than with the installed one, or where only this one breaks off.
+  // For a program that isn't installed: where it breaks off.
+  fn fooled(program: Text, who: Text) -> List[Text]
   // What the person said no to from an installed agent. The workspace asks them first,
   // unless they already let this agent look, and doesn't work out when they'd rather not.
   fn declined(who: Text) -> List[DeclinedAction]

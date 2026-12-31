@@ -1,6 +1,6 @@
 # Running Astac in your own app
 
-A draft for Astac 0.10. It can still change. In 1.0 it stops changing.
+A draft for Astac 0.11. It can still change. In 1.0 it stops changing.
 
 Astac checks a program and works out what it wants to do next. It never reaches a person's mail, money or files itself. The app that runs it does that, so half of what makes Astac safe is up to the app. This page is that half.
 
@@ -100,6 +100,8 @@ You don't have to offer all of them. For one you don't, answer `ok: false` and s
 
 - `lookups`, in `agent`: the connected apps that get to know what it read somewhere else.
 - `dropped`: for a new version, the checks the old one made before something permanent that this one doesn't. `keep` has the ones a workspace rule could keep: the `check`, and the rule's `name` and `code`. Only a person sets it.
+
+Added in 0.11, and already said in `question`: `fooled`, with how many `times` Astac changed something, what got `worse` than in the installed version, and for a new agent what a stranger can `reach`. `cut` is true when it took too long to try everything.
 
 ## Receipts
 
