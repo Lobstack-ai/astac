@@ -80,6 +80,7 @@ impl Act {
         match self.what.as_str() {
             "mail.send" => format!("Email {}\nSubject: {}\n{}", a(0), a(1), a(2)),
             "pay.send" => format!("Pay {} {} for {}", a(0), a(1), a(2)),
+            "web.read" => format!("Open {}", a(0)),
             "web.send" => format!("Send this to {}: {}", a(0), a(1)),
             "calendar.invite" => format!("Invite {} to \"{}\" on {} at {}", a(0), a(1), a(2), a(3)),
             "calendar.remove" => format!("Remove \"{}\" on {}", a(0), a(1)),
@@ -106,7 +107,7 @@ impl<'p> Runtime<'p> {
         let paid = self.fs.read(PAID).unwrap_or_default();
         let mut new: HashMap<String, i64> = HashMap::new();
         for a in acts {
-            let (Some(Val::Text(to)), Some(Val::Money(amt)), true) = (a.args.first(), a.args.get(1), a.what == "pay.send") else { return false };
+            let (Some(Val::Text(to, _)), Some(Val::Money(amt, _)), true) = (a.args.first(), a.args.get(1), a.what == "pay.send") else { return false };
             let Some(rule) = all.iter().find(|r| r.agent == self.lead && r.payee == *to) else { return false };
             let before: i64 = paid.lines().filter_map(|l| {
                 let f: Vec<&str> = l.split('\t').collect();
@@ -126,7 +127,7 @@ impl<'p> Runtime<'p> {
         if !self.installed || self.trial {
             return;
         }
-        if let (Some(to), Some(Val::Money(amt))) = (args.first(), args.get(1)) {
+        if let (Some(to), Some(Val::Money(amt, _))) = (args.first(), args.get(1)) {
             let to = to.to_string().replace(['\t', '\n', '\r'], " ");
             let line = format!("{}\t{}\t{}\t{}\n", (self.clock)().0, self.lead, to, amt);
             let _ = self.fs.append(PAID, &line);

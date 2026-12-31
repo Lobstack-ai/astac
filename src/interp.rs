@@ -12,6 +12,7 @@ use crate::ast::*;
 use crate::json::Json;
 use crate::diag::{Diag, Span};
 use crate::explain;
+use crate::origin::{From, Kind, OWN};
 use crate::vfs::Fs;
 
 // Memory, the workshop and test worlds. Inside this one so they can reach the runtime.
@@ -28,34 +29,57 @@ pub mod allow;
 #[path = "rules.rs"]
 pub mod rules;
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone)]
 pub enum Key {
-    Int(i64),
-    Text(String),
+    Int(i64, From),
+    Text(String, From),
 }
+
+// The same key wherever its words came from.
+impl Ord for Key {
+    fn cmp(&self, o: &Key) -> std::cmp::Ordering {
+        match (self, o) {
+            (Key::Int(a, _), Key::Int(b, _)) => a.cmp(b),
+            (Key::Text(a, _), Key::Text(b, _)) => a.cmp(b),
+            (Key::Int(..), _) => std::cmp::Ordering::Less,
+            _ => std::cmp::Ordering::Greater,
+        }
+    }
+}
+impl PartialOrd for Key {
+    fn partial_cmp(&self, o: &Key) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl PartialEq for Key {
+    fn eq(&self, o: &Key) -> bool {
+        self.cmp(o).is_eq()
+    }
+}
+impl Eq for Key {}
 
 impl Key {
     fn of(v: Val) -> Key {
         match v {
-            Val::Int(n) => Key::Int(n),
-            other => Key::Text(other.to_string()),
+            Val::Int(n, f) => Key::Int(n, f),
+            other => Key::Text(other.to_string(), other.from()),
         }
     }
     fn val(&self) -> Val {
         match self {
-            Key::Int(n) => Val::Int(*n),
-            Key::Text(t) => Val::Text(t.clone()),
+            Key::Int(n, f) => Val::Int(*n, f.clone()),
+            Key::Text(t, f) => Val::Text(t.clone(), f.clone()),
         }
     }
 }
 
 #[derive(Debug, Clone)]
 pub enum Val {
-    Int(i64),
-    Float(f64),
-    Text(String),
+    Int(i64, From),
+    Float(f64, From),
+    Text(String, From),
     Bool(bool),
-    Money(i64),
+    Money(i64, From),
     Nothing,
     List(Vec<Val>),
     Record(String, Vec<(String, Val)>),
@@ -63,22 +87,63 @@ pub enum Val {
     Choice(String, Vec<Val>),
     Map(BTreeMap<Key, Val>),
     /// What a connected app sent back.
-    Data(Json),
+    Data(Json, From),
+}
+
+impl Val {
+    /// Where everything in it came from.
+    pub fn from(&self) -> From {
+        match self {
+            Val::Int(_, f) | Val::Float(_, f) | Val::Text(_, f) | Val::Money(_, f) | Val::Data(_, f) => f.clone(),
+            Val::Bool(_) | Val::Nothing => OWN,
+            Val::List(v) | Val::Choice(_, v) => v.iter().fold(OWN, |f, x| f.and(&x.from())),
+            Val::Record(_, v) => v.iter().fold(OWN, |f, x| f.and(&x.1.from())),
+            Val::Map(m) => m.iter().fold(OWN, |f, (k, v)| f.and(&k.val().from()).and(&v.from())),
+        }
+    }
+
+    /// The same value, which also came from here.
+    pub fn also(self, o: &From) -> Val {
+        if o.own() {
+            return self;
+        }
+        match self {
+            Val::Int(x, f) => Val::Int(x, f.and(o)),
+            Val::Float(x, f) => Val::Float(x, f.and(o)),
+            Val::Text(x, f) => Val::Text(x, f.and(o)),
+            Val::Money(x, f) => Val::Money(x, f.and(o)),
+            Val::Data(x, f) => Val::Data(x, f.and(o)),
+            Val::List(v) => Val::List(v.into_iter().map(|x| x.also(o)).collect()),
+            Val::Choice(n, v) => Val::Choice(n, v.into_iter().map(|x| x.also(o)).collect()),
+            Val::Record(n, v) => Val::Record(n, v.into_iter().map(|(k, x)| (k, x.also(o))).collect()),
+            Val::Map(m) => Val::Map(m.into_iter().map(|(k, x)| (Key::of(k.val().also(o)), x.also(o))).collect()),
+            v => v,
+        }
+    }
+
+    /// An email came from whoever it says sent it.
+    fn mailed(self) -> Val {
+        let who = match &self {
+            Val::Record(_, f) => f.iter().find(|x| x.0 == "from").map(|x| x.1.to_string()).unwrap_or_default(),
+            _ => String::new(),
+        };
+        self.also(&From::of(Kind::Mail, who))
+    }
 }
 
 impl PartialEq for Val {
     fn eq(&self, o: &Val) -> bool {
         use Val::*;
         match (self, o) {
-            (Int(a), Int(b)) | (Money(a), Money(b)) => a == b,
-            (Float(a), Float(b)) => a == b,
-            (Text(a), Text(b)) => a == b,
+            (Int(a, _), Int(b, _)) | (Money(a, _), Money(b, _)) => a == b,
+            (Float(a, _), Float(b, _)) => a == b,
+            (Text(a, _), Text(b, _)) => a == b,
             (Bool(a), Bool(b)) => a == b,
             (Nothing, Nothing) => true,
             (List(a), List(b)) => a == b,
             (Choice(a, x), Choice(b, y)) => a == b && x == y,
             (Map(a), Map(b)) => a == b,
-            (Data(a), Data(b)) => a == b,
+            (Data(a, _), Data(b, _)) => a == b,
             // Fields are equal in whatever order they were written.
             (Record(a, x), Record(b, y)) => a == b && x.len() == y.len() && x.iter().all(|(k, v)| y.iter().any(|(j, w)| j == k && v == w)),
             _ => false,
@@ -103,11 +168,11 @@ pub fn money(c: i64) -> String {
 impl fmt::Display for Val {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Val::Int(n) => write!(f, "{}", n),
-            Val::Float(x) => write!(f, "{}", x),
-            Val::Text(s) => write!(f, "{}", s),
+            Val::Int(n, _) => write!(f, "{}", n),
+            Val::Float(x, _) => write!(f, "{}", x),
+            Val::Text(s, _) => write!(f, "{}", s),
             Val::Bool(b) => write!(f, "{}", if *b { "true" } else { "false" }),
-            Val::Money(c) => write!(f, "{}", money(*c)),
+            Val::Money(c, _) => write!(f, "{}", money(*c)),
             Val::Nothing => write!(f, "nothing"),
             Val::List(v) => {
                 write!(f, "[")?;
@@ -116,7 +181,7 @@ impl fmt::Display for Val {
                         write!(f, ", ")?;
                     }
                     match x {
-                        Val::Text(s) => write!(f, "\"{}\"", s)?,
+                        Val::Text(s, _) => write!(f, "\"{}\"", s)?,
                         _ => write!(f, "{}", x)?,
                     }
                 }
@@ -129,14 +194,14 @@ impl fmt::Display for Val {
                         write!(f, ", ")?;
                     }
                     match v {
-                        Val::Text(s) => write!(f, "{}: \"{}\"", k, s)?,
+                        Val::Text(s, _) => write!(f, "{}: \"{}\"", k, s)?,
                         _ => write!(f, "{}: {}", k, v)?,
                     }
                 }
                 write!(f, " }}")
             }
-            Val::Data(Json::Str(s)) => write!(f, "{}", s),
-            Val::Data(j) => write!(f, "{}", j),
+            Val::Data(Json::Str(s), _) => write!(f, "{}", s),
+            Val::Data(j, _) => write!(f, "{}", j),
             Val::Choice(n, v) if v.is_empty() => write!(f, "{}", n),
             Val::Choice(n, v) => write!(f, "{}({})", n, v.iter().map(quoted).collect::<Vec<_>>().join(", ")),
             Val::Map(m) => {
@@ -152,7 +217,7 @@ impl fmt::Display for Val {
 
 fn quoted(v: &Val) -> String {
     match v {
-        Val::Text(s) => format!("\"{}\"", s),
+        Val::Text(s, _) => format!("\"{}\"", s),
         _ => v.to_string(),
     }
 }
@@ -206,6 +271,42 @@ pub enum Approver {
     All(bool),
 }
 
+/// What a person said, and why when it was a no and they gave a reason.
+pub type Said = (bool, String);
+
+#[derive(Debug, Clone)]
+pub struct Question {
+    pub ask: String,
+    /// What a yes would allow, worked out from the code.
+    pub allows: Vec<String>,
+    /// Exactly what a yes would do, as far as can be known, and whether that's all of it.
+    pub acts: Vec<live::Act>,
+    pub all: bool,
+    /// The limit that would stop it after a yes, if one would.
+    pub stops: Option<String>,
+    /// The program's own words. Otherwise they're Astac's.
+    pub own: bool,
+}
+
+enum No {
+    Person,
+    /// One of the workspace's rules, and whether it couldn't be worked out.
+    Rule(String, bool),
+    /// The person has said no to the same thing often enough.
+    Enough,
+}
+
+/// More than this on one card and nobody reads it.
+const EACH: usize = 50;
+
+fn read_line() -> String {
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    let _ = std::io::stdin().lock().read_line(&mut line);
+    println!();
+    line.trim().to_string()
+}
+
 /// What the agent running right now may do. Handing work to another agent puts
 /// a new frame on top, and the limits of every frame below still count.
 struct Frame {
@@ -216,6 +317,8 @@ struct Frame {
     builds: Vec<String>,
     spend_limit: Option<i64>,
     model_limit: i64,
+    ask_limit: i64,
+    carries: Vec<Carry>,
 }
 
 impl Frame {
@@ -228,6 +331,8 @@ impl Frame {
             builds: a.builds.iter().map(|b| b.0.clone()).collect(),
             spend_limit: a.spend_limit.map(|l| l.0),
             model_limit: a.model_limit.map(|l| l.0).unwrap_or(explain::MODEL_LIMIT),
+            ask_limit: a.ask_limit.map(|l| l.0).unwrap_or(explain::ASK_LIMIT),
+            carries: a.carries.iter().map(|c| c.0.clone()).collect(),
         }
     }
 }
@@ -263,6 +368,13 @@ pub struct Runtime<'p> {
     spent: HashMap<String, i64>,
     asked: HashMap<String, i64>,
     asked_helpers: i64,
+    /// How often each agent has stopped to ask a person, and what they've said no to.
+    questions: HashMap<String, i64>,
+    noes: HashMap<String, i64>,
+    /// Why a person says no, in a test.
+    reasons: std::collections::VecDeque<String>,
+    /// Going through a run that already happened, so nobody is really asked.
+    again: bool,
     approved: usize,
     approver: Approver,
     pub receipts: Vec<Receipt>,
@@ -280,6 +392,10 @@ pub struct Runtime<'p> {
     pub waiting_all: bool,
     /// The limit that would stop it after a yes, if one would.
     pub waiting_stops: Option<String>,
+    /// Whether the question is in the program's own words, or Astac's.
+    pub waiting_own: bool,
+    /// Questions waiting together, on one card.
+    pub waiting_list: Vec<Question>,
     /// The workspace's rules, when this is where they're kept to.
     pub rules: Option<std::rc::Rc<crate::program::Unit>>,
     /// The rule that answered the last question, instead of a person.
@@ -422,7 +538,15 @@ impl<'p> Runtime<'p> {
                 builds: vec![],
                 spend_limit: None,
                 model_limit: explain::MODEL_LIMIT,
+                ask_limit: explain::ASK_LIMIT,
+                carries: vec![],
             })],
+            questions: HashMap::new(),
+            noes: HashMap::new(),
+            reasons: Default::default(),
+            again: false,
+            waiting_own: true,
+            waiting_list: vec![],
             lead: agent.map(|a| a.name.clone()).unwrap_or_default(),
             spent: HashMap::new(),
             asked: HashMap::new(),
@@ -494,6 +618,14 @@ impl<'p> Runtime<'p> {
 
     /// Fills in what `main` needs from words a person typed.
     pub fn give(&self, given: &[(String, String)]) -> Result<Vec<Val>, String> {
+        let v = self.give_plain(given)?;
+        Ok(match self.agent.as_ref().and_then(|a| self.agents.get(a)) {
+            Some(a) => handed(a, v),
+            None => v,
+        })
+    }
+
+    fn give_plain(&self, given: &[(String, String)]) -> Result<Vec<Val>, String> {
         let needs = self.needs();
         if let Some((n, _)) = given.iter().find(|(n, _)| !needs.iter().any(|(x, _)| x == n)) {
             return Err(format!("This agent doesn't take anything called {}.", n));
@@ -506,17 +638,17 @@ impl<'p> Runtime<'p> {
                 return Err(format!("This agent needs {} ({}). Give it with --give {}=\"…\".", n, t, n));
             };
             match t.as_str() {
-                "Text" => Ok(Val::Text(v.clone())),
-                "Int" => v.trim().parse().map(Val::Int).map_err(|_| format!("{} should be a whole number, not \"{}\".", n, v)),
-                "Float" => v.trim().parse().map(Val::Float).map_err(|_| format!("{} should be a number, not \"{}\".", n, v)),
-                "Money" => parse_money(v).map(Val::Money).ok_or_else(|| format!("{} should be an amount like $45.00, not \"{}\".", n, v)),
+                "Text" => Ok(Val::Text(v.clone(), OWN)),
+                "Int" => v.trim().parse().map(|n| Val::Int(n, OWN)).map_err(|_| format!("{} should be a whole number, not \"{}\".", n, v)),
+                "Float" => v.trim().parse().map(|n| Val::Float(n, OWN)).map_err(|_| format!("{} should be a number, not \"{}\".", n, v)),
+                "Money" => parse_money(v).map(|n| Val::Money(n, OWN)).ok_or_else(|| format!("{} should be an amount like $45.00, not \"{}\".", n, v)),
                 "Bool" => match v.trim() {
                     "true" | "yes" => Ok(Val::Bool(true)),
                     "false" | "no" => Ok(Val::Bool(false)),
                     _ => Err(format!("{} should be yes or no, not \"{}\".", n, v)),
                 },
                 // What started it, or what an app sent. Both travel as JSON.
-                "Data" => Ok(Val::Data(Json::parse(v).unwrap_or(Json::Str(v.clone())))),
+                "Data" => Ok(Val::Data(Json::parse(v).unwrap_or(Json::Str(v.clone())), OWN)),
                 "Email" => Json::parse(v).and_then(|j| live::email(&j)).ok_or_else(|| format!("{} should be an email, as JSON: {{\"from\": \"…\", \"subject\": \"…\", \"body\": \"…\"}}.", n)),
                 _ => Err(format!("{} can only be given by another agent.", n)),
             }
@@ -566,8 +698,11 @@ impl<'p> Runtime<'p> {
             self.spent.clear();
             self.asked.clear();
             self.asked_helpers = 0;
+            self.questions.clear();
+            self.noes.clear();
             self.starts_on = starts_on(a);
         }
+        let args = if self.trial && self.frames.len() == 1 { handed(a, args) } else { args };
         self.frames.push(Frame::of(a));
         let r = self.call_fn(main, args);
         self.frames.pop();
@@ -646,7 +781,7 @@ impl<'p> Runtime<'p> {
             for n in names {
                 seen.push(n);
                 let v = match &scope[n] {
-                    Val::Text(s) => format!("\"{}\"", crate::trace::brief(s)),
+                    Val::Text(s, _) => format!("\"{}\"", crate::trace::brief(s)),
                     v => crate::trace::brief(v),
                 };
                 vars.push((n.clone(), v));
@@ -753,7 +888,7 @@ impl<'p> Runtime<'p> {
 
     fn fits_text(&mut self, a: &Val, b: &Val, span: Span) -> R<()> {
         match (a, b) {
-            (Val::Text(a), Val::Text(b)) => self.room(a.len() + b.len(), span),
+            (Val::Text(a, _), Val::Text(b, _)) => self.room(a.len() + b.len(), span),
             _ => Ok(()),
         }
     }
@@ -780,7 +915,7 @@ impl<'p> Runtime<'p> {
                     t = o;
                 }
                 Expr::Index(o, i, s) => {
-                    let Val::Int(i) = self.expr(i, env)? else { unreachable!() };
+                    let Val::Int(i, _) = self.expr(i, env)? else { unreachable!() };
                     path.push(Step::Index(i, *s));
                     t = o;
                 }
@@ -816,20 +951,24 @@ impl<'p> Runtime<'p> {
 
     fn expr_in(&mut self, e: &'p Expr, env: &mut Env) -> R<Val> {
         Ok(match e {
-            Expr::Int(n, _) => Val::Int(*n),
-            Expr::Float(x, _) => Val::Float(*x),
-            Expr::Money(c, _) => Val::Money(*c),
+            Expr::Int(n, _) => Val::Int(*n, OWN),
+            Expr::Float(x, _) => Val::Float(*x, OWN),
+            Expr::Money(c, _) => Val::Money(*c, OWN),
             Expr::Bool(b, _) => Val::Bool(*b),
             Expr::Text(segs, _) => {
-                let mut s = String::new();
+                let (mut s, mut from) = (String::new(), OWN);
                 for seg in segs {
                     match seg {
                         TextSeg::Lit(l) => s.push_str(l),
-                        TextSeg::Expr(x) => s.push_str(&self.expr(x, env)?.to_string()),
+                        TextSeg::Expr(x) => {
+                            let v = self.expr(x, env)?;
+                            s.push_str(&v.to_string());
+                            from = from.and(&v.from());
+                        }
                     }
                     self.room(s.len(), e.span())?;
                 }
-                Val::Text(s)
+                Val::Text(s, from)
             }
             Expr::List(items, _) => {
                 let mut v = Vec::with_capacity(items.len());
@@ -879,7 +1018,7 @@ impl<'p> Runtime<'p> {
             },
             Expr::Index(o, i, s) => {
                 let Val::List(items) = self.expr(o, env)? else { unreachable!() };
-                let Val::Int(i) = self.expr(i, env)? else { unreachable!() };
+                let Val::Int(i, _) = self.expr(i, env)? else { unreachable!() };
                 let len = items.len();
                 match usize::try_from(i).ok().and_then(|i| items.into_iter().nth(i)) {
                     Some(x) => x,
@@ -901,19 +1040,19 @@ impl<'p> Runtime<'p> {
             }
             Expr::Un(op, x, _) => match (op, self.expr(x, env)?) {
                 (UnOp::Not, Val::Bool(b)) => Val::Bool(!b),
-                (UnOp::Neg, Val::Int(n)) => Val::Int(n.checked_neg().ok_or_else(|| Ctrl::Fail(Diag::new("This number got too big.", e.span())))?),
-                (UnOp::Neg, Val::Float(n)) => Val::Float(-n),
-                (UnOp::Neg, Val::Money(n)) => Val::Money(n.checked_neg().ok_or_else(|| Ctrl::Fail(Diag::new("This amount got too big.", e.span())))?),
+                (UnOp::Neg, Val::Int(n, f)) => Val::Int(n.checked_neg().ok_or_else(|| Ctrl::Fail(Diag::new("This number got too big.", e.span())))?, f),
+                (UnOp::Neg, Val::Float(n, f)) => Val::Float(-n, f),
+                (UnOp::Neg, Val::Money(n, f)) => Val::Money(n.checked_neg().ok_or_else(|| Ctrl::Fail(Diag::new("This amount got too big.", e.span())))?, f),
                 _ => unreachable!(),
             },
             Expr::Range(a, b, s) => {
-                let (Val::Int(a), Val::Int(b)) = (self.expr(a, env)?, self.expr(b, env)?) else { unreachable!() };
+                let (Val::Int(a, _), Val::Int(b, _)) = (self.expr(a, env)?, self.expr(b, env)?) else { unreachable!() };
                 let size = b.saturating_sub(a);
                 if size > 10_000_000 {
                     return fail("This range is too big (more than ten million).", *s);
                 }
                 self.charge(size.max(0) as usize * 32, *s)?;
-                Val::List((a..b).map(Val::Int).collect())
+                Val::List((a..b).map(|n| Val::Int(n, OWN)).collect())
             }
             Expr::If { cond, then, els, .. } => {
                 if self.expr(cond, env)? == Val::Bool(true) {
@@ -929,77 +1068,34 @@ impl<'p> Runtime<'p> {
                 Err(Ctrl::Miss(_)) => self.expr(other, env)?,
                 r => r?,
             },
-            Expr::Ask { question, then, els, span } => {
-                let Val::Text(q) = self.expr(question, env)? else { unreachable!() };
-                let at = then as *const Block;
-                let allows = match self.allows.get(&at) {
-                    Some(a) => a.clone(),
-                    None => {
-                        let a = explain::a_yes_allows(then, &self.agent_fns, &self.fns, &self.app_acts);
-                        self.allows.insert(at, a.clone());
-                        a
+            Expr::Ask { each: Some((var, iter)), question, then, els, why, span } => self.ask_each((var, iter), question, then, els.as_ref(), why.as_deref(), *span, env)?,
+            Expr::Ask { question, then, els, why, span, .. } => {
+                let q = self.question(question, then, *span, env)?;
+                match self.settled(&q) {
+                    Some(No::Person) => unreachable!(),
+                    Some(no) => {
+                        self.note_no(&q, &no);
+                        return self.otherwise(els.as_ref(), why.as_deref(), String::new(), env);
                     }
-                };
-                // Another ask inside this one is its own question, so what it does isn't known yet.
-                if self.ahead.is_some() {
-                    return fail(live::AHEAD, *span);
+                    None => {}
                 }
-                let (acts, all, stops) = if self.trial { (vec![], false, None) } else { self.look_ahead(then, env) };
-                if let Some((rule, broken)) = self.rule_against(&acts) {
-                    self.say(format!("  {} wanted to ask: {}  -> {}", self.agent.as_deref().unwrap_or("This program"), q, rules::why(&rule, broken)));
-                    self.receipt("ask", format!("{} (rule: {})", q, rule), Status::Blocked);
-                    return match els {
-                        Some(b) => self.block(b, env),
-                        None => Ok(Val::Nothing),
-                    };
-                }
-                if all && stops.is_none() && !self.rule_asks(&acts) && self.may_pay(&acts) {
-                    self.permitted = Some(acts);
+                if q.all && q.stops.is_none() && !self.rule_asks(&q.acts) && self.may_pay(&q.acts) {
+                    self.permitted = Some(q.acts);
                     self.approved += 1;
                     let r = self.block(then, env);
                     self.approved -= 1;
                     self.permitted = None;
                     return r;
                 }
-                self.shown = if self.rules.is_some() { acts.clone() } else { vec![] };
-                self.waiting_acts = acts;
-                self.waiting_all = all;
-                self.waiting_stops = stops;
-                let yes = if self.live.is_some() {
-                    self.waiting = Some(q.clone());
-                    self.waiting_allows = allows;
-                    self.waiting_who = self.agent.clone();
-                    let y = self.ask_live(&q, *span)?;
-                    self.waiting = None;
-                    y
-                } else {
-                    self.decide(&q, allows)
-                };
-                if self.waiting.is_some() {
-                    return Err(Ctrl::Fail(Diag::new(WAITING, *span)));
-                }
-                if yes {
-                    self.approved += 1;
-                    let r = self.block(then, env);
-                    self.approved -= 1;
-                    r?
-                } else {
-                    match self.by_rule.take() {
-                        Some(rule) => self.receipt("ask", format!("{} (rule: {})", q, rule), Status::Blocked),
-                        None => self.receipt("ask", q, Status::Declined),
-                    }
-                    match els {
-                        Some(b) => self.block(b, env)?,
-                        None => Val::Nothing,
-                    }
-                }
+                let said = self.put_one(&q, *span)?;
+                self.after(q, said, then, els.as_ref(), why.as_deref(), env)?
             }
             Expr::Call { callee, args, span, empty, .. } => {
                 if let Expr::Field(o, m, _) = &**callee {
                     if m == "sum" && empty.get() != Zero::Int {
                         if let Val::List(v) = self.expr(o, env)? {
                             if v.is_empty() {
-                                return Ok(if empty.get() == Zero::Money { Val::Money(0) } else { Val::Float(0.0) });
+                                return Ok(if empty.get() == Zero::Money { Val::Money(0, OWN) } else { Val::Float(0.0, OWN) });
                             }
                         }
                     }
@@ -1022,58 +1118,282 @@ impl<'p> Runtime<'p> {
         matches!(o, Expr::Ident(n, _) if self.choices.contains_key(n) && !env.iter().any(|s| s.contains_key(n)))
     }
 
-    /// The question is the program's own words. What a yes allows is worked out from the code.
-    fn decide(&mut self, q: &str, allows: Vec<String>) -> bool {
-        let who = self.agent.clone().unwrap_or_else(|| "This program".into());
-        self.put(&who, q, allows)
+    /// A question as a person would get it: the program's words, and what a yes would do.
+    fn question(&mut self, words: &'p Expr, then: &'p Block, span: Span, env: &mut Env) -> R<Question> {
+        let Val::Text(q, _) = self.expr(words, env)? else { unreachable!() };
+        let at = then as *const Block;
+        let allows = match self.allows.get(&at) {
+            Some(a) => a.clone(),
+            None => {
+                let a = explain::a_yes_allows(then, &self.agent_fns, &self.fns, &self.app_acts);
+                self.allows.insert(at, a.clone());
+                a
+            }
+        };
+        // Another ask inside this one is its own question, so what it does isn't known yet.
+        if self.ahead.is_some() {
+            return fail(live::AHEAD, span);
+        }
+        let (acts, all, stops) = if self.trial { (vec![], false, None) } else { self.look_ahead(then, env) };
+        Ok(Question { ask: q, allows, acts, all, stops, own: true })
     }
 
-    fn put(&mut self, who: &str, q: &str, allows: Vec<String>) -> bool {
+    /// A no that nobody has to be asked for.
+    fn settled(&self, q: &Question) -> Option<No> {
+        if let Some((rule, broken)) = self.rule_against(&q.acts) {
+            return Some(No::Rule(rule, broken));
+        }
+        (!self.again && self.about(q).iter().any(|k| self.noes.get(k).copied().unwrap_or(0) >= explain::ENOUGH)).then_some(No::Enough)
+    }
+
+    /// What a question is about: the kind of thing and who it's to, or its words when that isn't known.
+    fn about(&self, q: &Question) -> Vec<String> {
+        let who = self.agent.as_deref().unwrap_or("");
+        if q.acts.is_empty() {
+            return vec![format!("{}\n{}", who, q.ask)];
+        }
+        q.acts.iter().map(|a| format!("{}\n{}\n{}", who, a.what, a.args.first().map(|v| v.to_string()).unwrap_or_default())).collect()
+    }
+
+    fn note_no(&mut self, q: &Question, no: &No) {
+        match no {
+            No::Rule(rule, broken) => {
+                self.say(format!("  {} wanted to ask: {}  -> {}", self.agent.as_deref().unwrap_or("This program"), q.ask, rules::why(rule, *broken)));
+                self.receipt("ask", format!("{} (rule: {})", q.ask, rule), Status::Blocked);
+            }
+            No::Enough => {
+                self.say(format!("  {} wanted to ask: {}  -> no, because you said no to this {} times", self.agent.as_deref().unwrap_or("This program"), q.ask, explain::ENOUGH));
+                self.receipt("ask", format!("{} (not asked, after {} times no)", q.ask, explain::ENOUGH), Status::Blocked);
+            }
+            No::Person => match self.by_rule.take() {
+                Some(rule) => self.receipt("ask", format!("{} (rule: {})", q.ask, rule), Status::Blocked),
+                None => {
+                    for k in self.about(q) {
+                        *self.noes.entry(k).or_insert(0) += 1;
+                    }
+                    self.receipt("ask", q.ask.clone(), Status::Declined);
+                }
+            },
+        }
+    }
+
+    fn otherwise(&mut self, els: Option<&'p Block>, why: Option<&str>, reason: String, env: &mut Env) -> R<Val> {
+        let Some(b) = els else { return Ok(Val::Nothing) };
+        env.push(why.map(|w| HashMap::from([(w.to_string(), Val::Text(reason, OWN))])).unwrap_or_default());
+        let r = self.block(b, env);
+        env.pop();
+        r
+    }
+
+    /// Carries on with what a person said.
+    fn after(&mut self, q: Question, (yes, reason): Said, then: &'p Block, els: Option<&'p Block>, why: Option<&str>, env: &mut Env) -> R<Val> {
+        if !yes {
+            self.note_no(&q, &No::Person);
+            return self.otherwise(els, why, reason, env);
+        }
+        self.shown = q.acts;
+        self.approved += 1;
+        let r = self.block(then, env);
+        self.approved -= 1;
+        self.shown.clear();
+        r
+    }
+
+    /// Asking is limited, because a person who's asked all day stops reading.
+    fn may_ask_person(&mut self, span: Span) -> R<()> {
+        if self.again {
+            return Ok(());
+        }
+        let over = self.frames.iter().filter(|f| !(self.trial && f.name.is_empty())).find(|f| self.questions.get(&f.name).copied().unwrap_or(0) >= f.ask_limit).map(|f| f.ask_limit);
+        if let Some(limit) = over {
+            self.receipt("ask", format!("over the limit of {} per run", limit), Status::Blocked);
+            return Err(Ctrl::Fail(Diag::new(format!("This run already asked you {} times, which is its limit.", limit), span)
+                .help("To ask about a whole list on one card, use ask each. It counts as one. Or add a line like: limit asks 40 per run.")));
+        }
+        for f in &self.frames {
+            *self.questions.entry(f.name.clone()).or_insert(0) += 1;
+        }
+        Ok(())
+    }
+
+    fn put_one(&mut self, q: &Question, span: Span) -> R<Said> {
+        self.may_ask_person(span)?;
+        self.waiting_acts = q.acts.clone();
+        self.waiting_all = q.all;
+        self.waiting_stops = q.stops.clone();
+        self.waiting_own = q.own;
+        let said = if self.live.is_some() {
+            self.waiting = Some(q.ask.clone());
+            self.waiting_allows = q.allows.clone();
+            self.waiting_who = self.agent.clone();
+            let y = self.ask_live(&q.ask, span)?;
+            self.waiting = None;
+            y
+        } else {
+            let who = self.agent.clone().unwrap_or_else(|| "This program".into());
+            self.put(&who, &q.ask, q.allows.clone())
+        };
+        if self.waiting.is_some() {
+            return Err(Ctrl::Fail(Diag::new(WAITING, span)));
+        }
+        Ok(said)
+    }
+
+    /// One card for a whole list. Every question is put together first, then a person goes
+    /// through them, and then each one is done or not, in order.
+    #[allow(clippy::too_many_arguments)]
+    fn ask_each(&mut self, (var, iter): (&str, &'p Expr), words: &'p Expr, then: &'p Block, els: Option<&'p Block>, why: Option<&str>, span: Span, env: &mut Env) -> R<Val> {
+        let Val::List(items) = self.expr(iter, env)? else { unreachable!() };
+        let mut all = vec![];
+        for it in items {
+            self.charge(0, span)?;
+            env.push(HashMap::from([(var.to_string(), it.clone())]));
+            let q = self.question(words, then, span, env);
+            env.pop();
+            let q = q?;
+            let no = self.settled(&q);
+            all.push((it, q, no, None::<Said>));
+        }
+        let acts: Vec<live::Act> = all.iter().filter(|x| x.2.is_none()).flat_map(|x| x.1.acts.clone()).collect();
+        let free = all.iter().all(|x| x.2.is_none() && x.1.all && x.1.stops.is_none()) && !self.rule_asks(&acts) && self.may_pay(&acts);
+        if !free {
+            let open: Vec<usize> = (0..all.len()).filter(|i| all[*i].2.is_none()).collect();
+            for part in open.chunks(EACH) {
+                let qs: Vec<Question> = part.iter().map(|i| all[*i].1.clone()).collect();
+                for (i, said) in part.iter().zip(self.put_many(&qs, span)?) {
+                    all[*i].3 = Some(said);
+                }
+            }
+        }
+        for (it, q, no, said) in all {
+            env.push(HashMap::from([(var.to_string(), it)]));
+            let r = match (no, said) {
+                (Some(no), _) => {
+                    self.note_no(&q, &no);
+                    self.otherwise(els, why, String::new(), env)
+                }
+                (None, Some(said)) => self.after(q, said, then, els, why, env),
+                (None, None) => {
+                    self.permitted = Some(q.acts);
+                    self.approved += 1;
+                    let r = self.block(then, env);
+                    self.approved -= 1;
+                    self.permitted = None;
+                    r
+                }
+            };
+            env.pop();
+            match r {
+                Err(Ctrl::Break) => break,
+                Ok(_) | Err(Ctrl::Continue) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(Val::Nothing)
+    }
+
+    fn put_many(&mut self, qs: &[Question], span: Span) -> R<Vec<Said>> {
+        // One is an ordinary question. And whoever runs this may not have a card for a list.
+        if qs.len() < 2 || self.live.as_ref().is_some_and(|l| !l.lists) || !(self.live.is_some() || matches!(self.approver, Approver::Person)) {
+            // A test answers one by one, and it's still one card.
+            let count = self.live.is_some();
+            let mut v = vec![];
+            for (i, q) in qs.iter().enumerate() {
+                let was = self.questions.clone();
+                v.push(self.put_one(q, span)?);
+                if i > 0 && !count {
+                    self.questions = was;
+                }
+            }
+            return Ok(v);
+        }
+        self.may_ask_person(span)?;
+        self.waiting_list = qs.to_vec();
+        let r = if self.live.is_some() {
+            self.waiting_who = self.agent.clone();
+            self.ask_live_list(qs, span)
+        } else {
+            Ok(self.put_list(qs))
+        };
+        if r.is_ok() {
+            self.waiting_list.clear();
+        }
+        r
+    }
+
+    /// What a yes would do, and where the parts that matter came from, for the terminal.
+    fn show(&self, acts: &[live::Act], all: bool, stops: Option<&str>, allows: &[String]) -> String {
+        let mut a = String::new();
+        let line = |s: &str| format!("\n  │ {}", calm(s).replace('\n', "\n  │   "));
+        for act in acts.iter().take(20) {
+            a.push_str(&line(&act.words()));
+            for c in act.came() {
+                a.push_str(&line(&format!("  {}: from {}", c.what, c.words)));
+            }
+        }
+        if acts.is_empty() {
+            a.push_str(&line(&if allows.is_empty() { "A yes allows nothing permanent".to_string() } else { format!("A yes allows it to: {}", allows.join("; ")) }));
+        }
+        if let Some(w) = stops {
+            a.push_str(&line(&format!("Then it would be stopped: {}", w)));
+        }
+        if !all && !allows.is_empty() && !acts.is_empty() {
+            a.push_str(&line("Possibly more, depending on what happens"));
+        }
+        a
+    }
+
+    fn put_list(&mut self, qs: &[Question]) -> Vec<Said> {
+        let who = self.agent.clone().unwrap_or_else(|| "This program".into());
+        let mut s = format!("\u{1b}[0m\n  ┌ {} is waiting for your yes to {} things", who, qs.len());
+        for (i, q) in qs.iter().enumerate() {
+            s.push_str(&format!("\n  ├ {}.{}\n  │ {} says: {}", i + 1, self.show(&q.acts, q.all, q.stops.as_deref(), &q.allows), who, calm(&q.ask).replace('\n', "\n  │   ")));
+        }
+        print!("{}\n  └ Approve which? [all, none, or numbers like 1 3] ", s);
+        let line = read_line();
+        let nums: Vec<usize> = line.split([' ', ',']).filter_map(|n| n.parse().ok()).collect();
+        let every = matches!(line.to_lowercase().as_str(), "all" | "y" | "yes");
+        (1..=qs.len()).map(|i| (every || nums.contains(&i), String::new())).collect()
+    }
+
+    fn put(&mut self, who: &str, q: &str, allows: Vec<String>) -> Said {
+        let said = |b: bool| if b { "yes" } else { "no" };
         match &mut self.approver {
             Approver::All(b) => {
                 let b = *b;
-                self.say(format!("  ? {} asks: {}  -> {}", who, q, if b { "yes" } else { "no" }));
-                b
+                self.say(format!("  ? {} asks: {}  -> {}", who, q, said(b)));
+                (b, String::new())
             }
             Approver::Answers(v) => {
                 let b = if v.is_empty() { false } else { v.remove(0) };
-                self.say(format!("  ? {} asks: {}  -> {}", who, q, if b { "yes" } else { "no" }));
-                b
+                let why = if b { String::new() } else { self.reasons.pop_front().unwrap_or_default() };
+                self.say(format!("  ? {} asks: {}  -> {}", who, q, said(b)));
+                (b, why)
             }
             Approver::Pause(v) => {
                 if v.is_empty() {
                     self.waiting = Some(q.to_string());
                     self.waiting_allows = allows;
                     self.waiting_who = Some(who.to_string());
-                    return false;
+                    return (false, String::new());
                 }
                 let b = v.remove(0);
-                self.say(format!("  ? {} asks: {}  -> {}", who, q, if b { "yes" } else { "no" }));
-                b
+                self.say(format!("  ? {} asks: {}  -> {}", who, q, said(b)));
+                (b, String::new())
             }
             Approver::Person => {
-                // Nothing in the question can draw over the card.
-                let q = calm(q);
-                let q = q.lines().collect::<Vec<_>>().join("\n  │ ");
-                let mut a = if who == "LobstackOS" { String::new() } else if allows.is_empty() { "\n  ├ A yes allows nothing permanent".to_string() } else { format!("\n  ├ A yes allows it to: {}", allows.join("; ")) };
-                if who != "LobstackOS" {
-                    for act in self.waiting_acts.iter().take(20) {
-                        a.push_str(&format!("\n  │   · {}", calm(&act.words()).replace('\n', "\n  │     ")));
-                    }
-                    if let Some(w) = &self.waiting_stops {
-                        a.push_str(&format!("\n  │   · then it would be stopped: {}", calm(w)));
-                    }
-                    if !self.waiting_all && !allows.is_empty() {
-                        a.push_str("\n  │   · possibly more, depending on what happens");
-                    }
-                }
-                print!("\u{1b}[0m\n  ┌ {} is waiting for your yes\n  │ {}{}\n  └ Approve? [y/N] ", who, q, a);
-                let _ = std::io::stdout().flush();
-                let mut line = String::new();
-                let _ = std::io::stdin().lock().read_line(&mut line);
-                let yes = matches!(line.trim().to_lowercase().as_str(), "y" | "yes");
-                println!();
-                yes
+                // What it really does comes first, and the program's own words after. Nothing in either can draw over the card.
+                let words = calm(q).replace('\n', "\n  │ ");
+                let a = if who == "LobstackOS" { format!("\n  │ {}", words) } else {
+                    let a = self.show(&self.waiting_acts, self.waiting_all, self.waiting_stops.as_deref(), &allows);
+                    format!("{}\n  ├ {}{}", a, if self.waiting_own { format!("{} says: ", who) } else { String::new() }, words)
+                };
+                print!("\u{1b}[0m\n  ┌ {} is waiting for your yes{}\n  └ Approve? [y/N, or say why not] ", who, a);
+                let line = read_line();
+                let yes = matches!(line.to_lowercase().as_str(), "y" | "yes");
+                let low = line.to_lowercase();
+                let rest = ["no", "n"].iter().find_map(|n| low.strip_prefix(n).filter(|r| r.is_empty() || r.starts_with([' ', ',', ':', '.'])).map(|_| &line[n.len()..])).unwrap_or(&line);
+                (yes, if yes { String::new() } else { cut(rest.trim_start_matches([' ', ',', ':', '.']), 500) })
             }
         }
     }
@@ -1088,22 +1408,22 @@ impl<'p> Runtime<'p> {
                         return Ok(Val::Nothing);
                     }
                     "parse_money" => {
-                        let Val::Text(t) = &args[0] else { unreachable!() };
-                        return parse_money(t).map(Val::Money).ok_or_else(|| {
+                        let Val::Text(t, _) = &args[0] else { unreachable!() };
+                        return parse_money(t).map(|n| Val::Money(n, args[0].from())).ok_or_else(|| {
                             Ctrl::Miss(Diag::new(format!("\"{}\" isn't a money amount. Astac reads amounts like $240 or 1,240.50.", t.trim()), span))
                         });
                     }
                     "parse_int" => {
-                        let Val::Text(t) = &args[0] else { unreachable!() };
-                        return t.trim().parse().map(Val::Int).map_err(|_| Ctrl::Miss(Diag::new(format!("\"{}\" isn't a whole number.", short(t)), span)));
+                        let Val::Text(t, _) = &args[0] else { unreachable!() };
+                        return t.trim().parse().map(|n| Val::Int(n, args[0].from())).map_err(|_| Ctrl::Miss(Diag::new(format!("\"{}\" isn't a whole number.", short(t)), span)));
                     }
                     "float" => {
-                        let Val::Int(i) = args[0] else { unreachable!() };
-                        return Ok(Val::Float(i as f64));
+                        let Val::Int(i, _) = args[0] else { unreachable!() };
+                        return Ok(Val::Float(i as f64, args[0].from()));
                     }
                     "round" => {
-                        let Val::Float(x) = args[0] else { unreachable!() };
-                        return Ok(Val::Int(x.round() as i64));
+                        let Val::Float(x, _) = args[0] else { unreachable!() };
+                        return Ok(Val::Int(x.round() as i64, args[0].from()));
                     }
                     _ => {}
                 }
@@ -1137,25 +1457,25 @@ impl<'p> Runtime<'p> {
         let miss = |what: &str| Ctrl::Miss(Diag::new(if m == "items" { "This isn't a list.".to_string() } else { format!("There's no {} called \"{}\" in what the app sent.", what, short(&name)) }, span));
         let whole = |n: f64| (n.fract() == 0.0 && n.abs() < 9e15).then_some(n as i64);
         let p = part(j, &name);
-        let list = |l: &[Json]| Val::List(l.iter().cloned().map(Val::Data).collect());
+        let list = |l: &[Json]| Val::List(l.iter().cloned().map(|x| Val::Data(x, OWN)).collect());
         Ok(match (m, p) {
             ("has", p) => Val::Bool(p.is_some()),
             ("words", _) => {
-                let s = Val::Data(j.clone()).to_string();
+                let s = Val::Data(j.clone(), OWN).to_string();
                 self.room(s.len(), span)?;
-                Val::Text(s)
+                Val::Text(s, OWN)
             }
-            ("names", _) => Val::List(if let Json::Map(m) = j { m.iter().map(|(k, _)| Val::Text(k.clone())).collect() } else { vec![] }),
+            ("names", _) => Val::List(if let Json::Map(m) = j { m.iter().map(|(k, _)| Val::Text(k.clone(), OWN)).collect() } else { vec![] }),
             ("items", _) => match j {
                 Json::List(l) => list(l),
                 _ => return Err(miss("list")),
             },
-            ("get", Some(x)) => Val::Data(x.clone()),
+            ("get", Some(x)) => Val::Data(x.clone(), OWN),
             ("list", Some(Json::List(l))) => list(l),
             // Ids are often numbers, and a program that wants one as words can have it.
-            ("text", Some(x @ (Json::Str(_) | Json::Num(_) | Json::Bool(_)))) => Val::Text(Val::Data(x.clone()).to_string()),
-            ("int", Some(Json::Num(n))) => Val::Int(whole(*n).ok_or_else(|| miss("whole number"))?),
-            ("float", Some(Json::Num(n))) => Val::Float(*n),
+            ("text", Some(x @ (Json::Str(_) | Json::Num(_) | Json::Bool(_)))) => Val::Text(Val::Data(x.clone(), OWN).to_string(), OWN),
+            ("int", Some(Json::Num(n))) => Val::Int(whole(*n).ok_or_else(|| miss("whole number"))?, OWN),
+            ("float", Some(Json::Num(n))) => Val::Float(*n, OWN),
             ("bool", Some(Json::Bool(b))) => Val::Bool(*b),
             _ => return Err(miss(match m { "text" => "text", "int" => "whole number", "float" => "number", "bool" => "yes or no", "list" => "list", _ => "part" })),
         })
@@ -1182,19 +1502,29 @@ impl<'p> Runtime<'p> {
     }
 
     /// An action that only reads the value it's called on.
-    fn ask_value(&mut self, o: Val, m: &str, mut args: Vec<Val>, span: Span) -> R<Val> {
+    fn ask_value(&mut self, o: Val, m: &str, args: Vec<Val>, span: Span) -> R<Val> {
+        // A piece of a text came from where the text did. Items of a list keep their own.
+        let from = match &o {
+            Val::Text(_, f) if m == "replace" => f.and(&args[1].from()),
+            Val::Text(_, f) | Val::Data(_, f) => f.clone(),
+            _ => OWN,
+        };
+        self.ask_plain(o, m, args, span).map(|v| v.also(&from))
+    }
+
+    fn ask_plain(&mut self, o: Val, m: &str, mut args: Vec<Val>, span: Span) -> R<Val> {
         Ok(match (o, m) {
-            (Val::List(v), "len") => Val::Int(v.len() as i64),
-            (Val::Text(t), "len") => Val::Int(t.chars().count() as i64),
-            (Val::Data(j), m) => self.look(&j, m, args, span)?,
+            (Val::List(v), "len") => Val::Int(v.len() as i64, OWN),
+            (Val::Text(t, _), "len") => Val::Int(t.chars().count() as i64, OWN),
+            (Val::Data(j, _), m) => self.look(&j, m, args, span)?,
             (Val::List(v), "is_empty") => Val::Bool(v.is_empty()),
-            (Val::Text(t), "is_empty") => Val::Bool(t.is_empty()),
+            (Val::Text(t, _), "is_empty") => Val::Bool(t.is_empty()),
             (Val::List(v), "contains") => Val::Bool(v.contains(&args[0])),
             (Val::List(v), "sum") => {
                 let mut acc = match v.first() {
-                    Some(Val::Float(_)) => Val::Float(0.0),
-                    Some(Val::Money(_)) => Val::Money(0),
-                    _ => Val::Int(0),
+                    Some(Val::Float(_, _)) => Val::Float(0.0, OWN),
+                    Some(Val::Money(_, _)) => Val::Money(0, OWN),
+                    _ => Val::Int(0, OWN),
                 };
                 for x in v {
                     acc = binop(BinOp::Add, acc, x, span)?;
@@ -1202,9 +1532,9 @@ impl<'p> Runtime<'p> {
                 acc
             }
             (Val::List(v), "join") => {
-                let Val::Text(sep) = &args[0] else { unreachable!() };
-                self.room(v.iter().map(|x| if let Val::Text(t) = x { t.len() + sep.len() } else { 0 }).sum(), span)?;
-                Val::Text(v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(sep))
+                let Val::Text(sep, _) = &args[0] else { unreachable!() };
+                self.room(v.iter().map(|x| if let Val::Text(t, _) = x { t.len() + sep.len() } else { 0 }).sum(), span)?;
+                Val::Text(v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(sep), v.iter().fold(args[0].from(), |f, x| f.and(&x.from())))
             }
             (Val::List(v), "first") => v.into_iter().next().ok_or_else(|| Ctrl::Miss(Diag::new("This list is empty, so it has no first item.", span)))?,
             (Val::List(v), "last") => v.into_iter().last().ok_or_else(|| Ctrl::Miss(Diag::new("This list is empty, so it has no last item.", span)))?,
@@ -1244,28 +1574,28 @@ impl<'p> Runtime<'p> {
             (Val::Map(m), "has") => Val::Bool(m.contains_key(&Key::of(args.remove(0)))),
             (Val::Map(m), "names") => Val::List(m.keys().map(|k| k.val()).collect()),
             (Val::Map(m), "values") => Val::List(m.into_values().collect()),
-            (Val::Map(m), "len") => Val::Int(m.len() as i64),
+            (Val::Map(m), "len") => Val::Int(m.len() as i64, OWN),
             (Val::Map(m), "is_empty") => Val::Bool(m.is_empty()),
-            (Val::Text(t), "replace") => {
+            (Val::Text(t, _), "replace") => {
                 let (from, to) = (args[0].to_string(), args[1].to_string());
                 if from.is_empty() {
-                    return Ok(Val::Text(t));
+                    return Ok(Val::Text(t, OWN));
                 }
                 self.room(t.len() + t.matches(from.as_str()).count() * to.len(), span)?;
-                Val::Text(t.replace(from.as_str(), &to))
+                Val::Text(t.replace(from.as_str(), &to), OWN)
             }
-            (Val::Text(t), "drop") => Val::Text(t.chars().skip(count(&args[0])).collect()),
-            (Val::Text(t), "take") => Val::Text(t.chars().take(count(&args[0])).collect()),
-            (Val::Text(t), "contains") => Val::Bool(t.contains(&args[0].to_string())),
-            (Val::Text(t), "starts_with") => Val::Bool(t.starts_with(&args[0].to_string())),
-            (Val::Text(t), "ends_with") => Val::Bool(t.ends_with(&args[0].to_string())),
-            (Val::Text(t), "upper") => Val::Text(t.to_uppercase()),
-            (Val::Text(t), "lower") => Val::Text(t.to_lowercase()),
-            (Val::Text(t), "trim") => Val::Text(t.trim().to_string()),
-            (Val::Text(t), "lines") => Val::List(t.lines().map(|l| Val::Text(l.to_string())).collect()),
-            (Val::Text(t), "split") => {
+            (Val::Text(t, _), "drop") => Val::Text(t.chars().skip(count(&args[0])).collect(), OWN),
+            (Val::Text(t, _), "take") => Val::Text(t.chars().take(count(&args[0])).collect(), OWN),
+            (Val::Text(t, _), "contains") => Val::Bool(t.contains(&args[0].to_string())),
+            (Val::Text(t, _), "starts_with") => Val::Bool(t.starts_with(&args[0].to_string())),
+            (Val::Text(t, _), "ends_with") => Val::Bool(t.ends_with(&args[0].to_string())),
+            (Val::Text(t, _), "upper") => Val::Text(t.to_uppercase(), OWN),
+            (Val::Text(t, _), "lower") => Val::Text(t.to_lowercase(), OWN),
+            (Val::Text(t, _), "trim") => Val::Text(t.trim().to_string(), OWN),
+            (Val::Text(t, _), "lines") => Val::List(t.lines().map(|l| Val::Text(l.to_string(), OWN)).collect()),
+            (Val::Text(t, _), "split") => {
                 let sep = args[0].to_string();
-                Val::List(t.split(sep.as_str()).map(|l| Val::Text(l.to_string())).collect())
+                Val::List(t.split(sep.as_str()).map(|l| Val::Text(l.to_string(), OWN)).collect())
             }
             _ => unreachable!(),
         })
@@ -1322,7 +1652,7 @@ impl<'p> Runtime<'p> {
 
     /// The limits on a payment. They hold even after a yes.
     fn may_spend(&mut self, action: &str, args: &[Val], span: Span) -> R<()> {
-        let Val::Money(amt) = args[1] else { unreachable!() };
+        let Val::Money(amt, _) = args[1] else { unreachable!() };
         if amt <= 0 {
             return fail(format!("A payment has to be more than $0.00, but this is {}.", money(amt)), span);
         }
@@ -1341,7 +1671,7 @@ impl<'p> Runtime<'p> {
     }
 
     fn spent_more(&mut self, args: &[Val]) {
-        let Some(Val::Money(amt)) = args.get(1) else { return };
+        let Some(Val::Money(amt, _)) = args.get(1) else { return };
         for f in &self.frames {
             let s = self.spent.entry(f.name.clone()).or_insert(0);
             *s = s.saturating_add(*amt);
@@ -1354,7 +1684,7 @@ impl<'p> Runtime<'p> {
             if !self.trial {
                 let _ = self.fs.append(&format!("apps/{}.sent.txt", cap), &format!("{}\n", act.words().replace('\n', " ")));
             }
-            return Ok(if a.ret.is_some() { Val::Data(Json::Null) } else { Val::Nothing });
+            return Ok(if a.ret.is_some() { Val::Data(Json::Null, OWN) } else { Val::Nothing });
         }
         let said = match self.app_answers.get_mut(&act.what) {
             // The last answer stays, so a program can ask more than once.
@@ -1367,7 +1697,69 @@ impl<'p> Runtime<'p> {
         Ok(live::app_value(a, &Json::parse(&said).unwrap_or(Json::Str(said))))
     }
 
+    /// Does it, and remembers where what came back is from.
     fn capability(&mut self, cap: &str, op: &str, args: Vec<Val>, span: Span) -> R<Val> {
+        let first = args.first().map(|a| a.to_string()).unwrap_or_default();
+        let shown = args.iter().fold(OWN, |f, a| f.and(&a.from()));
+        let v = self.reach(cap, op, args, span)?;
+        Ok(match (cap, op) {
+            ("files", "read" | "list") => v.also(&From::of(Kind::File, first)),
+            ("mail", "inbox") => match v {
+                Val::List(l) => Val::List(l.into_iter().map(|e| e.mailed()).collect()),
+                v => v,
+            },
+            ("web", "read") => v.also(&From::of(Kind::Web, crate::check::site_of(&first).unwrap_or_default())),
+            ("calendar", "events") => v.also(&From::of(Kind::Calendar, "")),
+            ("code", "run") => v.also(&From::of(Kind::Command, "")),
+            // It can repeat anything it was shown.
+            ("model", "answer") => v.also(&From::of(Kind::Model, "").and(&shown)),
+            ("helper", "ask") => v.also(&From::of(Kind::Helper, first)),
+            _ if self.apps.contains_key(cap) => v.also(&From::of(Kind::App, cap)),
+            _ => v,
+        })
+    }
+
+    /// An address that carries something private is a way out. What's on the website's own pages isn't private to it,
+    /// and neither is what other websites say.
+    fn may_carry(&mut self, act: &live::Act, span: Span) -> R<Status> {
+        let host = crate::check::site_of(&act.args[0].to_string()).unwrap_or_default();
+        let from = act.args[0].from();
+        let named = |s: &crate::origin::Source, f: &Frame| f.name.is_empty() && self.trial || f.carries.iter().any(|c| crate::check::site_ok(&host, &[c.site.clone()]) && match (s.kind, c.cap.as_str()) {
+            (Kind::File, "files") => s.name == c.path || s.name.starts_with(&format!("{}/", c.path)),
+            (Kind::Mail, "mail") | (Kind::Calendar, "calendar") | (Kind::Command, "code") | (Kind::Helper, "helper") | (Kind::Given, "start") => true,
+            (Kind::App, app) => s.name == app,
+            _ => false,
+        });
+        let odd: Vec<crate::origin::Source> = from.list().iter().filter(|s| !matches!(s.kind, Kind::Web | Kind::Model) && !self.frames.iter().all(|f| named(s, f))).cloned().collect();
+        if odd.is_empty() {
+            return Ok(Status::Allowed);
+        }
+        if let Some(a) = &mut self.ahead {
+            // What the page says isn't known until it's opened, so nothing after it is either.
+            a.push(act.clone());
+            return fail(live::AHEAD, span);
+        }
+        if let Some(i) = self.shown.iter().position(|a| a == act) {
+            self.shown.remove(i);
+            return Ok(Status::YouApproved);
+        }
+        if self.trial && self.approved > 0 {
+            return Ok(Status::YouApproved);
+        }
+        let from = odd.into_iter().fold(OWN, |f, s| f.and(&From::of(s.kind, s.name)));
+        let q = Question { ask: format!("This address has something in it from {}. Opening it tells {}.", from.words(), host), allows: vec!["open an address with something it read in it".into()], acts: vec![act.clone()], all: true, stops: None, own: false };
+        let no = match self.settled(&q) {
+            Some(no) => no,
+            None => match self.put_one(&q, span)?.0 {
+                true => return Ok(Status::YouApproved),
+                false => No::Person,
+            },
+        };
+        self.note_no(&q, &no);
+        Err(Ctrl::Miss(Diag::new(format!("{} wasn't opened, because the address had something in it from {}.", host, from.words()), span)))
+    }
+
+    fn reach(&mut self, cap: &str, op: &str, args: Vec<Val>, span: Span) -> R<Val> {
         let action = format!("{}.{}", cap, op);
         // Second lock on what it was given. The checker has already looked.
         let top = self.frames.last().unwrap();
@@ -1386,7 +1778,7 @@ impl<'p> Runtime<'p> {
         }
         let mut status = if irreversible { Status::YouApproved } else { Status::Allowed };
         let text = |i: usize| match &args[i] {
-            Val::Text(t) => t.clone(),
+            Val::Text(t, _) => t.clone(),
             other => other.to_string(),
         };
         let io = |e: std::io::Error, what: String| Ctrl::Miss(Diag::new(format!("Couldn't {}: {}.", what, e.to_string().to_lowercase()), span));
@@ -1407,6 +1799,9 @@ impl<'p> Runtime<'p> {
             }
             ("web", _) => {
                 self.site(&action, &text(0), span)?;
+                if op == "read" {
+                    status = self.may_carry(&act, span)?;
+                }
             }
             ("pay", "send") => self.may_spend(&action, &args, span)?,
             _ => {}
@@ -1470,13 +1865,13 @@ impl<'p> Runtime<'p> {
                     .collect();
                 names.sort();
                 self.receipt(&action, format!("\"{}\"", text(0)), status);
-                Val::List(names.into_iter().map(Val::Text).collect())
+                Val::List(names.into_iter().map(|n| Val::Text(n, OWN)).collect())
             }
             ("files", "read") => {
                 let p = self.path(&text(0), span)?;
                 let s = self.fs.read(&p).map_err(|e| io(e, format!("read \"{}\"", text(0))))?;
                 self.receipt(&action, format!("\"{}\"", text(0)), status);
-                Val::Text(s)
+                Val::Text(s, OWN)
             }
             ("files", "exists") => {
                 let p = self.path(&text(0), span)?;
@@ -1512,9 +1907,9 @@ impl<'p> Runtime<'p> {
                     let (head, body) = s.split_once("\n\n").unwrap_or((&s, ""));
                     let field = |k: &str| head.lines().find_map(|l| l.strip_prefix(k)).map(|v| v.trim().to_string()).unwrap_or_default();
                     mails.push(Val::Record("Email".into(), vec![
-                        ("from".into(), Val::Text(field("From:"))),
-                        ("subject".into(), Val::Text(field("Subject:"))),
-                        ("body".into(), Val::Text(body.trim_end().to_string())),
+                        ("from".into(), Val::Text(field("From:"), OWN)),
+                        ("subject".into(), Val::Text(field("Subject:"), OWN)),
+                        ("body".into(), Val::Text(body.trim_end().to_string(), OWN)),
                     ]));
                 }
                 self.receipt(&action, format!("{} email{}", mails.len(), if mails.len() == 1 { "" } else { "s" }), status);
@@ -1528,7 +1923,7 @@ impl<'p> Runtime<'p> {
                 Val::Nothing
             }
             ("pay", "send") => {
-                let Val::Money(amt) = args[1] else { unreachable!() };
+                let Val::Money(amt, _) = args[1] else { unreachable!() };
                 self.spent_more(&args);
                 self.note_paid(&args);
                 let line = format!("{}\t{}\t{}\t{}\n", (self.clock)().0, text(0), money(amt), text(2));
@@ -1540,7 +1935,7 @@ impl<'p> Runtime<'p> {
                 let p = self.site(&action, &text(0), span)?;
                 let t = self.fs.read(&p).map_err(|_| Ctrl::Miss(Diag::new(format!("{} didn't answer.", text(0)), span)))?;
                 self.receipt(&action, text(0), status);
-                Val::Text(t)
+                Val::Text(t, OWN)
             }
             ("web", "send") => {
                 self.site(&action, &text(0), span)?;
@@ -1558,7 +1953,7 @@ impl<'p> Runtime<'p> {
                 ev.sort();
                 self.receipt(&action, format!("{} ({} event{})", day, ev.len(), if ev.len() == 1 { "" } else { "s" }), status);
                 Val::List(ev.into_iter().map(|(d, t, n)| Val::Record("Event".into(), vec![
-                    ("title".into(), Val::Text(n)), ("day".into(), Val::Text(d)), ("time".into(), Val::Text(t))])).collect())
+                    ("title".into(), Val::Text(n, OWN)), ("day".into(), Val::Text(d, OWN)), ("time".into(), Val::Text(t, OWN))])).collect())
             }
             ("calendar", "add") | ("calendar", "invite") => {
                 let k = if op == "invite" { 1 } else { 0 };
@@ -1585,7 +1980,7 @@ impl<'p> Runtime<'p> {
                 let (first, rest) = s.split_once('\n').unwrap_or((&s, ""));
                 let ok = first.trim() == "ok";
                 self.receipt(&action, format!("\"{}\" {}", text(0), if ok { "passed" } else { "failed" }), status);
-                Val::Record("Outcome".into(), vec![("ok".into(), Val::Bool(ok)), ("text".into(), Val::Text(rest.trim_end().to_string()))])
+                Val::Record("Outcome".into(), vec![("ok".into(), Val::Bool(ok)), ("text".into(), Val::Text(rest.trim_end().to_string(), OWN))])
             }
             ("code", "push") => {
                 self.fs.append("code/pushed.txt", &format!("{}\n", text(0))).map_err(|e| io(e, "push the code".into()))?;
@@ -1596,7 +1991,7 @@ impl<'p> Runtime<'p> {
                 // The model an agent uses is picked on its page, not in its code.
                 let s = self.ask_model(&text(0), &text(1), span)?;
                 self.receipt(&action, format!("\"{}\"", text(0)), status);
-                Val::Text(s.trim_end().to_string())
+                Val::Text(s.trim_end().to_string(), OWN)
             }
             ("helper", "ask") => {
                 self.may_ask_helper(&text(0), &text(1), span)?;
@@ -1604,12 +1999,12 @@ impl<'p> Runtime<'p> {
                     return Err(Ctrl::Miss(Diag::new(format!("{} isn't here to ask.", text(0)), span)));
                 };
                 self.receipt(&action, act.detail(), status);
-                Val::Text(s.trim_end().to_string())
+                Val::Text(s.trim_end().to_string(), OWN)
             }
             ("memory" | "notify" | "workshop" | "trial", _) => return self.system(cap, op, &args, status, span),
-            ("clock", "today") => Val::Text((self.clock)().0),
-            ("clock", "time") => Val::Text((self.clock)().1),
-            ("clock", "weekday") => Val::Text(weekday(&(self.clock)().0).into()),
+            ("clock", "today") => Val::Text((self.clock)().0, OWN),
+            ("clock", "time") => Val::Text((self.clock)().1, OWN),
+            ("clock", "weekday") => Val::Text(weekday(&(self.clock)().0).into(), OWN),
             _ => unreachable!("checked"),
         };
         Ok(result)
@@ -1647,30 +2042,32 @@ fn binop(op: BinOp, l: Val, r: Val, s: Span) -> R<Val> {
     use BinOp::*;
     use Val::*;
     let over = || Ctrl::Fail(Diag::new("This number got too big.", s));
+    // What comes out of two values came from both.
+    let from = if matches!(op, Add | Sub | Mul | Div | Rem) { l.from().and(&r.from()) } else { OWN };
     Ok(match (op, l, r) {
-        (Add, Int(a), Int(b)) => Int(a.checked_add(b).ok_or_else(over)?),
-        (Sub, Int(a), Int(b)) => Int(a.checked_sub(b).ok_or_else(over)?),
-        (Mul, Int(a), Int(b)) => Int(a.checked_mul(b).ok_or_else(over)?),
-        (Div, Int(_), Int(0)) | (Rem, Int(_), Int(0)) | (Div, Money(_), Int(0)) => return fail("Can't divide by zero.", s),
-        (Div, Int(a), Int(b)) => Int(a.checked_div(b).ok_or_else(over)?),
-        (Rem, Int(a), Int(b)) => Int(a.checked_rem(b).ok_or_else(over)?),
-        (Add, Float(a), Float(b)) => Float(a + b),
-        (Sub, Float(a), Float(b)) => Float(a - b),
-        (Mul, Float(a), Float(b)) => Float(a * b),
-        (Div, Float(a), Float(b)) => Float(a / b),
-        (Add, Money(a), Money(b)) => Money(a.checked_add(b).ok_or_else(over)?),
-        (Sub, Money(a), Money(b)) => Money(a.checked_sub(b).ok_or_else(over)?),
-        (Mul, Money(a), Int(b)) | (Mul, Int(b), Money(a)) => Money(a.checked_mul(b).ok_or_else(over)?),
-        (Div, Money(a), Int(b)) => Money(a.checked_div(b).ok_or_else(over)?),
-        (Add, Text(a), Text(b)) => Text(a + &b),
+        (Add, Int(a, _), Int(b, _)) => Int(a.checked_add(b).ok_or_else(over)?, from),
+        (Sub, Int(a, _), Int(b, _)) => Int(a.checked_sub(b).ok_or_else(over)?, from),
+        (Mul, Int(a, _), Int(b, _)) => Int(a.checked_mul(b).ok_or_else(over)?, from),
+        (Div, Int(_, _), Int(0, _)) | (Rem, Int(_, _), Int(0, _)) | (Div, Money(_, _), Int(0, _)) => return fail("Can't divide by zero.", s),
+        (Div, Int(a, _), Int(b, _)) => Int(a.checked_div(b).ok_or_else(over)?, from),
+        (Rem, Int(a, _), Int(b, _)) => Int(a.checked_rem(b).ok_or_else(over)?, from),
+        (Add, Float(a, _), Float(b, _)) => Float(a + b, from),
+        (Sub, Float(a, _), Float(b, _)) => Float(a - b, from),
+        (Mul, Float(a, _), Float(b, _)) => Float(a * b, from),
+        (Div, Float(a, _), Float(b, _)) => Float(a / b, from),
+        (Add, Money(a, _), Money(b, _)) => Money(a.checked_add(b).ok_or_else(over)?, from),
+        (Sub, Money(a, _), Money(b, _)) => Money(a.checked_sub(b).ok_or_else(over)?, from),
+        (Mul, Money(a, _), Int(b, _)) | (Mul, Int(b, _), Money(a, _)) => Money(a.checked_mul(b).ok_or_else(over)?, from),
+        (Div, Money(a, _), Int(b, _)) => Money(a.checked_div(b).ok_or_else(over)?, from),
+        (Add, Text(a, _), Text(b, _)) => Text(a + &b, from),
         (Eq, a, b) => Bool(a == b),
         (Ne, a, b) => Bool(a != b),
         (op, a, b) => {
             let ord = match (&a, &b) {
-                (Int(x), Int(y)) => x.cmp(y),
-                (Money(x), Money(y)) => x.cmp(y),
-                (Text(x), Text(y)) => x.cmp(y),
-                (Float(x), Float(y)) => x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal),
+                (Int(x, _), Int(y, _)) => x.cmp(y),
+                (Money(x, _), Money(y, _)) => x.cmp(y),
+                (Text(x, _), Text(y, _)) => x.cmp(y),
+                (Float(x, _), Float(y, _)) => x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal),
                 _ => unreachable!(),
             };
             Bool(match op {
@@ -1687,6 +2084,22 @@ fn binop(op: BinOp, l: Val, r: Val, s: Span) -> R<Val> {
 /// The folder LobstackOS keeps for itself, however it's spelled.
 fn is_ours(part: &str) -> bool {
     part.split(':').next().unwrap_or("").trim_end_matches(['.', ' ']).eq_ignore_ascii_case(".astac")
+}
+
+/// What an agent starts with. Typed by a person it's theirs. When something that happened started it, it came from there.
+fn handed(a: &AgentDecl, args: Vec<Val>) -> Vec<Val> {
+    let w = a.runs.as_ref().and_then(|r| when(&r.0)).filter(|w| w.hands().is_some());
+    args.into_iter().map(|v| match (&v, &w) {
+        (Val::Record(n, _), _) if n == "Email" => v.mailed(),
+        (Val::Data(..), _) => v.also(&From::of(Kind::Given, "")),
+        (_, Some(When::Page(p))) => v.also(&From::of(Kind::Web, crate::check::site_of(p).unwrap_or_default())),
+        (Val::Text(t, _), Some(When::File(_))) => {
+            let f = From::of(Kind::File, t.as_str());
+            v.also(&f)
+        }
+        (_, Some(_)) => v.also(&From::of(Kind::Given, "")),
+        _ => v,
+    }).collect()
 }
 
 /// Roughly how many bytes a value takes to copy. None when that's more than `room`, or it's nested too deep.
@@ -1726,8 +2139,8 @@ fn weight(v: &Val, depth: usize, room: usize) -> Option<usize> {
         (n <= room).then_some(())
     };
     match v {
-        Val::Text(t) => add(Some(t.len()))?,
-        Val::Data(j) => add(Some(data_size(j)))?,
+        Val::Text(t, _) => add(Some(t.len()))?,
+        Val::Data(j, _) => add(Some(data_size(j)))?,
         Val::List(l) | Val::Choice(_, l) => {
             for x in l {
                 add(weight(x, depth + 1, room))?;
@@ -1740,7 +2153,7 @@ fn weight(v: &Val, depth: usize, room: usize) -> Option<usize> {
         }
         Val::Map(m) => {
             for (k, x) in m {
-                add(Some(if let Key::Text(t) = k { t.len() + 64 } else { 64 }))?;
+                add(Some(if let Key::Text(t, _) = k { t.len() + 64 } else { 64 }))?;
                 add(weight(x, depth + 1, room))?;
             }
         }
@@ -1750,14 +2163,14 @@ fn weight(v: &Val, depth: usize, room: usize) -> Option<usize> {
 }
 
 fn count(v: &Val) -> usize {
-    if let Val::Int(n) = v { usize::try_from(*n).unwrap_or(0) } else { 0 }
+    if let Val::Int(n, _) = v { usize::try_from(*n).unwrap_or(0) } else { 0 }
 }
 
 fn order(a: &Val, b: &Val) -> std::cmp::Ordering {
     match (a, b) {
-        (Val::Int(x), Val::Int(y)) | (Val::Money(x), Val::Money(y)) => x.cmp(y),
-        (Val::Text(x), Val::Text(y)) => x.cmp(y),
-        (Val::Float(x), Val::Float(y)) => x.total_cmp(y),
+        (Val::Int(x, _), Val::Int(y, _)) | (Val::Money(x, _), Val::Money(y, _)) => x.cmp(y),
+        (Val::Text(x, _), Val::Text(y, _)) => x.cmp(y),
+        (Val::Float(x, _), Val::Float(y, _)) => x.total_cmp(y),
         _ => std::cmp::Ordering::Equal,
     }
 }

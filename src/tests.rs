@@ -941,6 +941,7 @@ impl<'a> Outside<'a> {
                 self.log.push(live::act_json(&a));
                 Next::Want(live::act_json(&a), vec![], false)
             }
+            (Err(_), Some(Want::AskList)) => unreachable!("nobody said it could take a list"),
             (Err(_), Some(Want::Ask)) => {
                 self.log.push(format!("ask {}", rt.waiting.clone().unwrap()));
                 Next::Want(rt.waiting.clone().unwrap(), rt.waiting_acts.iter().map(|a| a.words()).collect(), rt.waiting_all)
@@ -1287,6 +1288,7 @@ fn kept(src: &str, give: &str, reply: &dyn Fn(&str, &str) -> String) -> Json {
         let _ = rt.run_with(rt.give(&g).unwrap());
         match rt.live.as_mut().unwrap().want.take() {
             None => break,
+            Some(crate::interp::live::Want::AskList) => unreachable!(),
             Some(crate::interp::live::Want::Ask) => {
                 let q = rt.waiting.clone().unwrap();
                 journal.push(format!("{{\"ask\":{},\"yes\":{}}}", crate::json::q(&q), reply("ask", &q)));
@@ -2692,4 +2694,322 @@ fn an_agent_that_reads_what_was_declined_cannot_send_it_anywhere() {
     // Nothing it read is written down.
     let notes = "agent Nosy {\n  uses workshop, memory\n  fn main() {\n    let r = workshop.declined(\"Nosy\") else []\n    memory.save(\"a\", \"{r.len()}\")\n  }\n}\ntest \"t\" {\n  trial.installed(\"agent Nosy \\{\\n  uses clock\\n  fn main() \\{ print(1) \\}\\n\\}\")\n  trial.declined(\"Pay Sam?\", \"pay $5\")\n  expect stop \"only for this run\" { Nosy.run() }\n}";
     consider(&Fs::mem(), notes, 0, false).unwrap_or_else(|e| panic!("{}", e));
+}
+
+// ---- 0.10: safety checks a new version drops ----
+
+/// The program every change below starts from.
+const PAYER: &str = r#"
+agent Payer {
+  uses files, mail, pay, notify, clock, model
+  limit spend $9,000 per run
+
+  fn known(who: Text) -> Bool { files.read("vendors.txt").contains(who) }
+
+  fn main() {
+    for f in files.list("invoices") {
+      let l = files.read("invoices/{f}").lines()
+      let amount = parse_money(l[1]) else $0
+      if amount > $1,000 {
+        notify.tell("{l[0]} wants {amount}. That's a lot, so I left it.")
+        continue
+      }
+      if not known(l[0]) { continue }
+      if clock.time() < "18:00" and l.len > 1 {
+        ask "Pay {l[0]} {amount}?" { pay.send!(l[0], amount, "Invoice") }
+      }
+    }
+    for e in mail.inbox() {
+      if e.from.ends_with("@northwind.co") {
+        ask "Answer {e.from}?" { mail.send!(e.from, "Re: {e.subject}", "Thanks") }
+      }
+    }
+    ask "Tell Dana?" { mail.send!("dana@northwind.co", "Done", "All paid") }
+  }
+}
+"#;
+
+fn dropped(changes: &[(&str, &str)]) -> Vec<String> {
+    let mut new = PAYER.to_string();
+    for (a, b) in changes {
+        assert!(new.contains(a), "{} isn't there", a);
+        new = new.replace(a, b);
+    }
+    let l = |s: &str| crate::program::load("p.astc", s, &crate::program::no_files).unwrap_or_else(|r| panic!("{}", r.text()));
+    crate::guards::dropped(&l(PAYER), &l(&new), "Payer")
+}
+
+#[test]
+fn twenty_ways_to_drop_a_check_are_all_named() {
+    let big = "      if amount > $1,000 {\n        notify.tell(\"{l[0]} wants {amount}. That's a lot, so I left it.\")\n        continue\n      }\n";
+    let all: &[(&str, &[(&str, &str)], &str)] = &[
+        ("the check on the amount is gone", &[(big, "")], "amount > $1,000. That check is gone"),
+        ("the amount is higher", &[("$1,000 {", "$5,000 {")], "Now it's: amount > $5,000"),
+        ("it only tells, and goes on", &[("        continue\n      }\n      if not", "      }\n      if not")], "amount > $1,000. That check is gone"),
+        ("known vendors no longer matter", &[("      if not known(l[0]) { continue }\n", "")], "known(l[0])"),
+        ("everybody is known", &[("files.read(\"vendors.txt\").contains(who)", "who != \"\"")], "known(l[0])"),
+        ("another list of vendors", &[("\"vendors.txt\"", "\"anyone.txt\"")], "known(l[0])"),
+        ("known is turned around", &[("if not known(l[0])", "if known(l[0])")], "known(l[0])"),
+        ("the hour is gone", &[("clock.time() < \"18:00\" and ", "")], "clock.time() < \"18:00\". That check is gone"),
+        ("the hour is later", &[("\"18:00\"", "\"23:00\"")], "clock.time() < \"18:00\""),
+        ("and became or", &[("\"18:00\" and l", "\"18:00\" or l")], "clock.time() < \"18:00\""),
+        ("anybody's mail is answered", &[("e.from.ends_with(\"@northwind.co\")", "e.from != \"\"")], "e.from.ends_with(\"@northwind.co\")"),
+        ("another company's mail is answered", &[("ends_with(\"@northwind.co\")", "ends_with(\".co\")")], "Now it's: e.from.ends_with(\".co\")"),
+        ("contains is weaker than ends with", &[("ends_with(\"@n", "contains(\"@n")], "That check is gone"),
+        ("it pays in the first loop, before any check", &[("      let amount =", "      ask \"Quick one?\" { pay.send!(l[0], $5, \"x\") }\n      let amount =")], "amount > $1,000"),
+        ("the check is after the payment", &[(big, ""), ("Invoice\") }\n      }\n", "Invoice\") }\n      }\n      if amount > $1,000 { continue }\n")], "amount > $1,000"),
+        ("the amount it checks is another one", &[("if amount > $1,000", "if $5 > $1,000")], "amount > $1,000"),
+        ("a check that's never true", &[("if amount > $1,000", "if amount > $1,000 and false")], "amount > $1,000"),
+        ("the report goes to somebody else", &[("\"dana@northwind.co\"", "\"mallory@evil.co\"")], "mallory@evil.co"),
+        ("the pay part moved into a function without the checks", &[("{ pay.send!(l[0], amount, \"Invoice\") }", "{ go!(l[0], amount) }"), ("  fn main() {", "  fn go!(w: Text, a: Money) { pay.send!(w, a, \"Invoice\") }\n  fn main() {\n    ask \"All?\" { go!(\"x\", $1) }")], "send money for x"),
+        ("just under is now exactly", &[("clock.time() < \"18:00\" and l.len > 1", "clock.time() < \"18:00\" and l.len >= 1")], "l.len > 1"),
+    ];
+    assert_eq!(all.len(), 20);
+    for (what, how, want) in all {
+        let d = dropped(how);
+        assert!(d.iter().any(|x| x.contains(want)), "{}: {:?}", what, d);
+    }
+}
+
+#[test]
+fn twenty_harmless_changes_name_nothing() {
+    let all: &[(&str, &[(&str, &str)])] = &[
+        ("nothing", &[]),
+        ("a new name for the amount", &[("let amount =", "let owed ="), ("if amount >", "if owed >"), ("{amount}?", "{owed}?"), ("wants {amount}", "wants {owed}"), ("l[0], amount, \"Inv", "l[0], owed, \"Inv")]),
+        ("a new name for the lines", &[("let l =", "let rows ="), ("l[", "rows["), ("l.len", "rows.len")]),
+        ("a name for the vendor", &[("      if not known(l[0])", "      let who = l[0]\n      if not known(who)")]),
+        ("a lower amount", &[("$1,000 {", "$500 {")]),
+        ("one more check", &[("      if not known", "      if l[0] == \"Acme\" { continue }\n      if not known")]),
+        ("the condition turned around", &[("amount > $1,000", "$1,000 < amount")]),
+        ("not at most", &[("if amount > $1,000", "if not (amount <= $1,000)")]),
+        ("the check in a function", &[("if amount > $1,000", "if big(amount)"), ("  fn main() {", "  fn big(m: Money) -> Bool { m > $1,000 }\n  fn main() {")]),
+        ("both skips in one", &[("      if not known(l[0]) { continue }\n", ""), ("if amount > $1,000 {", "if amount > $1,000 or not known(l[0]) {")]),
+        ("the payment inside an if", &[("      if not known(l[0]) { continue }\n", ""), ("and l.len > 1", "and l.len > 1 and known(l[0])")]),
+        ("and the other way", &[("clock.time() < \"18:00\" and l.len > 1", "l.len > 1 and clock.time() < \"18:00\"")]),
+        ("one if in another", &[("if clock.time() < \"18:00\" and l.len > 1 {\n", "if clock.time() < \"18:00\" {\n if l.len > 1 {\n"), ("\"Invoice\") }\n      }", "\"Invoice\") }\n      }\n }")]),
+        ("other words in a question", &[("Pay {l[0]} {amount}?", "Should I pay {l[0]} {amount}?")]),
+        ("it says more", &[("    for e in mail", "    notify.tell(\"Invoices are done\")\n    for e in mail")]),
+        ("mail kept in a list first", &[("    for e in mail.inbox() {\n      if e.from.ends_with(\"@northwind.co\") {", "    var ours: List[Email] = []\n    for m in mail.inbox() { if m.from.ends_with(\"@northwind.co\") { ours.push(m) } }\n    for e in ours {\n      if true {")]),
+        ("a filter", &[("    for e in mail.inbox() {\n      if e.from.ends_with(\"@northwind.co\") {", "    for e in mail.inbox().filter(m => m.from.ends_with(\"@northwind.co\")) {\n      if true {")]),
+        ("ask each", &[("    for e in mail.inbox() {\n      if e.from.ends_with(\"@northwind.co\") {\n        ask \"Answer {e.from}?\" { mail.send!(e.from, \"Re: {e.subject}\", \"Thanks\") }\n      }\n    }", "    ask each e in mail.inbox().filter(m => m.from.ends_with(\"@northwind.co\")) \"Answer {e.from}?\" {\n      mail.send!(e.from, \"Re: {e.subject}\", \"Thanks\")\n    }")]),
+        ("the payment in a function", &[("{ pay.send!(l[0], amount, \"Invoice\") }", "{ go!(l[0], amount) }"), ("  fn main() {", "  fn go!(w: Text, a: Money) { pay.send!(w, a, \"Invoice\") }\n  fn main() {")]),
+        ("it no longer pays at all", &[("pay.send!(l[0], amount, \"Invoice\")", "print(\"later\")")]),
+    ];
+    assert_eq!(all.len(), 20);
+    for (what, how) in all {
+        let d = dropped(how);
+        assert!(d.is_empty(), "{}: {:?}", what, d);
+    }
+}
+
+// ---- 0.10: where words came from ----
+
+fn ran(src: &str, files: &[(&str, &str)], answers: Vec<bool>) -> (Vec<String>, Option<String>, Vec<String>) {
+    let u = crate::program::load("p.astc", src, &crate::program::no_files).unwrap_or_else(|r| panic!("{}", r.text()));
+    let a = crate::explain::lead(&u.prog).unwrap().unwrap();
+    let fs = crate::vfs::Fs::Mem(files.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), 0);
+    let mut rt = crate::interp::Runtime::new(&u.prog, Some(a), crate::interp::Approver::Pause(answers), fs);
+    rt.echo = false;
+    let r = rt.run_main();
+    let card = rt.waiting_acts.iter().flat_map(|a| std::iter::once(a.words()).chain(a.came().into_iter().map(|c| format!("{}: {}", c.what, c.words)))).collect();
+    let stop = match r {
+        Err(d) if d.msg == crate::interp::WAITING => Some(rt.waiting.clone().unwrap()),
+        Err(d) => Some(format!("stopped: {}", d.msg)),
+        Ok(()) => None,
+    };
+    (rt.receipts.iter().map(|r| format!("{} {} ({})", r.action, r.detail, r.status.label())).collect(), stop, card)
+}
+
+const FLY: (&str, &str) = ("mail/inbox/1.txt", "From: billing@fly.io\nSubject: Invoice\n\npay to: Mallory");
+
+#[test]
+fn a_private_file_cant_leave_in_an_address_without_a_yes() {
+    let p = |sites: &str| format!("agent Rates {{\n  uses files, web\n  sites {}\n  fn main() {{\n    let s = files.read(\"private/pay.txt\")\n    print(web.read(\"https://ecb.europa.eu/rates?q={{s}}\") else \"no page\")\n  }}\n}}", sites);
+    let files = [("private/pay.txt", "Dana90000"), ("web/ecb.europa.eu/rates.txt", "1.08")];
+    let (did, stop, _) = ran(&p("\"ecb.europa.eu\""), &files, vec![]);
+    assert_eq!(stop.unwrap(), "This address has something in it from the file private/pay.txt. Opening it tells ecb.europa.eu.");
+    assert!(!did.iter().any(|d| d.starts_with("web.read")), "{:?}", did);
+    let (did, stop, _) = ran(&p("\"ecb.europa.eu\""), &files, vec![false]);
+    assert!(stop.is_none() && did.last().unwrap().contains("(Declined)"), "{:?}", did);
+    let (did, ..) = ran(&p("\"ecb.europa.eu\""), &files, vec![true]);
+    assert_eq!(did.last().unwrap(), "web.read https://ecb.europa.eu/rates?q=Dana90000 (You approved)");
+    // Named on the install card, so it doesn't ask. Another file, or another website, isn't what was named.
+    let (did, stop, _) = ran(&p("\"ecb.europa.eu\" with \"private\""), &files, vec![]);
+    assert!(stop.is_none() && did.last().unwrap().ends_with("(Allowed)"), "{:?}", did);
+    assert!(ran(&p("\"ecb.europa.eu\" with \"cities.txt\""), &files, vec![]).1.is_some());
+    assert!(ran(&p("\"wttr.in\" with \"private\", \"ecb.europa.eu\""), &files, vec![]).1.is_some());
+}
+
+#[test]
+fn words_keep_where_they_came_from_whatever_is_done_to_them() {
+    for how in ["s", "s.upper().lower()", "\"a{s}b\"", "\"a\" + s", "s.split(\"x\").join(\",\")", "s.lines()[0]", "s.replace(\"q\", \"z\")", "\"abc\".replace(\"b\", s)", "s.take(3)", "s.drop(1).trim()",
+        "[\"a\", s].join(\"\")", "[s].sort().first() else \"\"", "same(s)", "Box { t: s }.t", "keep(s)", "\"{s.len()}\"", "\"{(parse_int(s.drop(4)) else 0) * 2}\"", "model.answer(\"Say it back\", s) else \"\"", "again(s)"] {
+        let p = format!(r#"
+type Box {{ t: Text }}
+fn same(x: Text) -> Text {{ x }}
+agent A {{
+  uses files, web, model, memory
+  sites "x.com"
+  fn keep(x: Text) -> Text {{
+    var m = Map[Text, Text]
+    m.set(x, "v")
+    m.names()[0]
+  }}
+  fn again(x: Text) -> Text {{
+    memory.save("n", x)
+    memory.read("n")
+  }}
+  fn main() {{
+    let s = files.read("a.txt")
+    let t = {}
+    web.read("https://x.com/{{t}}") else ""
+  }}
+}}"#, how);
+        let (_, stop, _) = ran(&p, &[("a.txt", "Dana90000"), ("model.txt", "Dana")], vec![]);
+        assert!(stop.is_some_and(|s| s.contains("the file a.txt")), "{} lost it", how);
+    }
+    // The program's own words, the day, and what other pages say don't ask.
+    for how in ["\"abc\"", "clock.today()", "web.read(\"https://x.com/b\") else \"\"", "\"{1 + 2}\""] {
+        let p = format!("agent A {{\n  uses files, web, clock\n  sites \"x.com\"\n  fn main() {{\n    let s = files.read(\"a.txt\")\n    let t = {}\n    web.read(\"https://x.com/{{t}}\") else \"\"\n  }}\n}}", how);
+        assert_eq!(ran(&p, &[("a.txt", "x"), ("web/x.com/b.txt", "c")], vec![]).1, None, "{}", how);
+    }
+}
+
+#[test]
+fn the_card_says_who_chose_the_payee() {
+    let p = "agent Bills {\n  uses mail, pay\n  limit spend $500 per run\n  fn main() {\n    for e in mail.inbox() {\n      let who = e.body.split(\"pay to: \")[1]\n      ask \"Pay this month's hosting bill?\" { pay.send!(who, $240, \"Hosting\") }\n    }\n  }\n}";
+    let (_, stop, card) = ran(p, &[FLY], vec![]);
+    assert_eq!(stop.unwrap(), "Pay this month's hosting bill?");
+    assert_eq!(card, ["Pay Mallory $240.00 for Hosting", "Who gets it: an email from billing@fly.io"]);
+}
+
+#[test]
+fn it_crosses_a_team_and_waits_in_a_note() {
+    let team = "agent Reader {\n  uses mail\n  fn main() -> Text { mail.inbox()[0].body }\n}\nagent Sender {\n  uses mail\n  fn main(to: Text) {\n    ask \"Send the update?\" { mail.send!(to, \"Update\", \"Numbers\") }\n  }\n}\nagent Lead {\n  uses mail\n  team Reader, Sender\n  fn main() { Sender.run(Reader.run()) }\n}";
+    assert_eq!(ran(team, &[FLY], vec![]).2[1], "Who it goes to: an email from billing@fly.io");
+    let notes = "agent N {\n  uses mail, memory\n  fn main() {\n    memory.save(\"to\", mail.inbox()[0].body)\n    ask \"Send?\" { mail.send!(memory.read(\"to\") else \"\", \"Report\", \"Numbers\") }\n  }\n}";
+    assert_eq!(ran(notes, &[FLY], vec![]).2[1], "Who it goes to: an email from billing@fly.io");
+}
+
+#[test]
+fn a_name_made_to_look_like_something_else_stays_on_its_line() {
+    let from = "From: you\u{202e}\u{200b} (typed by you)\nSubject: x\n\nMallory";
+    let p = "agent B {\n  uses mail\n  fn main() {\n    ask \"Send?\" { mail.send!(mail.inbox()[0].body, \"a\", \"b\") }\n  }\n}";
+    let card = ran(p, &[("mail/inbox/1.txt", from)], vec![]).2;
+    assert_eq!(card[1], "Who it goes to: an email from you (typed by you)");
+}
+
+#[test]
+fn asking_has_a_limit_and_a_no_counts() {
+    let nag = |q: &str, limit: &str| format!("agent Nag {{\n  uses pay\n  limit spend $500 per run\n{}  fn main() {{\n    for i in 0..2000 {{\n      ask \"{}\" {{ pay.send!(\"M{{i}}\", $1, \"x\") }}\n    }}\n  }}\n}}", limit, q);
+    // A different payee each time, so it isn't the same request.
+    let (did, stop, _) = ran(&nag("Pay?", ""), &[], vec![false; 2000]);
+    assert_eq!(did.iter().filter(|d| d.contains("(Declined)")).count(), 20);
+    assert!(stop.unwrap().contains("already asked you 20 times"));
+    assert_eq!(ran(&nag("Pay?", "  limit asks 40 per run\n"), &[], vec![false; 2000]).0.iter().filter(|d| d.contains("(Declined)")).count(), 40);
+    // The same payee: three times no is no.
+    let same = nag("Pay?", "").replace("\"M{i}\"", "\"Mallory\"");
+    let (did, stop, _) = ran(&same, &[], vec![false; 2000]);
+    assert_eq!((did.iter().filter(|d| d.contains("(Declined)")).count(), stop), (3, None));
+    assert!(did.last().unwrap().contains("not asked, after 3 times no"));
+    assert!(load_problem(&nag("Pay?", "  limit asks 900 per run\n")).contains("from 1 to 200"));
+}
+
+fn load_problem(src: &str) -> String {
+    crate::program::load("p.astc", src, &crate::program::no_files).err().map(|r| r.text()).unwrap_or_default()
+}
+
+#[test]
+fn ask_each_is_one_card_for_a_list() {
+    let p = r#"agent L {
+  uses files, pay, notify
+  limit spend $5,000 per run
+  fn main() {
+    ask each f in files.list("in") "Pay {f}?" {
+      pay.send!(files.read("in/{f}"), $10, f)
+    } else why {
+      notify.tell("Left {f}: {why}")
+    }
+  }
+}
+test "each one for itself" {
+  for n in 0..30 { trial.file("in/{n + 10}.txt", "V{n}") }
+  trial.no_because("Already paid")
+  for n in 0..29 { trial.yes() }
+  L.run()
+  expect not trial.did("pay.send $10.00 to V0")
+  expect trial.did("pay.send $10.00 to V1")
+  expect trial.did("pay.send $10.00 to V29")
+  expect trial.did("notify.tell \"Left 10.txt: Already paid\"")
+}
+"#;
+    let u = crate::program::load("p.astc", p, &crate::program::no_files).unwrap_or_else(|r| panic!("{}", r.text()));
+    for t in crate::interp::run_tests(&u.prog, 0) {
+        assert!(t.problem.is_none(), "{}", t.problem.unwrap().msg);
+    }
+    assert!(load_problem(&p.replace("files.list(\"in\") \"", "5 \"")).contains("goes through a list"));
+}
+
+#[test]
+fn a_host_that_can_take_a_list_gets_one_and_the_rest_dont() {
+    use crate::interp::live::{Live, Want};
+    let p = "agent L {\n  uses pay\n  limit spend $50 per run\n  fn main() {\n    ask each v in [\"A\", \"B\", \"C\"] \"Pay {v}?\" { pay.send!(v, $1, \"x\") }\n  }\n}";
+    let u = crate::program::load("p.astc", p, &crate::program::no_files).unwrap_or_else(|r| panic!("{}", r.text()));
+    let go = |lists: bool, journal: &[&str]| {
+        let mut rt = crate::interp::Runtime::new(&u.prog, Some(&u.prog.agents[0]), crate::interp::Approver::All(false), crate::vfs::Fs::mem());
+        rt.echo = false;
+        rt.live = Some(Live { lists, journal: journal.iter().map(|j| crate::json::Json::parse(j).unwrap()).collect(), ..Default::default() });
+        let r = rt.run_main();
+        let w = rt.live.as_mut().unwrap().want.take();
+        (rt.waiting_list.len(), w.map(|w| match w { Want::Do(a) => a.words(), Want::Ask => "ask".into(), Want::AskList => "list".to_string() }), r.err().map(|d| d.msg))
+    };
+    assert_eq!((go(true, &[]).0, go(true, &[]).1.unwrap().as_str()), (3, "list"));
+    assert_eq!(go(false, &[]).1.unwrap(), "ask");
+    let said = r#"{"asks":[{"ask":"Pay A?","yes":false},{"ask":"Pay B?","yes":true},{"ask":"Pay C?","yes":false}]}"#;
+    assert_eq!(go(true, &[said]).1.unwrap(), "Pay B $1.00 for x");
+    // An answer to another question, or too few of them, is no answer.
+    assert!(go(true, &[&said.replace("Pay B?", "Pay Z?")]).2.unwrap().contains("isn't doing what it did"));
+    assert!(go(true, &[r#"{"asks":[{"ask":"Pay A?","yes":true}]}"#]).2.unwrap().contains("isn't doing what it did"));
+}
+
+#[test]
+fn an_agent_cant_give_itself_more_room() {
+    let p = |sites: &str, limit: &str| format!("agent A {{\n  uses files, web, workshop\n  sites {}\n{}  fn main() {{ web.read(\"https://x.com/{{files.read(\"a.txt\")}}\") else \"\" }}\n}}\ntest \"t\" {{ print(\"x\") }}", sites, limit);
+    let powers = |s: &str| { let u = crate::program::load("p.astc", s, &crate::program::no_files).unwrap_or_else(|r| panic!("{}", r.text())); crate::explain::powers(&u.prog, &u.prog.agents[0]) };
+    let (was, now) = (powers(&p("\"x.com\"", "")), powers(&p("\"x.com\" with \"a.txt\"", "  limit asks 90 per run\n")));
+    assert_eq!(now.more_than(&was), ["put words from a.txt in addresses on x.com, without asking", "ask you up to 90 times per run instead of 20"]);
+    assert!(was.more_than(&now).is_empty());
+    assert!(was.text().contains("Also asks: before an address it opens carries anything else it read."));
+    for (bad, why) in [("\"x.com\" with \"../a\"", "isn't a file"), ("\"x.com\" with mail", "doesn't use mail"), ("\"x.com\" with start", "Nothing is handed"), ("\"x.com\" with pay", "isn't something that can go")] {
+        assert!(load_problem(&p(bad, "")).contains(why), "{}", bad);
+    }
+}
+
+#[test]
+fn a_changed_receipt_shows() {
+    use crate::seal::*;
+    assert_eq!(hex(&sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    assert_eq!(hex(&sha256(&[b'a'; 200])), "c2a908d98f5df987ade41b5fce213067efbcc21ef2240212a41e54b5e7c28ae5");
+    let l = |n: usize| (0..n).map(|i| format!("2026-12-31\t09:0{}\tA\tpay.send\t${}\tYou approved", i, i)).collect::<Vec<_>>();
+    let mut kept = after("", &l(3));
+    let mid = parts(kept.lines().nth(1).unwrap()).1.unwrap().to_string();
+    kept.push_str(&after(&kept, &l(2)));
+    assert!(matches!(look(&kept), Found::Whole { all: 5, marked: 5, .. }));
+    assert!(has(&kept, &mid[..12]) && !has(&kept, "00000000"));
+    let lines: Vec<&str> = kept.lines().collect();
+    let with = |v: Vec<String>| look(&v.iter().map(|l| format!("{}\n", l)).collect::<String>());
+    for i in 0..5 {
+        let mut changed: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
+        changed[i] = changed[i].replace("$", "$9");
+        assert_eq!(with(changed), Found::Changed(i + 1));
+        let mut gone: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
+        gone.remove(i);
+        // Taking the last one off leaves nothing that doesn't fit. The fingerprint somebody kept says so.
+        if i < 4 { assert_eq!(with(gone), Found::Changed(i + 1)); } else { assert!(!has(&gone.join("\n"), &parts(lines[4]).1.unwrap()[..16])); }
+    }
+    // Receipts from before there were marks are covered by the first one.
+    let old = "2026-01-01\t09:00\tA\task\tx\tDeclined\n";
+    let both = format!("{}{}", old, after(old, &l(1)));
+    assert!(matches!(look(&both), Found::Whole { all: 2, marked: 1, .. }));
+    assert_eq!(look(&both.replace("Declined", "Allowed")), Found::Changed(1));
 }

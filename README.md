@@ -22,14 +22,14 @@ cargo test
 
 - `SPEC.md`: the language, its rules, and what's next.
 - `src/guide.md`: the language on one page. `astac guide` prints it, and agents read it to write other agents.
-- `examples/agents/`: sixteen agents with tests.
-  - Everyday work: `triage`, `month-end`, `newsroom` (a team), `price-watch`, `chaser`, `release-notes`.
+- `examples/agents/`: seventeen agents with tests.
+  - Everyday work: `triage`, `bills` (a list on one card), `month-end`, `newsroom` (a team), `price-watch`, `chaser`, `release-notes`.
   - Work in other apps: `unanswered` (Slack), `bug-details` (GitHub), `overdue` (Stripe), `notes-to-notion`, `bug-reports` (Linear).
   - Work with an agent outside the program: `announcer` (Claude writes, the program checks).
   - Agents that work on agents: `builder` makes them, `learner` improves itself, `coach` improves the others, `store-review` checks what people want to publish.
 - `jobs/`: 60 jobs in plain words with hidden tests, to see which model writes the best Astac. `node tools/jobs.mjs --self` checks them.
 - `examples/refused/`: programs the checker refuses on purpose, to show the rules.
-- `HOSTS.md` and `kit/`: how to run Astac in your own app, a small app that does, and a test kit that says whether yours gets it right. Drafts for 0.9.
+- `HOSTS.md` and `kit/`: how to run Astac in your own app, a small app that does, and a test kit that says whether yours gets it right. Drafts.
 - `PROMISE.md` and `compat/`: what 1.0 will promise, and the programs that hold us to it. `REVIEW.md` is for an outside security review.
 - `editors/vscode/`: the VS Code extension. For other editors, `astac server` speaks the language server protocol.
 - `std/`: the parts that come with Astac, written in Astac.
@@ -37,7 +37,7 @@ cargo test
 
 ## Where it stands
 
-Version 0.9. The checker, the runtime, the receipts, the tests and the workshop all work, here and in the browser.
+Version 0.10. The checker, the runtime, the receipts, the tests and the workshop all work, here and in the browser.
 
 From the command line, mail, payments, websites, the calendar and code are files in the folder you give it, so every effect is safe to try. The model can be real: `--model "<command>"`. For everything else to be real, the program runs inside LobstackOS, which does each thing it asks for. See "Pretend and real" in `SPEC.md`.
 

@@ -9,14 +9,17 @@ mod diag;
 mod editor;
 mod explain;
 mod format;
+mod guards;
 mod interp;
 mod json;
 mod lexer;
+mod origin;
 mod packages;
 mod parser;
 mod program;
 mod server;
 mod trace;
+mod seal;
 mod vfs;
 
 #[cfg(test)]
@@ -123,6 +126,9 @@ Install
   astac agents                   What's installed
   astac history <Name>           Every version, who made it and why
   astac restore <Name> <n>       Go back to version n
+  astac receipts <Name>          What it did, and whether every receipt is as it was written.
+                                 It ends with a fingerprint. Keep that somewhere else, and
+                                 --since <fingerprint> says later whether it's still in there
 
 Packages: shared parts, by name and exact version
   astac add <file>               Put a package where the agents in this folder can use it.
@@ -164,6 +170,7 @@ struct Opts {
     answer: Option<bool>,
     receipts: Option<String>,
     why: Option<String>,
+    since: Option<String>,
     json: bool,
     /// Look and say, change nothing.
     look: bool,
@@ -172,7 +179,7 @@ struct Opts {
 }
 
 fn options(args: &[String]) -> Result<Opts, String> {
-    let mut o = Opts { words: vec![], agent: None, folder: PathBuf::from("."), give: vec![], model: None, answer: None, receipts: None, why: None, json: false, look: false, each: None, day: None };
+    let mut o = Opts { since: None, words: vec![], agent: None, folder: PathBuf::from("."), give: vec![], model: None, answer: None, receipts: None, why: None, json: false, look: false, each: None, day: None };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or(format!("{} needs something after it.", a));
@@ -182,6 +189,7 @@ fn options(args: &[String]) -> Result<Opts, String> {
             "--receipts" => o.receipts = Some(val()?),
             "--model" => o.model = Some(val()?),
             "--why" => o.why = Some(val()?),
+            "--since" => o.since = Some(val()?),
             "--each" => o.each = Some(val()?),
             "--day" => o.day = Some(val()?),
             "--give" => {
@@ -251,6 +259,7 @@ fn go() -> ExitCode {
             Ok(())
         }
         "history" => history(&o),
+        "receipts" => receipts_cmd(&o),
         "restore" => restore(&o),
         "add" => add(&o),
         "packages" => {
@@ -493,6 +502,9 @@ fn put_in(o: &Opts, src: &str, why: &str) -> Out {
     print!("{}", c.now.text());
     if c.old.is_some() {
         println!("  New since the installed version: {}.", if c.more.is_empty() { "nothing it can do".into() } else { c.more.join("; ") });
+        for d in &c.dropped {
+            println!("  Checks less than before: {}", d);
+        }
     }
     if !yes(o, &format!("\nInstall {}?", c.now.name)) {
         println!("Nothing was installed.");
@@ -510,6 +522,30 @@ fn history(o: &Opts) -> Out {
     for h in workshop::history(&fs, &name) {
         let g = |i: usize| h.get(i).cloned().unwrap_or_default();
         println!("{:<4} {}  {:<10} {}{}", g(0), g(1), g(2), g(3), if g(0) == now { "  (now)" } else { "" });
+    }
+    Ok(())
+}
+
+fn receipts_cmd(o: &Opts) -> Out {
+    let name = the_name(o, "receipts")?;
+    let kept = workshop::receipts(&Fs::Disk(o.folder.clone()), &name);
+    for l in kept.lines() {
+        let f: Vec<&str> = seal::parts(l).0.split('\t').collect();
+        let g = |i: usize| interp::calm(f.get(i).copied().unwrap_or(""));
+        println!("{} {}  {:<10} {:<16} {}  {}", g(0), g(1), g(2), g(3), g(4), g(5));
+    }
+    match seal::look(&kept) {
+        seal::Found::Changed(1) if seal::parts(kept.lines().next().unwrap_or("")).1.is_none() => return Err((1, "One of the oldest receipts was changed, added or taken out, or the first one after them.".into())),
+        seal::Found::Changed(n) => return Err((1, format!("Receipt {} isn't as it was written, or one before it is missing. Nothing from there on can be relied on.", n))),
+        seal::Found::Whole { all: 0, .. } => println!("It hasn't done anything yet."),
+        seal::Found::Whole { last: None, .. } => println!("\nThese were written before receipts had fingerprints, so a change to them can't be seen. The next run starts them."),
+        seal::Found::Whole { all, last: Some(m), .. } => println!("\nAll {} fit together. The last fingerprint is {}", all, m),
+    }
+    if let Some(m) = &o.since {
+        if !seal::has(&kept, m) {
+            return Err((1, "That fingerprint isn't in there. These receipts were changed since you kept it, or it's from another agent.".into()));
+        }
+        println!("The fingerprint you kept is in there, so everything up to it is as it was.");
     }
     Ok(())
 }

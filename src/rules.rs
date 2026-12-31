@@ -392,7 +392,7 @@ pub fn judge(u: &Unit, act: &live::Act, app: bool, who: &str, day: &str, time: &
     let (cap, op) = act.what.split_once('.').unwrap_or((&act.what, ""));
     let (cap, op) = if app { plain_name(cap, op) } else { (cap.to_string(), op.to_string()) };
     let mut given = act.args.clone();
-    if let ("files", false, Some(Val::Text(p))) = (cap.as_str(), app, given.first_mut()) {
+    if let ("files", false, Some(Val::Text(p, _))) = (cap.as_str(), app, given.first_mut()) {
         *p = plain_path(p);
     }
     let mut said = Say::Fine;
@@ -403,9 +403,9 @@ pub fn judge(u: &Unit, act: &live::Act, app: bool, who: &str, day: &str, time: &
         }
         let name = name_of(i);
         let Some(f) = u.prog.fns.iter().find(|f| f.name == name) else { return Say::Refuse(r.name.clone(), true) };
-        let mut args = vec![Val::Text(who.into())];
+        let mut args = vec![Val::Text(who.into(), OWN)];
         if app && !r.with.is_empty() {
-            args.push(Val::Data(Json::Map(act.names.iter().zip(&act.args).map(|(n, v)| (n.clone(), Json::parse(&live::val_json(v)).unwrap_or(Json::Null))).collect())));
+            args.push(Val::Data(Json::Map(act.names.iter().zip(&act.args).map(|(n, v)| (n.clone(), Json::parse(&live::val_json(v)).unwrap_or(Json::Null))).collect()), OWN));
         } else {
             args.extend(given.iter().take(r.with.len()).cloned());
         }
@@ -421,7 +421,7 @@ pub fn judge(u: &Unit, act: &live::Act, app: bool, who: &str, day: &str, time: &
             rt.fixed_clock(day, time);
             rt.frames[0].uses = vec!["clock".into()];
             match rt.call_fn(f, args) {
-                Ok(Val::Text(t)) => Some(t),
+                Ok(Val::Text(t, _)) => Some(t),
                 _ => None,
             }
         });
@@ -452,13 +452,13 @@ pub fn act_of(j: &Json) -> Option<(live::Act, bool)> {
             return None;
         }
         let args = sig.params.iter().zip(given).map(|(p, v)| match &p.ty {
-            TypeExpr::Named(n, _) if n == "Money" => parse_money(v.str()?).map(Val::Money),
-            _ => v.str().map(|s| Val::Text(s.into())),
+            TypeExpr::Named(n, _) if n == "Money" => parse_money(v.str()?).map(|n| Val::Money(n, OWN)),
+            _ => v.str().map(|s| Val::Text(s.into(), OWN)),
         }).collect::<Option<Vec<_>>>()?;
         return Some((live::Act { what, args, names: vec![] }, false));
     }
     let Json::Map(m) = j.get("with") else { return Some((live::Act { what, args: vec![], names: vec![] }, true)) };
-    Some((live::Act { what, names: m.iter().map(|x| x.0.clone()).collect(), args: m.iter().map(|x| Val::Data(x.1.clone())).collect() }, true))
+    Some((live::Act { what, names: m.iter().map(|x| x.0.clone()).collect(), args: m.iter().map(|x| Val::Data(x.1.clone(), OWN)).collect() }, true))
 }
 
 /// "Your rule “…” doesn't allow this."
@@ -502,7 +502,7 @@ impl<'p> Runtime<'p> {
                         return Ok(());
                     }
                 }
-                if self.put("LobstackOS", &format!("May {} do this? {}\nYour rule \"{}\" asks you first.", self.lead, act.words(), rule), vec![]) {
+                if self.put("LobstackOS", &format!("May {} do this? {}\nYour rule \"{}\" asks you first.", self.lead, act.words(), rule), vec![]).0 {
                     // The clock may have moved while it waited.
                     return match self.ruled(act) {
                         Say::Refuse(rule, broken) => self.against(act, &rule, broken, permanent, span),

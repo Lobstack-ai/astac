@@ -97,18 +97,32 @@ pub struct AgentDecl {
     pub spend_limit: Option<(i64, Span)>,
     /// Most questions this agent may put to a model in one run.
     pub model_limit: Option<(i64, Span)>,
+    /// Most times this agent may stop and ask a person in one run.
+    pub ask_limit: Option<(i64, Span)>,
     /// Agents it can hand work to. None of them can touch more than it can.
     pub team: Vec<(String, Span)>,
     /// What it may give to agents it builds. It can never go past this.
     pub builds: Vec<(String, Span)>,
     /// The only websites this agent may open or send to.
     pub sites: Vec<(String, Span)>,
+    /// `sites "wttr.in" with "cities.txt"`: what an address on that website may carry without asking.
+    pub carries: Vec<(Carry, Span)>,
     /// The agents outside this program it may hand a job to, by their names in Lobstack.
     pub helpers: Vec<(String, Span)>,
     /// When LobstackOS starts it, in plain words: "every weekday at 8:00".
     pub runs: Option<(String, Span)>,
     pub fns: Vec<FnDecl>,
     pub span: Span,
+}
+
+/// Something it reads that may go into the addresses it opens on one website.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Carry {
+    pub site: String,
+    /// A capability or an app, "files" for one file or folder, or "start" for what starts it.
+    pub cap: String,
+    /// Which file or folder.
+    pub path: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -229,8 +243,9 @@ pub enum Expr {
     Range(Box<Expr>, Box<Expr>, Span),
     If { cond: Box<Expr>, then: Block, els: Option<Box<Expr>>, span: Span },
     Block(Block),
-    /// `ask "question" { … } else { … }`: a person decides.
-    Ask { question: Box<Expr>, then: Block, els: Option<Block>, span: Span },
+    /// `ask "question" { … } else why { … }`: a person decides. With `each`, one question for every
+    /// item of a list, all on one card: `ask each inv in invoices "Pay {inv.vendor}?" { … }`.
+    Ask { each: Option<(String, Box<Expr>)>, question: Box<Expr>, then: Block, els: Option<Block>, why: Option<String>, span: Span },
     /// `web.read(…) else ""`: what to use when an action doesn't work out.
     Or { try_: Box<Expr>, other: Box<Expr>, span: Span },
     /// `match kind { Invoice(amount) { … } else { … } }`

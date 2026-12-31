@@ -91,6 +91,8 @@ fn answer(rt: &mut Runtime, w: &live::Want) -> Json {
     let acts = rt.waiting_acts.clone();
     let q = rt.waiting.clone().unwrap_or_default();
     match w {
+        // It's never told that whoever is there can take a list, so they come one by one.
+        live::Want::AskList => Json::Null,
         live::Want::Ask => {
             let past = &mut rt.live.as_mut().expect("live").past;
             let before = past.told.iter_mut().find(|(j, used)| !*used && j.get("ask").str() == Some(&q));
@@ -102,9 +104,11 @@ fn answer(rt: &mut Runtime, w: &live::Want) -> Json {
             }
             // The same question about something else is a new one: "Send it?" was a no to that email, not to every email.
             let other = !acts.is_empty() && !past.declined.is_empty() && !acts.iter().any(|a| past.declined.contains(a));
+            let mut why = String::new();
             let yes = match before {
                 Some((j, used)) => {
                     *used = true;
+                    why = j.get("why").str().unwrap_or("").to_string();
                     *j.get("yes") == Json::Bool(true) || other
                 }
                 None => !acts.iter().any(|a| past.declined.contains(a)),
@@ -112,7 +116,7 @@ fn answer(rt: &mut Runtime, w: &live::Want) -> Json {
             if !yes {
                 past.refused.extend(acts);
             }
-            Json::Map(vec![("ask".into(), Json::Str(q)), ("yes".into(), Json::Bool(yes))])
+            Json::Map(vec![("ask".into(), Json::Str(q)), ("yes".into(), Json::Bool(yes)), ("why".into(), Json::Str(why))])
         }
         live::Want::Do(a) => {
             let permanent = a.what.split_once('.').is_some_and(|(c, o)| rt.is_permanent(c, o));
@@ -175,7 +179,9 @@ fn go(source: &str, run: &Json, declined: Vec<live::Act>, model: Model) -> Resul
     // It can't be let to compute forever, and the tests' limit on steps is there already.
     rt.counted = true;
     rt.fixed_clock(&words("day"), &words("time"));
-    let told = run.get("journal").list().iter().map(|j| (j.clone(), false)).collect();
+    // The old version did what it did before there was a limit on asking.
+    rt.again = true;
+    let told = live::one_by_one(run.get("journal").list()).into_iter().map(|j| (j, false)).collect();
     rt.live = Some(live::Live { host: Some(answer), past: Past { told, declined, model, ..Default::default() }, ..Default::default() });
     let give: Vec<(String, String)> = if let Json::Map(m) = run.get("give") { m.iter().filter_map(|(k, v)| Some((k.clone(), v.str()?.to_string()))).collect() } else { vec![] };
     // What it was started with, by the names it uses now: a renamed one is still the only one.
