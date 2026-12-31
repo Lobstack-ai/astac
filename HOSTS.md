@@ -39,7 +39,7 @@ Send `step`, the character U+0001, and this JSON:
 | `state` | What it means | What you do |
 |---|---|---|
 | `ask` | It has a question: `ask`, `own`, `acts`, `all`, `stops` | Show it. Add `{ "ask": …, "yes": true }` or `false` to the journal |
-| `asks` | It has a list of them on one card: `asks`, each with `ask`, `acts`, `all`, `stops`. Only if you sent `"lists": true` | Let the person answer each. Add `{ "asks": [{ "ask": …, "yes": true }, …] }`, all of them, in order |
+| `asks` | It has a list of them on one card: `asks`, each with `ask`, `acts`, `all`, `stops`. Only if you sent `"lists": true` | Let the person answer each. Add `{ "asks": [{ "ask": …, "yes": true }, …] }`, all of them, in order. Or `{ "each": true }`, and they come one by one as `ask` |
 | `do` | It wants something done: `want`, `permanent`, `words`, `from` | Do it. Add what came of it to the journal |
 | `done` | It finished, and `gave` something or `null` | Keep `receipts` and `files` |
 | `stopped` | It couldn't go on: `problem` | The same, and tell the person |
@@ -99,7 +99,7 @@ You don't have to offer all of them. For one you don't, answer `ok: false` and s
 `install` answers with `question`, to show as it is, and the parts it is made of. `can` and `asksFirst` in `agent` say what the agent touches and what it asks first. Two were added in 0.10, and a screen that makes its own card has to show both:
 
 - `lookups`, in `agent`: the connected apps that get to know what it read somewhere else.
-- `dropped`: for a new version, the checks the old one made before something permanent that this one doesn't.
+- `dropped`: for a new version, the checks the old one made before something permanent that this one doesn't. `keep` has the ones a workspace rule could keep: the `check`, and the rule's `name` and `code`. Only a person sets it.
 
 ## Receipts
 
