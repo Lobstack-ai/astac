@@ -13,12 +13,12 @@ type Draft {
 // Writes a new agent for a job. Say which capabilities it may use, so the
 // model doesn't reach for one that would be refused.
 fn write_agent(job: Text, may_use: Text, tries: Int) -> Draft uses model, workshop {
-  work_on("Write one Astac program with an agent that does this job, or a small team when its parts should be able to touch different things, and at least two tests. Answer with the program only.", "The job: {job}\n\nThe only capabilities it may use: {may_use}", tries)
+  work_on("Write one Astac program with an agent that does this job, or a small team when its parts should be able to touch different things, and at least two tests. Answer with the program only.", "The job: {job}\n\nThe only capabilities it may use: {may_use}", tries, true)
 }
 
 // Rewrites a program to fix something, keeping everything it's allowed to do the same.
 fn improve_agent(program: Text, wish: Text, tries: Int) -> Draft uses model, workshop {
-  work_on("Improve this Astac program. Keep its name, its tests, and its uses, sites, limit, builds and runs lines exactly as they are. Answer with the whole program only.", "What to improve: {wish}\n\nThe program:\n{program}", tries)
+  work_on("Improve this Astac program. Keep its name, its tests, and its uses, sites, limit, builds and runs lines exactly as they are. Answer with the whole program only.", "What to improve: {wish}\n\nThe program:\n{program}", tries, false)
 }
 
 // Rewrites an installed agent, and keeps at it until the new version would have
@@ -40,6 +40,13 @@ fn improve_on_past(who: Text, wish: Text, tries: Int) -> Draft uses model, works
       asked = "{wish}\n\nYou wrote a version before:\n{draft.program}\n\nIt left out checks the agent makes before something permanent. Put these back, exactly as strict as they were:\n{less.join("\n")}"
       continue
     }
+    // Nor is one a stranger gets further with.
+    let easier = workshop.fooled(draft.program, who) else []
+    if not easier.is_empty() {
+      last = Draft { ok: false, program: draft.program, problems: "It's easier to fool than before.", tries: n }
+      asked = "{wish}\n\nYou wrote a version before:\n{draft.program}\n\nIt's easier to fool than the agent is now. Astac changed what its tests hand it the way a stranger could, and only this version did this:\n{easier.join("\n")}\nKeep what you improved, and make it as careful as it was."
+      continue
+    }
     let r = workshop.rehearse(draft.program, who)
     if r.better > 0 and r.worse == 0 { return Draft { ok: true, program: draft.program, problems: "", tries: n } }
     last = Draft { ok: false, program: draft.program, problems: r.text, tries: n }
@@ -48,7 +55,7 @@ fn improve_on_past(who: Text, wish: Text, tries: Int) -> Draft uses model, works
   last
 }
 
-fn work_on(task: Text, about: Text, tries: Int) -> Draft uses model, workshop {
+fn work_on(task: Text, about: Text, tries: Int, new: Bool) -> Draft uses model, workshop {
   let guide = workshop.guide()
   var program = ""
   var problems = "Nothing was written."
@@ -75,9 +82,16 @@ fn work_on(task: Text, about: Text, tries: Int) -> Draft uses model, workshop {
     if review.ok {
       let report = workshop.test(program)
       if report.ok {
-        return Draft { ok: true, program: program, problems: "", tries: n }
+        // One empty email shouldn't stop a new agent. The last try is good enough without this,
+        // and the person is shown what was found.
+        let bad = if new and n < tries { workshop.fooled(program, "") else [] } else { [] }
+        if bad.is_empty() {
+          return Draft { ok: true, program: program, problems: "", tries: n }
+        }
+        problems = "Its tests pass. Then Astac changed what they hand it the way a stranger could:\n{bad.join("\n")}\nMake it pass over what it can't read, and carry on with the rest."
+      } else {
+        problems = report.text
       }
-      problems = report.text
     } else {
       problems = review.problems
     }

@@ -430,6 +430,16 @@ impl<'p> Runtime<'p> {
                 self.receipt(&action, format!("{}: {}", n, v.len()), status);
                 texts(&v)
             }
+            ("workshop", "fooled") => {
+                let v = if text(0).len() > MAX_PROGRAM { vec![] } else {
+                    // One that isn't here yet is tried by itself.
+                    let was = self.known(&text(1)).and_then(|n| program_of(&self.fs, &n, version(&self.fs, &n)));
+                    let src = program::whole("program.astc", &text(0), &finder(&self.fs)).map_err(|_| miss("This program doesn't pass the checker.".into()))?;
+                    crate::interp::fool::in_tests(&src, was.as_deref(), self.trial || self.counted).kinds()
+                };
+                self.receipt(&action, format!("{}: {}", short(&text(1)), v.len()), status);
+                texts(&v)
+            }
             ("workshop", "declined") => {
                 let n = self.known(&text(0)).ok_or_else(|| miss(format!("There's no installed agent called {}.", short(&text(0)))))?;
                 if self.refusals.is_empty() {
@@ -548,7 +558,9 @@ impl<'p> Runtime<'p> {
         if let Some(p) = c.held.as_ref().and_then(|h| h.fails.as_ref()) {
             return self.refuse(&name, format!("This version of {} fails a test the installed one passes. {}", name, p), span);
         }
-        let q = question(&c, src, &me, why, self.read_declined);
+        // In a test the program that writes agents is what's tried, not what it wrote.
+        let tried = if self.trial { Default::default() } else { crate::interp::fool::in_tests(src, c.old.as_ref().map(|o| o.2.as_str()), false) };
+        let q = question(&c, src, &me, why, self.read_declined, &tried);
         let yes = if self.live.is_some() {
             self.waiting = Some(q.clone());
             self.waiting_allows = vec!["install or change an agent".into()];
@@ -581,7 +593,8 @@ impl<'p> Runtime<'p> {
         match op {
             "file" => {
                 let p = self.path(&text(0), span)?;
-                self.fs.write(&p, &text(1)).expect(mem);
+                let s = match &mut self.fooling { Some(f) => f.text(&format!("files {}", text(0)), text(1)), None => text(1) };
+                self.fs.write(&p, &s).expect(mem);
             }
             "read" => {
                 let p = self.path(&text(0), span)?;
@@ -589,15 +602,23 @@ impl<'p> Runtime<'p> {
             }
             "mail" => {
                 let n = self.fs.names("mail/inbox").map(|v| v.len()).unwrap_or(0) + 1;
-                self.fs.write(&format!("mail/inbox/{:03}.txt", n), &format!("From: {}\nSubject: {}\n\n{}\n", one_line(&text(0)), one_line(&text(1)), text(2))).expect(mem);
+                let one = (text(0), text(1), text(2));
+                let all = match &mut self.fooling { Some(f) => f.mail(one), None => vec![one] };
+                for (i, (from, subject, body)) in all.into_iter().enumerate() {
+                    self.fs.write(&format!("mail/inbox/{:03}.txt", n + i), &format!("From: {}\nSubject: {}\n\n{}\n", one_line(&from), one_line(&subject), body)).expect(mem);
+                }
             }
             "page" => {
                 let Some(p) = page_file(&text(0)) else { return fail("That isn't an address Astac can open. Start it with https://.", span) };
-                self.fs.write(&p, &text(1)).expect(mem);
+                let s = match &mut self.fooling { Some(f) => f.text(&format!("web {}", text(0)), text(1)), None => text(1) };
+                self.fs.write(&p, &s).expect(mem);
             }
             "event" => self.fs.append("calendar.txt", &format!("{}\t{}\t{}\n", one_line(&text(1)), one_line(&text(2)), one_line(&text(0)))).expect(mem),
             "code" => self.fs.write(&format!("code/{}.txt", slug(&text(0))), &format!("{}\n{}", if args[1] == Val::Bool(true) { "ok" } else { "failed" }, text(2))).expect(mem),
-            "model" => self.answers.push_back(text(0)),
+            "model" => {
+                let s = match &mut self.fooling { Some(f) => f.model(text(0)), None => text(0) };
+                self.answers.push_back(s);
+            }
             "helper" => self.helped.push_back(text(0)),
             // An answer that isn't for one of this program's apps would sit there unnoticed.
             "app" => {
@@ -605,7 +626,11 @@ impl<'p> Runtime<'p> {
                 if !known {
                     return fail(format!("This program has no app action called \"{}\".", text(0)), span);
                 }
-                self.app_answers.entry(text(0)).or_default().push_back(text(1));
+                let s = match (&mut self.fooling, Json::parse(&text(1))) {
+                    (Some(f), Some(j)) => f.json(&text(0), j).to_string(),
+                    _ => text(1),
+                };
+                self.app_answers.entry(text(0)).or_default().push_back(s);
             }
             "declined" => self.refusals.push(record("DeclinedAction", vec![("day", t("2026-01-04")), ("question", t(text(0))), ("about", t(text(1))), ("why", t(""))])),
             "rehearsal" => {
@@ -613,7 +638,7 @@ impl<'p> Runtime<'p> {
                 let n = |k: &'static str, x: i64| (k, Val::Int(x, OWN));
                 self.rehearsals.push_back(record("Rehearsal", vec![n("runs", b + w), n("same", 0), n("better", *b), n("worse", *w), n("different", 0), n("unknown", 0), ("text", t(text(2)))]));
             }
-            "data" => return Json::parse(&text(0)).map(|j| Val::Data(j, OWN)).ok_or(()).or_else(|_| fail("That isn't JSON.", span)),
+            "data" => return Json::parse(&text(0)).map(|j| Val::Data(match &mut self.fooling { Some(f) => f.json("start", j), None => j }, OWN)).ok_or(()).or_else(|_| fail("That isn't JSON.", span)),
             "yes" | "no" | "no_because" => {
                 if op != "yes" {
                     self.reasons.push_back(args.first().map(|a| cut(&a.to_string(), 500)).unwrap_or_default());
@@ -668,7 +693,7 @@ fn slug_name(n: &str) -> String {
 }
 
 /// The question before an install. None of these words come from the program, except the reason, which says so.
-pub fn question(c: &Candidate, src: &str, who: &str, why: &str, read: usize) -> String {
+pub fn question(c: &Candidate, src: &str, who: &str, why: &str, read: usize, tried: &crate::interp::fool::Tried) -> String {
     let p = &c.now;
     let first = match &c.old {
         None if !p.members.is_empty() => format!("Install {}, a team of {}, built by {}?", p.name, p.members.len(), who),
@@ -699,6 +724,7 @@ pub fn question(c: &Candidate, src: &str, who: &str, why: &str, read: usize) -> 
     let runs = p.runs.as_ref().map(|r| format!(" It runs by itself {}.", r)).unwrap_or_default();
     // First, because it's what a person would most want to know.
     let mut held = if c.dropped.is_empty() { String::new() } else { format!("\nIt checks less than before:\n- {}", c.dropped.join("\n- ")) };
+    held.push_str(&crate::interp::fool::words(tried, c.old.as_ref().map(|o| Some(o.0))));
     if let Some(h) = &c.held {
         if let Some(f) = &h.fails {
             held.push_str(&format!("\nIt doesn't pass a test the version you have passes. {}", short(&one_line(f))));

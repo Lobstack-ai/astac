@@ -37,6 +37,8 @@ pub struct Past {
     unknown: Option<String>,
     /// What it had done by the time the record ran out, if it had used all of the record.
     beyond: Option<(usize, usize)>,
+    /// Somebody is trying to fool it (fool.rs), so a model says whatever it said to the nearest question.
+    fooled: bool,
     /// Answers a question for the model that the record can't.
     model: Option<fn(&str, &str) -> Option<String>>,
 }
@@ -138,6 +140,17 @@ fn answer(rt: &mut Runtime, w: &live::Want) -> Json {
                 past.told[i].1 = true;
                 return past.told[i].0.clone();
             }
+            if past.fooled && a.what == "model.answer" {
+                let asks = |j: &Json| j.get("do").str() == Some("model.answer");
+                let same = |j: &Json| asks(j) && j.get("args").list().first().and_then(|x| x.str()) == a.args.first().map(|v| v.to_string()).as_deref();
+                let i = past.told.iter().position(|(j, u)| !u && same(j)).or_else(|| past.told.iter().rposition(|(j, _)| same(j))).or_else(|| past.told.iter().rposition(|(j, _)| asks(j)));
+                if let Some(s) = i.and_then(|i| {
+                    past.told[i].1 = true;
+                    past.told[i].0.get("value").str().map(|s| s.to_string())
+                }) {
+                    return ok(a, &json::q(&s));
+                }
+            }
             if permanent || matches!(a.what.as_str(), "notify.tell" | "files.save" | "calendar.add") {
                 return ok(a, "null");
             }
@@ -164,8 +177,14 @@ fn answer(rt: &mut Runtime, w: &live::Want) -> Json {
 
 type Model = Option<fn(&str, &str) -> Option<String>>;
 
+/// Takes a program through a run somebody changed. None when the record can't say how it would go.
+pub(super) fn fooled(source: &str, run: &Json) -> Option<super::fool::Seen> {
+    let w = go(source, run, vec![], None, true).ok().filter(|w| w.past.unknown.is_none())?;
+    Some(super::fool::Seen { acts: w.past.acts, stops: w.end.err().into_iter().collect(), ..Default::default() })
+}
+
 /// Takes one program through a run. An error is a run or a program that can't be used for this at all.
-fn go(source: &str, run: &Json, declined: Vec<live::Act>, model: Model) -> Result<Way, String> {
+fn go(source: &str, run: &Json, declined: Vec<live::Act>, model: Model, fooled: bool) -> Result<Way, String> {
     let u = load("program.astc", source, &no_files).map_err(|_| "it doesn't pass the checker".to_string())?;
     let Ok(Some(a)) = crate::explain::lead(&u.prog) else { return Err("it has no agent to start from".into()) };
     if u.prog.agents.iter().any(|x| x.uses.iter().any(|(n, _)| n == "workshop")) {
@@ -182,7 +201,7 @@ fn go(source: &str, run: &Json, declined: Vec<live::Act>, model: Model) -> Resul
     // The old version did what it did before there was a limit on asking.
     rt.again = true;
     let told = live::one_by_one(run.get("journal").list()).into_iter().map(|j| (j, false)).collect();
-    rt.live = Some(live::Live { host: Some(answer), past: Past { told, declined, model, ..Default::default() }, ..Default::default() });
+    rt.live = Some(live::Live { host: Some(answer), past: Past { told, declined, model, fooled, ..Default::default() }, ..Default::default() });
     let give: Vec<(String, String)> = if let Json::Map(m) = run.get("give") { m.iter().filter_map(|(k, v)| Some((k.clone(), v.str()?.to_string()))).collect() } else { vec![] };
     // What it was started with, by the names it uses now: a renamed one is still the only one.
     let needs = rt.needs();
@@ -199,7 +218,7 @@ fn go(source: &str, run: &Json, declined: Vec<live::Act>, model: Model) -> Resul
     Ok(Way { past: std::mem::take(&mut rt.live.as_mut().expect("live").past), end })
 }
 
-fn kind(a: &live::Act) -> String {
+pub(super) fn kind(a: &live::Act) -> String {
     a.what.split_once('.').map(|(c, o)| crate::explain::permanent(c, o).map(|s| s.to_string()).unwrap_or_else(|| crate::explain::app_words(c, o))).unwrap_or_default()
 }
 
@@ -217,14 +236,14 @@ fn missing<T: PartialEq + Clone>(a: &[T], b: &[T]) -> Vec<T> {
 
 pub fn compare(new: &str, run: &Json, model: Model) -> Compared {
     let unknown = |why: String| Compared { verdict: Verdict::Unknown, lines: vec![format!("Can't tell: {}.", why)], kinds: vec!["can't tell".into()] };
-    let was = match go(run.get("source").str().unwrap_or(""), run, vec![], None) {
+    let was = match go(run.get("source").str().unwrap_or(""), run, vec![], None, false) {
         Ok(w) => w,
         Err(e) => return unknown(format!("the old version can't be gone through again, because {}", e)),
     };
     if was.past.unknown.is_some() {
         return unknown("the record of this run isn't complete".into());
     }
-    let now = match go(new, run, was.past.refused.clone(), model) {
+    let now = match go(new, run, was.past.refused.clone(), model, false) {
         Ok(w) => w,
         Err(e) => return unknown(e),
     };
@@ -343,9 +362,19 @@ impl Rehearsal {
 
 /// Newest first, as they're kept.
 pub fn rehearse(new: &str, runs: &[Json], model: Model) -> Rehearsal {
+    let mut left = super::fool::purse();
     Rehearsal { runs: runs.iter().take(MAX_RUNS).map(|r| {
         // Each run gets as much computing as a test does, and no more.
         new_budget();
-        compare(new, r, model)
+        let mut c = compare(new, r, model);
+        // One that does the same and is easier to fool isn't the same.
+        if c.verdict != Verdict::Unknown && left > 0 {
+            for f in super::fool::on_run(new, r, &mut left).worse {
+                c.verdict = Verdict::Worse;
+                c.lines.push(f.line);
+                c.kinds.push(f.kind);
+            }
+        }
+        c
     }).collect() }
 }

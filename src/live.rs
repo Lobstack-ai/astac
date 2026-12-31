@@ -142,7 +142,7 @@ pub fn app_value(a: &OpSig, j: &Json) -> Val {
 /// Reading changes nothing, so it can also happen while working out what a yes would do.
 pub fn only_reads(cap: &str, op: &str) -> bool {
     matches!((cap, op), ("files", "list" | "read" | "exists") | ("mail", "inbox") | ("web", "read") | ("calendar", "events") | ("clock", _)
-        | ("memory", "read" | "names") | ("workshop", "guide" | "check" | "test" | "agents" | "program" | "past" | "dropped"))
+        | ("memory", "read" | "names") | ("workshop", "guide" | "check" | "test" | "agents" | "program" | "past" | "dropped" | "fooled"))
 }
 
 /// Whether the outside does this one. The rest is worked out right here.

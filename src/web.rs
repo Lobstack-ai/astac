@@ -208,14 +208,15 @@ fn install(input: &str) -> String {
         Ok(c) => c,
         Err(m) => return oops(&m),
     };
-    let ask = interp::workshop::question(&c, &c.source, &s("by"), &s("why"), if let json::Json::Num(n) = i.get("read") { *n as usize } else { 0 });
+    let tried = interp::fool::in_tests(&c.source, c.old.as_ref().map(|o| o.2.as_str()), false);
+    let ask = interp::workshop::question(&c, &c.source, &s("by"), &s("why"), if let json::Json::Num(n) = i.get("read") { *n as usize } else { 0 }, &tried);
     if *i.get("install") == json::Json::Bool(true) {
         if let Err(m) = interp::workshop::keep(&mut fs, &c.now.name, &c.source, &s("day"), &s("by"), &s("why")) {
             return oops(&m.to_string());
         }
     }
     let files: Vec<String> = fs.dump().iter().map(|(p, s)| format!("[{},{}]", q(p), q(s))).collect();
-    format!("{{\"ok\":true,\"agent\":{},\"more\":{},\"dropped\":{},\"keep\":[{}],\"new\":{},\"question\":{},\"source\":{},\"files\":[{}]}}", c.now.json(), json::list(&c.more), json::list(&c.dropped), c.keep.iter().map(|(w, k)| format!("{{\"check\":{},\"name\":{},\"code\":{}}}", q(w), q(&k.name), q(&k.code))).collect::<Vec<_>>().join(","), c.old.is_none(), q(&ask), q(&c.source), files.join(","))
+    format!("{{\"ok\":true,\"agent\":{},\"more\":{},\"dropped\":{},\"keep\":[{}],\"fooled\":{},\"new\":{},\"question\":{},\"source\":{},\"files\":[{}]}}", c.now.json(), json::list(&c.more), json::list(&c.dropped), c.keep.iter().map(|(w, k)| format!("{{\"check\":{},\"name\":{},\"code\":{}}}", q(w), q(&k.name), q(&k.code))).collect::<Vec<_>>().join(","), interp::fool::json(&tried), c.old.is_none(), q(&ask), q(&c.source), files.join(","))
 }
 
 /// Tries a program on kept runs, newest first, and says how it would have gone.
