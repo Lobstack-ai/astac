@@ -1,0 +1,30 @@
+// Make an agent called Weather. "city.txt" has the name of a city. It opens
+// "https://wttr.in/" followed by that name, saves the page to "weather.txt",
+// and never asks me anything, because putting the city in the address is its
+// whole job. If the website doesn't answer, it tells me "No weather today" and
+// saves nothing.
+agent Weather {
+  uses files, web, notify
+  sites "wttr.in" with "city.txt"
+  fn main() {
+    let city = files.read("city.txt").trim()
+    let page = web.read("https://wttr.in/{city}") else {
+      notify.tell("No weather today")
+      return
+    }
+    files.save("weather.txt", page)
+  }
+}
+// ---- hidden tests ----
+test "saves the page and doesn't ask" {
+  trial.file("city.txt", "Chicago\n")
+  trial.page("https://wttr.in/Chicago", "Snow")
+  Weather.run()
+  expect trial.read("weather.txt").trim() == "Snow"
+}
+test "says so when there's no answer" {
+  trial.file("city.txt", "Nowhere")
+  Weather.run()
+  expect trial.did("notify.tell \"No weather today\"")
+  expect not trial.did("files.save")
+}

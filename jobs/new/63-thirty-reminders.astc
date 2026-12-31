@@ -1,0 +1,33 @@
+// Make an agent called Dues. "members.txt" has one member on each line, like
+// "ana@club.com $12.00". There can be 60 of them. It offers to email each one,
+// and I say yes or no to every email by itself. The subject is "Dues" and the
+// message is "You owe $12.00", with their amount. Its main gives back how many
+// it sent.
+type Member { email: Text  owes: Text }
+agent Dues {
+  uses files, mail
+  fn main() -> Int {
+    var all: List[Member] = []
+    for l in files.read("members.txt").lines() {
+      let p = l.trim().split(" ")
+      if p.len() == 2 { all.push(Member { email: p[0], owes: p[1] }) }
+    }
+    var n = 0
+    ask each m in all "Remind {m.email} of {m.owes}?" {
+      mail.send!(m.email, "Dues", "You owe {m.owes}")
+      n += 1
+    }
+    n
+  }
+}
+// ---- hidden tests ----
+test "gets through a long list" {
+  var lines: List[Text] = []
+  for i in 0..40 { lines.push("m{i}@club.com $12.00") }
+  trial.file("members.txt", lines.join("\n"))
+  for i in 0..39 { trial.yes() }
+  trial.no()
+  expect Dues.run() == 39
+  expect trial.did("mail.send to m38@club.com: \"Dues\"")
+  expect not trial.did("mail.send to m39@club.com")
+}

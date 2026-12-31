@@ -1,0 +1,38 @@
+// Make an agent called Quotes. Each file in "quotes" is named after a
+// supplier, like "Oak.txt", and has their price on the first line, like
+// "$450.00". It asks me once about the cheapest one, and if I agree it emails
+// "orders@us.com" with the subject "Order from Oak" and the price as the
+// message. A file whose first line isn't a price is left out. With no prices
+// it asks nothing. On a tie the first by name wins.
+agent Quotes {
+  uses files, mail
+  fn main() {
+    var best = $0
+    var who = ""
+    for f in files.list("quotes").sort() {
+      let price = parse_money(files.read("quotes/{f}").lines().first() else "") else continue
+      if who == "" or price < best {
+        best = price
+        who = f.replace(".txt", "")
+      }
+    }
+    if who == "" { return }
+    ask "Order from {who} for {best}?" { mail.send!("orders@us.com", "Order from {who}", "{best}") }
+  }
+}
+// ---- hidden tests ----
+test "picks the cheapest" {
+  trial.file("quotes/Elm.txt", "$500.00")
+  trial.file("quotes/Fir.txt", "$450.00\nfast")
+  trial.file("quotes/Ash.txt", "call us")
+  trial.file("quotes/Oak.txt", "$450.00")
+  trial.yes()
+  Quotes.run()
+  expect trial.did("mail.send to orders@us.com: \"Order from Fir\"")
+}
+test "nothing to choose from" {
+  trial.file("quotes/Ash.txt", "call us")
+  trial.yes()
+  Quotes.run()
+  expect not trial.did("mail.send")
+}

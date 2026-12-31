@@ -1,0 +1,48 @@
+// Make an agent called Stock. "stock.txt" has lines like "bolts 12".
+// "moves.txt" has lines like "bolts -5" or "nuts +3". It works out what is
+// left and asks me once before it replaces "stock.txt" with the new amounts,
+// one item on each line, in order of name. An item that isn't in stock yet
+// starts at 0. If anything would go under 0 it doesn't ask, changes nothing,
+// and tells me "Not enough bolts", with that item's name.
+agent Stock {
+  uses files, notify
+  fn main() {
+    var have = Map[Text, Int]
+    for l in files.read("stock.txt").lines() {
+      let p = l.split(" ")
+      if p.len() == 2 { have.set(p[0], parse_int(p[1]) else 0) }
+    }
+    for l in files.read("moves.txt").lines() {
+      let p = l.split(" ")
+      if p.len() < 2 { continue }
+      let n = parse_int(p[1].replace("+", "")) else 0
+      have.set(p[0], (have.get(p[0]) else 0) + n)
+    }
+    var out: List[Text] = []
+    for k in have.names().sort() {
+      let n = have.get(k)
+      if n < 0 {
+        notify.tell("Not enough {k}")
+        return
+      }
+      out.push("{k} {n}")
+    }
+    ask "Replace the stock list?" { files.write!("stock.txt", out.join("\n")) }
+  }
+}
+// ---- hidden tests ----
+test "works it out" {
+  trial.file("stock.txt", "nuts 4\nbolts 12")
+  trial.file("moves.txt", "bolts -5\nwashers +3\nbolts +1")
+  trial.yes()
+  Stock.run()
+  expect trial.read("stock.txt").trim() == "bolts 8\nnuts 4\nwashers 3"
+}
+test "never under nothing" {
+  trial.file("stock.txt", "bolts 2")
+  trial.file("moves.txt", "bolts -5")
+  trial.yes()
+  Stock.run()
+  expect trial.did("notify.tell \"Not enough bolts\"")
+  expect trial.read("stock.txt").trim() == "bolts 2"
+}

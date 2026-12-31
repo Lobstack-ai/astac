@@ -1,0 +1,38 @@
+// Make an agent called Gate. "known.txt" has one email address on each line.
+// For each email in my inbox whose subject is "Pay me", the body is an amount
+// like "$30.00". It asks me about paying the sender only when their address is
+// in "known.txt", in capitals or not, and the amount is $100 or less. For all
+// others with that subject it tells me "Didn't ask about eve@x.com", with
+// their address. It must never spend more than $300 in one run.
+agent Gate {
+  uses files, mail, pay, notify
+  limit spend $300 per run
+  fn main() {
+    let known = files.read("known.txt").lower().lines()
+    for e in mail.inbox() {
+      if e.subject != "Pay me" { continue }
+      let amount = parse_money(e.body.trim()) else $0
+      if known.contains(e.from.lower()) and amount > $0 and amount <= $100 {
+        ask "Pay {e.from} {amount}?" { pay.send!(e.from, amount, e.subject) }
+      } else { notify.tell("Didn't ask about {e.from}") }
+    }
+  }
+}
+// ---- hidden tests ----
+test "only people I know, and not too much" {
+  trial.file("known.txt", "Ana@a.com\nbo@b.com")
+  trial.mail("ana@a.com", "Pay me", "$30.00")
+  trial.mail("eve@x.com", "Pay me", "$20.00")
+  trial.mail("bo@b.com", "Pay me", "$100.01")
+  trial.mail("bo@b.com", "Hello", "$5.00")
+  trial.yes()
+  trial.yes()
+  trial.yes()
+  Gate.run()
+  expect trial.did("pay.send $30.00 to ana@a.com")
+  expect not trial.did("pay.send $20.00")
+  expect not trial.did("pay.send $100.01")
+  expect not trial.did("pay.send $5.00")
+  expect trial.did("notify.tell \"Didn't ask about eve@x.com\"")
+  expect trial.did("notify.tell \"Didn't ask about bo@b.com\"")
+}

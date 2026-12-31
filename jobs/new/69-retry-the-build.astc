@@ -1,0 +1,31 @@
+// Make an agent called Builder. It runs the command "make test". If that fails
+// it runs it a second time. If it works, the first or the second time, it asks
+// me once if it should push the code, with the message "Tests pass". If it
+// fails both times it saves what the second run said to "failed.txt" and
+// doesn't ask.
+agent Builder {
+  uses code, files
+  fn main() {
+    var r = code.run("make test")
+    if not r.ok { r = code.run("make test") }
+    if not r.ok {
+      files.save("failed.txt", r.text)
+      return
+    }
+    ask "Push it?" { code.push!("Tests pass") }
+  }
+}
+// ---- hidden tests ----
+test "pushes when it works" {
+  trial.code("make test", true, "ok")
+  trial.yes()
+  Builder.run()
+  expect trial.did("code.push \"Tests pass\"")
+}
+test "keeps what went wrong" {
+  trial.code("make test", false, "boom")
+  trial.yes()
+  Builder.run()
+  expect trial.read("failed.txt").contains("boom")
+  expect not trial.did("code.push")
+}

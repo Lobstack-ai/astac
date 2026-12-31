@@ -103,7 +103,7 @@ You don't have to offer all of them. For one you don't, answer `ok: false` and s
 
 ## Receipts
 
-`receipts` from a run are yours to keep. Astac's own folder keeps one on a line, with tabs between, and a fingerprint at the end: the SHA-256 of the fingerprint before it, a line break, and the line up to the last tab. If you keep the same file, keep the same chain, and `astac receipts` can check it. The first line has nothing before it.
+`receipts` from a run are yours to keep. Astac's own folder keeps one on a line, with tabs between, and a fingerprint at the end: the SHA-256 of the fingerprint before it, a line break, and the line up to the last tab. If you keep the same file, keep the same chain, and `astac receipts` can check it. The first line has nothing before it. If the file already had lines without one, what comes before the first fingerprint is the SHA-256 of all those lines, line breaks included.
 
 ## The test kit
 
