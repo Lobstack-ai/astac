@@ -323,6 +323,7 @@ impl<'p> Runtime<'p> {
         let miss = |m: String| Ctrl::Miss(Diag::new(m, span));
         let io = |e: std::io::Error| Ctrl::Miss(Diag::new(format!("That didn't work: {}.", e.to_string().to_lowercase()), span));
         Ok(match (cap, op) {
+            ("memory", "save") if self.read_declined > 0 => return fail("This agent has read what a person said no to, and that's only for this run, so it can't write notes now. Save them before it looks.", span),
             ("memory", "save") => {
                 let mut n = self.notes();
                 n.retain(|(k, _)| *k != text(0));
@@ -394,6 +395,16 @@ impl<'p> Runtime<'p> {
                 let v = self.rehearsals.pop_front().ok_or_else(|| miss("There are no kept runs here to try it on.".into()))?;
                 self.receipt(&action, text(1), status);
                 v
+            }
+            ("workshop", "declined") => {
+                let n = self.known(&text(0)).ok_or_else(|| miss(format!("There's no installed agent called {}.", short(&text(0)))))?;
+                if self.refusals.is_empty() {
+                    self.receipt(&action, n, Status::Declined);
+                    return Err(miss("They'd rather not show what they said no to.".into()));
+                }
+                self.read_declined += self.refusals.len();
+                self.receipt(&action, n, status);
+                Val::List(std::mem::take(&mut self.refusals))
             }
             ("workshop", "propose") => {
                 if text(0).len() > MAX_PROGRAM {
@@ -470,6 +481,9 @@ impl<'p> Runtime<'p> {
         if c.now.tests == 0 {
             return self.refuse(&name, format!("{} has no tests, so nobody can tell if it works. Add test \"…\" {{ … }}.", name), span);
         }
+        if !c.now.members.is_empty() && c.now.whole.is_empty() {
+            return self.refuse(&name, format!("{} is a team, and none of its tests tries it together. Add one that starts with {}.run(…).", name, name), span);
+        }
         match &c.old {
             // Itself, or whoever it's working for: handing the job to a teammate changes nothing.
             Some(_) if (self.lead == name || self.frames.iter().any(|f| f.name == name)) && !c.more.is_empty() => {
@@ -500,7 +514,7 @@ impl<'p> Runtime<'p> {
         if let Some(p) = c.held.as_ref().and_then(|h| h.fails.as_ref()) {
             return self.refuse(&name, format!("This version of {} fails a test the installed one passes. {}", name, p), span);
         }
-        let q = question(&c, src, &me, why);
+        let q = question(&c, src, &me, why, self.read_declined);
         let yes = if self.live.is_some() {
             self.waiting = Some(q.clone());
             self.waiting_allows = vec!["install or change an agent".into()];
@@ -559,6 +573,7 @@ impl<'p> Runtime<'p> {
                 }
                 self.app_answers.entry(text(0)).or_default().push_back(text(1));
             }
+            "declined" => self.refusals.push(record("DeclinedAction", vec![("day", t("2026-01-04")), ("question", t(text(0))), ("about", t(text(1)))])),
             "rehearsal" => {
                 let (Val::Int(b), Val::Int(w)) = (&args[0], &args[1]) else { unreachable!("checked") };
                 let n = |k: &'static str, x: i64| (k, Val::Int(x));
@@ -616,9 +631,10 @@ fn slug_name(n: &str) -> String {
 }
 
 /// The question before an install. None of these words come from the program, except the reason, which says so.
-pub fn question(c: &Candidate, src: &str, who: &str, why: &str) -> String {
+pub fn question(c: &Candidate, src: &str, who: &str, why: &str, read: usize) -> String {
     let p = &c.now;
     let first = match &c.old {
+        None if !p.members.is_empty() => format!("Install {}, a team of {}, built by {}?", p.name, p.members.len(), who),
         None => format!("Install a new agent, {}, built by {}?", p.name, who),
         Some((v, _, old)) => {
             let n = lines_changed(&program::written(old), &program::written(src));
@@ -632,6 +648,16 @@ pub fn question(c: &Candidate, src: &str, who: &str, why: &str) -> String {
         (None, false) => format!("It can: {}.", c.more.join("; ")),
     };
     let asks = if p.permanent.is_empty() && !p.helpers.is_empty() { format!("It does nothing permanent itself. {} works with its own permissions and asks you itself.", p.helpers.join(" or ")) } else if p.permanent.is_empty() { "It does nothing permanent.".to_string() } else { format!("It asks you first, every time, to: {}.", p.permanent.join(", ")) };
+    let team = if p.members.is_empty() { String::new() } else { format!("\nWhat each one can do alone:{}", p.each()) };
+    let whole = match p.whole.len() {
+        0 if p.members.is_empty() => String::new(),
+        0 => " None of them tries the whole team together.".to_string(),
+        n => {
+            let names = p.whole.iter().take(3).map(|t| format!("\"{}\"", short(&one_line(t)))).collect::<Vec<_>>().join(", ");
+            let which = if p.tests == 1 { "It tries".to_string() } else { format!("{} of them {}", n, if n == 1 { "tries" } else { "try" }) };
+            format!(" {} the whole team together: {}{}.", which, names, if n > 3 { " and more" } else { "" })
+        },
+    };
     let built = p.built_with(c.old.as_ref().map(|o| &o.1)).map(|b| format!("\nIt's built with {}.", b)).unwrap_or_default();
     let runs = p.runs.as_ref().map(|r| format!(" It runs by itself {}.", r)).unwrap_or_default();
     let mut held = String::new();
@@ -648,8 +674,9 @@ pub fn question(c: &Candidate, src: &str, who: &str, why: &str) -> String {
             held.push_str(&format!("\n{} of the tests it had {} changed or gone: {}{}. The next version is held only to the tests in this one.", n, if n == 1 { "is" } else { "are" }, names, if n > 3 { " and more" } else { "" }));
         }
     }
-    format!("{}\n{}{}\n{}{} It has {} test{}, and {}.\n{} says why: \"{}\"{}", first, what, built, asks, runs, p.tests, if p.tests == 1 { "" } else { "s" },
-        if p.tests == 1 { "it passes" } else { "they all pass" }, who, short(why), held)
+    format!("{}\n{}{}{}\n{}{} It has {} test{}, and {}.{}\n{} says why: \"{}\"{}{}", first, what, team, built, asks, runs, p.tests, if p.tests == 1 { "" } else { "s" },
+        if p.tests == 1 { "it passes" } else { "they all pass" }, whole, who, if read > 0 { super::cut(why, 400) } else { short(why) },
+        match read { 0 => String::new(), 1 => format!("\nBefore writing this, {} read 1 request you said no to.", who), n => format!("\nBefore writing this, {} read {} requests you said no to.", who, n) }, held)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

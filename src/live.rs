@@ -97,6 +97,7 @@ fn read_value(what: &str, j: &Json) -> Option<Val> {
         "files.list" => list(&|x| Some(Val::Text(x.str()?.to_string()))),
         "files.read" | "web.read" | "model.answer" | "helper.ask" => Some(Val::Text(j.str()?.to_string())),
         "files.exists" => if let Json::Bool(b) = j { Some(Val::Bool(*b)) } else { None },
+        "workshop.declined" => list(&|x| texts("DeclinedAction", &["day", "question", "about"], x)),
         "workshop.rehearse" => {
             let n = |k: &str| if let Json::Num(x) = j.get(k) { Some(Val::Int(*x as i64)) } else { None };
             let mut f: Vec<(String, Val)> = vec![];
@@ -191,6 +192,10 @@ impl<'p> Runtime<'p> {
         }
         if *j.get("denied") == Json::Bool(true) {
             self.receipt(what, args.first().map(|a| short(&a.to_string())).unwrap_or_default(), Status::Declined);
+            if what == "workshop.declined" {
+                // Looking is a favor. The agent carries on without.
+                return Err(Ctrl::Miss(Diag::new("They'd rather not show what they said no to.", span)));
+            }
             return fail(format!("You said no to {}, so it stopped there.", what), span);
         }
         if let (Json::Bool(false), Some(rule)) = (j.get("ok"), j.get("rule").str()) {

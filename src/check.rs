@@ -541,6 +541,15 @@ impl Checker {
                 }
             }
         }
+        if crate::explain::powers(prog, a).declined {
+            for (u, s) in uses.iter().zip(a.uses.iter().map(|u| u.1)).filter(|(u, _)| !crate::explain::QUIET.contains(&u.as_str())) {
+                self.err(Diag::new(format!("{} reads what a person said no to, so it can't also use {}.", a.name, u), s)
+                    .help(format!("That's for learning from, and never leaves. Such an agent can only use {}.", crate::explain::QUIET.join(", "))));
+            }
+            if let Some((_, s)) = a.builds.first() {
+                self.err(Diag::new(format!("{} reads what a person said no to, so it can't also build new agents.", a.name), *s).help("Remove its builds line. It can still improve agents that are here."));
+            }
+        }
         if let Some((_, s)) = a.builds.first() {
             if !uses.iter().any(|u| u == "workshop") {
                 self.err(Diag::new("This agent says what it builds with, but can't use the workshop.", *s).help("Add workshop to its uses line, or remove builds."));

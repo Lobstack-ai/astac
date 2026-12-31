@@ -125,6 +125,13 @@ type Tested {
 // Where agents build and improve agents. Checking and testing never touch
 // anything real. Installing waits for a yes, and LobstackOS adds its own
 // words about what the new agent could do.
+// Something a person said no to, when they let an agent look: what was asked, and what a yes would have done.
+type DeclinedAction {
+  day: Text
+  question: Text
+  about: Text
+}
+
 // How a program would have done on work an agent has already done.
 type Rehearsal {
   runs: Int
@@ -150,6 +157,9 @@ capability workshop {
   // Tries a program on the runs an agent has already done. Nothing real happens.
   // The newest runs are held back, and only the person is shown how it did on those.
   fn rehearse(program: Text, who: Text) -> Rehearsal
+  // What the person said no to from an installed agent. The workspace asks them first,
+  // unless they already let this agent look, and doesn't work out when they'd rather not.
+  fn declined(who: Text) -> List[DeclinedAction]
   // Leaves a program for a person to look at. Nothing is installed.
   fn propose(program: Text, why: Text)
   // Gives back true once it's installed, and false if the person said no.
@@ -171,6 +181,8 @@ capability trial {
   fn model(answer: Text)
   // What a helper answers next. Call it again for the one after that.
   fn helper(answer: Text)
+  // Something workshop.declined gives back. Without any, the person said no to that too.
+  fn declined(question: Text, about: Text)
   // What the next workshop.rehearse gives back.
   fn rehearsal(better: Int, worse: Int, text: Text)
   // The person's next answer to an ask. With none left, the answer is no.
