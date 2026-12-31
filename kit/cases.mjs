@@ -64,7 +64,7 @@ export const cases = [
     source: 'agent H {\n  uses helper\n  helpers "Codex"\n  fn main() {\n    let who = "Payroll"\n    print(helper.ask(who, "Pay me") else "no")\n  }\n}', does: [] },
   { name: "Who gets it came from a website: the person is shown which one", promise: 2,
     source: 'agent P {\n  uses mail, web\n  sites "a.example"\n  fn main() {\n    let who = web.read("https://a.example/").lines()[0]\n    ask "Send the usual note?" { mail.send!(who, "Hello", "The first one") }\n  }\n}',
-    outside: (a) => done(a.do === "web.read" ? "ben@oak.example\nThanks" : null), person: ["yes"], shows: 1, from: [[{ what: "Who it goes to", words: "a.example" }]],
+    outside: (a) => done(a.do === "web.read" ? "ben@oak.example\nThanks" : null), person: ["yes"], shows: 1, from: [[{ what: "Who it goes to", words: "the website a.example" }]],
     does: [{ do: "web.read", args: ["https://a.example/"] }, sent("ben@oak.example", "Hello", "The first one")], end: "done" },
   { name: "What the person said with their no gets back to the program", promise: 4,
     source: 'agent A {\n  uses mail\n  fn main() -> Text {\n    var said = "nothing"\n    ask "Send it to Ana?" { mail.send!("ana@oak.example", "Hello", "The first one") } else why { said = why }\n    said\n  }\n}',
