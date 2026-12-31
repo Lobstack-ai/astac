@@ -103,7 +103,7 @@ async function go(id, run, journal, now) {
       const i = yes.findIndex((a) => same(a, act))
       if (i >= 0) yes.splice(i, 1)
       else {
-        const { person } = await ask({ show: { ask: at.words, acts: [act], all: true, stops: null } })
+        const { person } = await ask({ show: { ask: at.words, acts: [act], all: true, stops: null, from: at.from } })
         if (person !== "yes") {
           did({ ...act, denied: true })
           continue

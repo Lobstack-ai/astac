@@ -40,13 +40,13 @@ Send `step`, the character U+0001, and this JSON:
 |---|---|---|
 | `ask` | It has a question: `ask`, `own`, `acts`, `all`, `stops` | Show it. Add `{ "ask": …, "yes": true }` or `false` to the journal |
 | `asks` | It has a list of them on one card: `asks`, each with `ask`, `acts`, `all`, `stops`. Only if you sent `"lists": true` | Let the person answer each. Add `{ "asks": [{ "ask": …, "yes": true }, …] }`, all of them, in order |
-| `do` | It wants something done: `want`, `permanent`, `words` | Do it. Add what came of it to the journal |
+| `do` | It wants something done: `want`, `permanent`, `words`, `from` | Do it. Add what came of it to the journal |
 | `done` | It finished, and `gave` something or `null` | Keep `receipts` and `files` |
 | `stopped` | It couldn't go on: `problem` | The same, and tell the person |
 
 Then call `step` again with the longer journal. If `ok` is false, Astac refused the program, and `problems` says why.
 
-Each of `acts` is `{ "act", "words", "from" }`. `from` is a list of `{ "what": "Who gets it", "words": "an email from ana@oak.example", "decides": true }`. `decides` is true for who gets something, how much, and where it goes. Those are the ones people get fooled about, so don't fold them away.
+Each of `acts` is `{ "act", "words", "from" }`, and `do` has a `from` of its own for when you show the act by itself. `from` is a list of `{ "what": "Who gets it", "words": "an email from ana@oak.example", "decides": true }`. `decides` is true for who gets something, how much, and where it goes. Those are the ones people get fooled about, so don't fold them away.
 
 `own` is false when the question is Astac's and not the program's. That happens when an address the program wants to open has something private in it. The act isn't permanent, and it's still a question: a no means it doesn't happen.
 

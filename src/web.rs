@@ -90,16 +90,21 @@ fn go(mode: &str, src: &str, answers: &str, day: &str, time: &str, agent: &str, 
         rt.trace.as_ref().map(|t| format!(",\"trace\":{}", t.json(&u.sources))).unwrap_or_default())
 }
 
-fn act_said(a: &interp::live::Act) -> String {
+/// Which parts of an act the program didn't write itself, and where they came from.
+fn came(a: &interp::live::Act) -> String {
     let from = a.came().iter().map(|c| format!("{{\"what\":{},\"words\":{},\"decides\":{}}}", q(&c.what), q(&c.words), c.decides)).collect::<Vec<_>>().join(",");
-    format!("{{\"act\":{},\"words\":{},\"from\":[{}]}}", interp::live::act_json(a), q(&a.words()), from)
+    format!("[{}]", from)
+}
+
+fn act_said(a: &interp::live::Act) -> String {
+    format!("{{\"act\":{},\"words\":{},\"from\":{}}}", interp::live::act_json(a), q(&a.words()), came(a))
 }
 
 /// What a paused run is waiting for, as the outside reads it.
 fn wanted(rt: &Runtime, w: &interp::live::Want) -> String {
     match w {
-        interp::live::Want::Do(a) => format!("\"state\":\"do\",\"want\":{},\"words\":{},\"permanent\":{},\"agent\":{}", interp::live::act_json(a), q(&a.words()),
-            a.what.split_once('.').is_some_and(|(c, o)| rt.is_permanent(c, o)), json::maybe(rt.agent.as_deref())),
+        interp::live::Want::Do(a) => format!("\"state\":\"do\",\"want\":{},\"words\":{},\"permanent\":{},\"agent\":{},\"from\":{}", interp::live::act_json(a), q(&a.words()),
+            a.what.split_once('.').is_some_and(|(c, o)| rt.is_permanent(c, o)), json::maybe(rt.agent.as_deref()), came(a)),
         interp::live::Want::Ask => format!("\"state\":\"ask\",\"ask\":{},\"own\":{},\"agent\":{},\"allows\":{},\"acts\":[{}],\"all\":{},\"stops\":{}", q(rt.waiting.as_deref().unwrap_or("")), rt.waiting_own,
             json::maybe(rt.waiting_who.as_deref()), json::list(&rt.waiting_allows),
             rt.waiting_acts.iter().map(act_said).collect::<Vec<_>>().join(","), rt.waiting_all, json::maybe(rt.waiting_stops.as_deref())),
