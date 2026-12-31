@@ -27,7 +27,7 @@ cargo test
   - Work in other apps: `unanswered` (Slack), `bug-details` (GitHub), `overdue` (Stripe), `notes-to-notion`, `bug-reports` (Linear).
   - Work with an agent outside the program: `announcer` (Claude writes, the program checks).
   - Agents that work on agents: `builder` makes them, `learner` improves itself, `coach` improves the others, `store-review` checks what people want to publish.
-- `jobs/`: 60 jobs in plain words with hidden tests, to see which model writes the best Astac. `node tools/jobs.mjs --self` checks them.
+- `jobs/`: 60 jobs in plain words with hidden tests, to see which model writes the best Astac. `node tools/jobs.mjs --self` checks them. The twelve in `jobs/new/` were written after the guide, and `tools/models/` runs all of them on models from other companies.
 - `examples/refused/`: programs the checker refuses on purpose, to show the rules.
 - `HOSTS.md` and `kit/`: how to run Astac in your own app, a small app that does, and a test kit that says whether yours gets it right. Drafts.
 - `PROMISE.md` and `compat/`: what 1.0 will promise, and the programs that hold us to it. `REVIEW.md` is for an outside security review.

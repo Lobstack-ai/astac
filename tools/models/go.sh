@@ -1,7 +1,8 @@
 # How well do models from other companies write Astac? Runs tools/jobs.mjs for
 # each of them on a machine at Hugging Face, and stops at a spending limit.
 #   image node:22, with HF_TOKEN, MODELS, RUNS, CAP and KEEP set:
-#   #   MODELS  [{"id":"openai/gpt-oss-120b","by":"coreweave","in":0.03,"out":0.17}], prices for a million tokens
+#     git clone https://github.com/Lobstack-ai/astac /w/astac && bash /w/astac/tools/models/go.sh
+#   MODELS  [{"id":"openai/gpt-oss-120b","by":"coreweave","in":0.03,"out":0.17}], prices for a million tokens
 #   KEEP    the private dataset every answer goes in, so each mark can be checked
 set -e
 cd /w
