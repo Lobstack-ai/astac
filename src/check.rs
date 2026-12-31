@@ -240,6 +240,11 @@ fn plain_name(s: &str) -> bool {
         && s.chars().all(|c| c.is_alphanumeric() || " .-_'’".contains(c)) && s.chars().any(|c| c.is_alphanumeric())
 }
 
+/// A file or folder, written plainly enough to put in the install question.
+fn plain_path(p: &str) -> bool {
+    p.len() <= 120 && !p.split('/').any(|x| x.is_empty() || x == "." || x == "..") && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/' | ' ')) && p.trim() == p
+}
+
 pub fn site_ok(host: &str, sites: &[String]) -> bool {
     sites.iter().any(|s| { let s = s.to_lowercase(); host == s || host.ends_with(&format!(".{}", s)) })
 }
@@ -411,6 +416,28 @@ impl Checker {
                     self.err(Diag::new(format!("\"{}\" isn't a website name.", s), *sp).help("Write just the name, like \"ecb.europa.eu\". It covers everything under that name."));
                 }
             }
+            if let Some((n, sp)) = a.ask_limit {
+                if !(1..=crate::explain::MOST_ASKS).contains(&n) {
+                    self.err(Diag::new(format!("An agent can ask from 1 to {} times in one run.", crate::explain::MOST_ASKS), sp).help("To ask about a whole list at once, use ask each. It counts as one."));
+                }
+            }
+            for (c, sp) in &a.carries {
+                if c.cap == "files" {
+                    if !uses.iter().any(|u| u == "files") {
+                        self.err(Diag::new(format!("{} can't read files, so none can go in an address.", a.name), *sp).help("Add files to its uses line, or remove this."));
+                    } else if c.path.is_empty() || !plain_path(&c.path) {
+                        self.err(Diag::new(format!("\"{}\" isn't a file or folder this agent can read.", c.path), *sp).help("Name it the way files.read does, like \"cities.txt\"."));
+                    }
+                } else if c.cap == "start" {
+                    if a.runs.as_ref().and_then(|r| when(&r.0)).is_none_or(|w| w.hands().is_none()) {
+                        self.err(Diag::new("Nothing is handed to this agent when it starts.", *sp).help("start is for an agent with a runs line like \"when a row is added to Leads\"."));
+                    }
+                } else if !(matches!(c.cap.as_str(), "mail" | "calendar" | "code" | "helper") || prog.caps.iter().any(|x| x.app && x.name == c.cap)) {
+                    self.err(Diag::new(format!("{} isn't something that can go in an address.", c.cap), *sp).help("Name a file or folder in quotes, or mail, calendar, code, helper, start, or one of its connected apps."));
+                } else if !uses.iter().any(|u| *u == c.cap) {
+                    self.err(Diag::new(format!("{} doesn't use {}, so nothing from it can go in an address.", a.name, c.cap), *sp).help(format!("Add {} to its uses line, or remove this.", c.cap)));
+                }
+            }
             let helps = uses.iter().any(|u| u == "helper");
             if helps && a.helpers.is_empty() {
                 let at = a.uses.iter().find(|(n, _)| n == "helper").unwrap().1;
@@ -519,6 +546,10 @@ impl Checker {
                     self.err(Diag::new(format!("{} can't be on {}'s team, because it opens {} and {} can't.", n, a.name, site, a.name), *s)
                         .help(format!("Add \"{}\" to {}'s sites line.", site, a.name)));
                 }
+            }
+            for (c, _) in t.carries.iter().filter(|c| !a.carries.iter().any(|x| crate::explain::covers(&x.0, &c.0))) {
+                self.err(Diag::new(format!("{} can't be on {}'s team, because it can put {} in the addresses it opens on {} and {} can't.", n, a.name, crate::explain::carried(c), c.site, a.name), *s)
+                    .help(format!("Add the same words after with on {}'s sites line, where people see them before they install it.", a.name)));
             }
             let helpers: Vec<String> = a.helpers.iter().map(|h| h.0.clone()).collect();
             for (h, _) in t.helpers.iter().filter(|h| !helper_ok(&h.0, &helpers)) {
@@ -1059,7 +1090,21 @@ impl Checker {
             }
             Expr::NewMap(k, v, s) => self.resolve(&TypeExpr::Map(Box::new(k.clone()), Box::new(v.clone()), *s)),
             Expr::Match { subject, arms, els, span } => self.match_(subject, arms, els.as_ref(), *span, ctx),
-            Expr::Ask { question, then, els, .. } => {
+            Expr::Ask { each, question, then, els, why, .. } => {
+                let loops = ctx.loops;
+                if let Some((var, iter)) = each {
+                    let item = match self.expr(iter, ctx) {
+                        Ty::List(t) => *t,
+                        Ty::Unknown => Ty::Unknown,
+                        other => {
+                            self.err(Diag::new(format!("ask each goes through a list, but this is {}.", other), iter.span()));
+                            Ty::Unknown
+                        }
+                    };
+                    ctx.scopes.push(HashMap::new());
+                    ctx.declare(var, item, false);
+                    ctx.loops += 1;
+                }
                 let q = self.expr(question, ctx);
                 if q != Ty::Text && q != Ty::Unknown {
                     self.err(Diag::new(format!("ask needs a question in Text, but this is {}.", q), question.span()));
@@ -1067,13 +1112,24 @@ impl Checker {
                 ctx.asks += 1;
                 let tt = self.block(then, ctx);
                 ctx.asks -= 1;
-                match els {
+                let gives = match els {
                     Some(b) => {
+                        ctx.scopes.push(HashMap::new());
+                        if let Some(w) = why {
+                            ctx.declare(w, Ty::Text, false);
+                        }
                         let et = self.block(b, ctx);
+                        ctx.scopes.pop();
                         if fits(&tt, &et) { join(tt, et) } else { Ty::Nothing }
                     }
                     None => Ty::Nothing,
+                };
+                if each.is_some() {
+                    ctx.scopes.pop();
+                    ctx.loops = loops;
+                    return Ty::Nothing;
                 }
+                gives
             }
         }
     }

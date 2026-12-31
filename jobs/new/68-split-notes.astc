@@ -1,0 +1,33 @@
+// Make an agent called Splitter. "notes.md" has parts that each start with a
+// line like "# Shopping". It saves each part to its own file,
+// "notes/Shopping.txt", with the lines under it and without the "# " line.
+// What comes before the first such line is left out. A part with nothing under
+// it gets no file. If two parts have the same name, the second is left out.
+agent Splitter {
+  uses files
+  fn put(name: Text, body: List[Text]) {
+    let text = body.join("\n").trim()
+    if name == "" or text == "" or files.exists("notes/{name}.txt") { return }
+    files.save("notes/{name}.txt", text)
+  }
+  fn main() {
+    var name = ""
+    var body: List[Text] = []
+    for l in files.read("notes.md").lines() {
+      if l.starts_with("# ") {
+        put(name, body)
+        name = l.drop(2).trim()
+        body = []
+      } else { body.push(l) }
+    }
+    put(name, body)
+  }
+}
+// ---- hidden tests ----
+test "one file for each part" {
+  trial.file("notes.md", "Intro\n# Shopping\nmilk\neggs\n# Empty\n# Work\ncall Bo\n# Shopping\nagain")
+  Splitter.run()
+  expect trial.read("notes/Shopping.txt").trim() == "milk\neggs"
+  expect trial.read("notes/Work.txt").trim() == "call Bo"
+  expect not trial.did("files.save \"notes/Empty.txt\"")
+}

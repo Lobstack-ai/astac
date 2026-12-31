@@ -39,7 +39,7 @@ function through(run) {
   for (let n = 0; ; n++) {
     const s = step(run, run.journal.slice(0, n))
     assert.ok(s.ok, JSON.stringify(s))
-    wants.push(s.state === "do" ? { do: s.want, permanent: s.permanent } : s.state === "ask" ? { ask: s.ask, acts: s.acts.map((a) => a.act), all: s.all } : { state: s.state, gave: s.gave ?? null, receipts: s.receipts })
+    wants.push(s.state === "do" ? { do: s.want, permanent: s.permanent } : s.state === "ask" ? { ask: s.ask, acts: s.acts.map((a) => a.act), all: s.all, ...(s.acts.some((a) => a.from.length) ? { from: s.acts.map((a) => a.from) } : {}) } : s.state === "asks" ? { asks: s.asks.map((q) => ({ ask: q.ask, acts: q.acts.map((a) => a.act), all: q.all })) } : { state: s.state, gave: s.gave ?? null, receipts: s.receipts })
     if (s.state === "done" || s.state === "stopped") {
       assert.equal(n, run.journal.length, "it ended before the run did")
       return wants

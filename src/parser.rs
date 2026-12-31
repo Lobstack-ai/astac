@@ -439,7 +439,7 @@ impl Parser {
         let start = self.expect(&Tok::Agent, "agent")?;
         let (name, _) = self.ident("an agent name")?;
         self.expect(&Tok::LBrace, "'{'")?;
-        let mut a = AgentDecl { name, uses: vec![], spend_limit: None, model_limit: None, team: vec![], builds: vec![], sites: vec![], helpers: vec![], runs: None, fns: vec![], span: start };
+        let mut a = AgentDecl { name, uses: vec![], spend_limit: None, model_limit: None, ask_limit: None, carries: vec![], team: vec![], builds: vec![], sites: vec![], helpers: vec![], runs: None, fns: vec![], span: start };
         while !self.at(&Tok::RBrace) {
             match self.peek() {
                 Tok::Uses => {
@@ -448,21 +448,22 @@ impl Parser {
                 }
                 Tok::Limit => {
                     let s = self.bump().span;
-                    if self.word("model") {
+                    if self.word("model") || self.word("asks") {
+                        let what = if self.word("model") { "model" } else { "asks" };
                         self.bump();
                         let Tok::Int(n) = *self.peek() else {
-                            return Err(Diag::new("Expected how many questions, like: limit model 20 per run.", self.span()));
+                            return Err(Diag::new(format!("Expected how many questions, like: limit {} 20 per run.", what), self.span()));
                         };
                         self.bump();
                         self.expect(&Tok::Per, "per run")?;
                         if !self.word("run") {
-                            return Err(Diag::new("Expected run, like: limit model 20 per run.", self.span()));
+                            return Err(Diag::new(format!("Expected run, like: limit {} 20 per run.", what), self.span()));
                         }
                         self.bump();
-                        a.model_limit = Some((n, s.to(self.prev_span())));
+                        *(if what == "model" { &mut a.model_limit } else { &mut a.ask_limit }) = Some((n, s.to(self.prev_span())));
                         continue;
                     }
-                    self.expect(&Tok::Spend, "spend or model, like: limit spend $500 per run")?;
+                    self.expect(&Tok::Spend, "spend, model or asks, like: limit spend $500 per run")?;
                     let amt = match self.peek().clone() {
                         Tok::Money(c) => {
                             self.bump();
@@ -482,6 +483,23 @@ impl Parser {
                     self.bump();
                     loop {
                         a.sites.push(self.plain_text("a website in quotes, like \"ecb.europa.eu\"")?);
+                        if self.word("with") {
+                            self.bump();
+                            let site = a.sites.last().unwrap().0.clone();
+                            loop {
+                                let (cap, path, at) = if let Tok::Text(_) = self.peek() {
+                                    let (p, s) = self.plain_text("a file or folder in quotes")?;
+                                    ("files".to_string(), p, s)
+                                } else {
+                                    let (n, s) = self.ident("what may go in the address: a file in quotes, or mail, calendar, code, helper, start or an app")?;
+                                    (n, String::new(), s)
+                                };
+                                a.carries.push((Carry { site: site.clone(), cap, path }, at));
+                                if !self.eat(&Tok::And) {
+                                    break;
+                                }
+                            }
+                        }
                         if !self.eat(&Tok::Comma) {
                             break;
                         }
@@ -987,11 +1005,26 @@ impl Parser {
             }
             Tok::Ask => {
                 self.bump();
+                let each = if self.word("each") && matches!(self.peek_at(1), Tok::Ident(_)) && matches!(self.peek_at(2), Tok::In) {
+                    self.bump();
+                    let (var, _) = self.ident("a name for each item")?;
+                    self.bump();
+                    Some((var, Box::new(self.expr_no_record()?)))
+                } else {
+                    None
+                };
                 let q = self.expr_no_record()?;
                 let then = self.block()?;
-                let els = if self.eat(&Tok::Else) { Some(self.block()?) } else { None };
+                let (mut els, mut why) = (None, None);
+                if self.eat(&Tok::Else) {
+                    // `else why { … }`: what the person said with their no.
+                    if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::LBrace) {
+                        why = Some(self.ident("a name for what the person said")?.0);
+                    }
+                    els = Some(self.block()?);
+                }
                 let end = els.as_ref().map(|b| b.span).unwrap_or(then.span);
-                Ok(Expr::Ask { question: Box::new(q), then, els, span: t.span.to(end) })
+                Ok(Expr::Ask { each, question: Box::new(q), then, els, why, span: t.span.to(end) })
             }
             Tok::Match => {
                 self.bump();

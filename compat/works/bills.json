@@ -1,0 +1,56 @@
+{
+ "agents": [
+  {
+   "name": "Bills",
+   "uses": [
+    "mail",
+    "pay",
+    "memory",
+    "notify"
+   ],
+   "can": [
+    "read email",
+    "pay people, up to $2,000.00 per run",
+    "keep notes for itself",
+    "send you notifications"
+   ],
+   "asksFirst": [
+    "send money"
+   ],
+   "lookups": [],
+   "careful": false,
+   "asks": 20,
+   "carries": [],
+   "sites": [],
+   "helpers": [],
+   "limit": "$2,000.00",
+   "modelLimit": 0,
+   "team": [],
+   "members": [],
+   "declined": false,
+   "whole": [],
+   "builds": [],
+   "runs": "every friday at 9:00",
+   "cron": "0 9 * * 5",
+   "tests": 3,
+   "needs": [],
+   "on": null,
+   "packages": [],
+   "apps": []
+  }
+ ],
+ "tests": [
+  {
+   "name": "one card for all of them, and each is its own yes",
+   "ok": true
+  },
+  {
+   "name": "what was said no to isn't asked again",
+   "ok": true
+  },
+  {
+   "name": "mail that isn't a bill is left alone",
+   "ok": true
+  }
+ ]
+}

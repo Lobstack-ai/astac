@@ -41,9 +41,10 @@ test "pays only after a yes" {
 
 ## Agent lines
 - `uses files, mail`: what it can touch. Required for each capability it calls.
-- `sites "ecb.europa.eu"`: the only websites it can open. Required with `web`.
+- `sites "ecb.europa.eu"`: the only websites it can open. Required with `web`. An address with something in it from a file, an email or an app asks the person every time, because it tells the website. When that's the job, say what goes there and it doesn't ask: `sites "wttr.in" with "cities.txt"`, or `with mail`, `calendar`, `code`, `helper`, `start` (what started it) or an app's name, joined by `and`. The person sees it before they install.
 - `limit spend $500 per run`: required if another agent is going to install it and it uses `pay`.
 - `limit model 20 per run`: the most questions it can ask a model. Without this line it's 100.
+- `limit asks 40 per run`: the most times it can stop and ask the person. Without this line it's 20, and going over stops the run. For a list, `ask each` counts as one, so use that before a higher limit.
 - `runs "every weekday at 8:00"`: when it starts by itself, always in quotes. Leave it out unless the job says when. Also `runs "every day at 7:30"`, `runs "every Friday at 16:00"`, `runs "every hour"`. Or when something happens, and then `main` can take what happened:
   - `runs "when mail arrives"` with `fn main(email: Email)`. Put `mail` on the `uses` line
   - `runs "when a file is added to invoices"` with `fn main(path: Text)`, like `"invoices/a.txt"`
@@ -51,7 +52,7 @@ test "pays only after a yes" {
   - `runs "when https://ecb.europa.eu/rates changes"`, a page on its `sites`, with `fn main(page: Text)`. Put `web` on the `uses` line
 
   It can't save into the folder that starts it. Going through what's already there is different: then `main` takes nothing, and calls `mail.inbox()` or `files.list(…)` itself.
-- `team Reader, Writer`: agents it can hand work to with `Reader.run(…)`. This agent's own `uses` and `sites` must include everything theirs do. A yes given to this agent doesn't count for them: each one asks for itself. Use a team when one part reads what strangers write, such as mail or websites, and another part sends, pays or changes something: then what a stranger wrote never reaches the part that can act on it, except as the words you pass along. Give each one only what its part needs, and write a test that starts with the lead.
+- `team Reader, Writer`: agents it can hand work to with `Reader.run(…)`. This agent's own `uses` and `sites` must include everything theirs do. A yes given to this agent doesn't count for them: each one asks for itself. Use a team when one part reads what strangers write, such as mail or websites, and another part sends, pays or changes something: then what a stranger wrote reaches the part that can act only as the words you pass along, and the card still says where those came from. Give each one only what its part needs, and write a test that starts with the lead.
 - `builds with files, notify`: the most it can give to agents it builds with `workshop`.
 
 ## Values
@@ -75,6 +76,9 @@ fn say(s: State) -> Text {
 }
 ```
 - A `match` has to cover every choice, or end with `else { … }`. On Text, Int, Money or Bool it compares with plain values and needs the `else`.
+- `ask each inv in invoices "Pay {inv.vendor} {inv.amount}?" { pay.send!(…) } else { … }` is one card for a whole list, and the person ticks the ones they want. Use it instead of an `ask` inside a `for`. The list has to be ready before it, and nothing for one item can depend on what happened for another. It gives nothing back.
+- `ask "Send it?" { … } else why { … }`: `why` is what the person said with their no, as Text, and often `""`.
+- After three times no to the same thing in one run, asking again is a no by itself.
 - `if x > 3 { … } else { … }`, `while …`, `for x in list { … }`, `for f in files.list("a") else [] { … }`, `for i in 0..10 { … }` (0 to 9), `break`, `continue`, `return`.
 - `and`, `or`, `not`. Comparisons don't chain: write `a < b and b < c`.
 - The last line of a function is what it gives back. An `ask` with an `else` can be that line too: `ask "Go?" { …` then `"yes"` as the last line of each part. There are no functions inside functions.
@@ -108,14 +112,14 @@ app slack {
 }
 ```
   The names and what each one takes have to be the app's own, so look them up first (`describe_app` in Lobstack). Anything that isn't only reading needs `!`. Everything an action takes has to be given, so leave out what's optional when you declare it. A reading action gives back `Data`.
-- `workshop`: `guide() check(program) test(program) agents() program(name) past(name) rehearse(program, name) declined(name) propose(program, why) install!(program, why)`. `check` gives `ok`, `problems`, `summary`, `needs`, `permanent`. `test` gives `ok`, `passed`, `failed`, `text`. `past` gives a list with `day`, `time`, `who`, `action`, `detail` and `status`, which is `Allowed`, `You approved`, `Declined`, `Blocked`, or `Stopped` for a run that broke off, with `detail` like `line 12`. For any other agent, `detail` is empty otherwise. `rehearse` tries a program on runs that agent already did, with nothing real happening, and gives `runs`, `same`, `better`, `worse`, `different`, `unknown`, `text`. It doesn't work out when no runs are kept. `declined` gives what the person said no to from an agent, a list with `day`, `question` and `about`, once they let this agent look. It doesn't work out when they'd rather not, so write `workshop.declined(name) else []`. An agent that calls it can only use `workshop, model, memory, notify, clock`, can't have a `builds` line, and can't save notes after it has looked. `install!` gives true or false.
+- `workshop`: `guide() check(program) test(program) agents() program(name) past(name) rehearse(program, name) dropped(program, name) declined(name) propose(program, why) install!(program, why)`. `check` gives `ok`, `problems`, `summary`, `needs`, `permanent`. `test` gives `ok`, `passed`, `failed`, `text`. `past` gives a list with `day`, `time`, `who`, `action`, `detail` and `status`, which is `Allowed`, `You approved`, `Declined`, `Blocked`, or `Stopped` for a run that broke off, with `detail` like `line 12`. For any other agent, `detail` is empty otherwise. `rehearse` tries a program on runs that agent already did, with nothing real happening, and gives `runs`, `same`, `better`, `worse`, `different`, `unknown`, `text`. It doesn't work out when no runs are kept. `dropped` gives, in words, every check an installed agent makes before something permanent that this program doesn't, and the person sees the same list. `declined` gives what the person said no to from an agent, a list with `day`, `question`, `about` and `why`, once they let this agent look. It doesn't work out when they'd rather not, so write `workshop.declined(name) else []`. An agent that calls it can only use `workshop, model, memory, notify, clock`, can't have a `builds` line, and can't save notes after it has looked. `install!` gives true or false.
 
 ## Tests
 A test runs in a made-up world. Nothing in it is real, an `ask` with no answer set up is a no, and a `model.answer` or `helper.ask` with no answer set up doesn't work out.
-- Set up: `trial.file(path, text) trial.mail(from, subject, body) trial.page(address, text) trial.event(title, day, time) trial.code(command, ok, text) trial.model(answer) trial.helper(answer) trial.app(action, answer) trial.yes() trial.no() trial.today(day) trial.remember(agent, name, text)`
+- Set up: `trial.file(path, text) trial.mail(from, subject, body) trial.page(address, text) trial.event(title, day, time) trial.code(command, ok, text) trial.model(answer) trial.helper(answer) trial.app(action, answer) trial.yes() trial.no() trial.no_because(why) trial.today(day) trial.remember(agent, name, text)`
 - What an app sends back is JSON in raw text: `trial.app("slack.list_channels", """{"channels": []}""")`. `trial.data(json)` makes Data to start an agent with a row. What was done reads like `trial.did("slack.post_message channel_id C1, text Hello")`.
 - For agents that build agents: `trial.installed(program) trial.past(agent, action, detail, status) trial.rehearsal(better, worse, text) trial.declined(question, about)`
-- Each `trial.yes()` or `trial.no()` answers one `ask`, in order. `workshop.install!` takes two: LobstackOS asks once more, in its own words.
+- Each `trial.yes()` or `trial.no()` answers one `ask`, in order, and one item of an `ask each`. `workshop.install!` takes two: LobstackOS asks once more, in its own words.
 - The day is 2026-01-05 and the time 09:00. `trial.today(day)` changes the day. The time can't be changed.
 - Each `X.run()` in a test is a run of its own: its limits start again, and what it saved is still there.
 - Run the agent: `Ledger.run()`, with whatever its `main` takes, like `Urgent.run(Email { from: "ana@a.com", subject: "Hi", body: "" })`. It gives back what `main` gives back.

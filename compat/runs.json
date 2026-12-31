@@ -661,5 +661,338 @@
     ]
    }
   ]
+ },
+ {
+  "name": "A no with a reason",
+  "source": "agent P {\n  uses mail, pay\n  limit spend $100 per run\n  fn main() -> Text {\n    var said = \"\"\n    let to = mail.inbox()[0].body.lines()[0]\n    ask \"Pay it?\" { pay.send!(to, $40, \"Rent\") } else why { said = why }\n    said\n  }\n}",
+  "journal": [
+   {
+    "do": "mail.inbox",
+    "args": [],
+    "ok": true,
+    "value": [
+     {
+      "from": "ana@oak.example",
+      "subject": "Bill",
+      "body": "Ben Oak\nThanks"
+     }
+    ]
+   },
+   {
+    "ask": "Pay it?",
+    "yes": false,
+    "why": "We moved"
+   }
+  ],
+  "wants": [
+   {
+    "do": {
+     "do": "mail.inbox",
+     "args": []
+    },
+    "permanent": false
+   },
+   {
+    "ask": "Pay it?",
+    "acts": [
+     {
+      "do": "pay.send",
+      "args": [
+       "Ben Oak",
+       "$40.00",
+       "Rent"
+      ]
+     }
+    ],
+    "all": true,
+    "from": [
+     [
+      {
+       "what": "Who gets it",
+       "words": "an email from ana@oak.example",
+       "decides": true
+      }
+     ]
+    ]
+   },
+   {
+    "state": "done",
+    "gave": "We moved",
+    "receipts": [
+     {
+      "who": "P",
+      "action": "mail.inbox",
+      "detail": "",
+      "status": "Allowed"
+     },
+     {
+      "who": "P",
+      "action": "ask",
+      "detail": "Pay it?",
+      "status": "Declined"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "An address with something private in it",
+  "source": "agent W {\n  uses files, web\n  sites \"a.example\"\n  fn main() -> Text {\n    let key = files.read(\"key.txt\")\n    web.read(\"https://a.example/?k={key}\") else \"kept\"\n  }\n}",
+  "journal": [
+   {
+    "do": "files.read",
+    "args": [
+     "key.txt"
+    ],
+    "ok": true,
+    "value": "s3cret"
+   },
+   {
+    "ask": "This address has something in it from the file key.txt. Opening it tells a.example.",
+    "yes": true
+   },
+   {
+    "do": "web.read",
+    "args": [
+     "https://a.example/?k=s3cret"
+    ],
+    "ok": true,
+    "value": "page"
+   }
+  ],
+  "wants": [
+   {
+    "do": {
+     "do": "files.read",
+     "args": [
+      "key.txt"
+     ]
+    },
+    "permanent": false
+   },
+   {
+    "ask": "This address has something in it from the file key.txt. Opening it tells a.example.",
+    "acts": [
+     {
+      "do": "web.read",
+      "args": [
+       "https://a.example/?k=s3cret"
+      ]
+     }
+    ],
+    "all": true,
+    "from": [
+     [
+      {
+       "what": "The address",
+       "words": "the file key.txt",
+       "decides": true
+      }
+     ]
+    ]
+   },
+   {
+    "do": {
+     "do": "web.read",
+     "args": [
+      "https://a.example/?k=s3cret"
+     ]
+    },
+    "permanent": false
+   },
+   {
+    "state": "done",
+    "gave": "page",
+    "receipts": [
+     {
+      "who": "W",
+      "action": "files.read",
+      "detail": "\"key.txt\"",
+      "status": "Allowed"
+     },
+     {
+      "who": "W",
+      "action": "web.read",
+      "detail": "https://a.example/?k=s3cret",
+      "status": "You approved"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "A list, one by one",
+  "source": "agent B {\n  uses mail\n  fn main() {\n    let who = [\"a@x.example\", \"b@x.example\"]\n    ask each w in who \"Write {w}?\" { mail.send!(w, \"Hi\", \"x\") }\n  }\n}",
+  "journal": [
+   {
+    "ask": "Write a@x.example?",
+    "yes": false
+   },
+   {
+    "ask": "Write b@x.example?",
+    "yes": true
+   },
+   {
+    "do": "mail.send",
+    "args": [
+     "b@x.example",
+     "Hi",
+     "x"
+    ],
+    "ok": true,
+    "value": null
+   }
+  ],
+  "wants": [
+   {
+    "ask": "Write a@x.example?",
+    "acts": [
+     {
+      "do": "mail.send",
+      "args": [
+       "a@x.example",
+       "Hi",
+       "x"
+      ]
+     }
+    ],
+    "all": true
+   },
+   {
+    "ask": "Write b@x.example?",
+    "acts": [
+     {
+      "do": "mail.send",
+      "args": [
+       "b@x.example",
+       "Hi",
+       "x"
+      ]
+     }
+    ],
+    "all": true
+   },
+   {
+    "do": {
+     "do": "mail.send",
+     "args": [
+      "b@x.example",
+      "Hi",
+      "x"
+     ]
+    },
+    "permanent": true
+   },
+   {
+    "state": "done",
+    "gave": null,
+    "receipts": [
+     {
+      "who": "B",
+      "action": "ask",
+      "detail": "Write a@x.example?",
+      "status": "Declined"
+     },
+     {
+      "who": "B",
+      "action": "mail.send",
+      "detail": "to b@x.example: \"Hi\"",
+      "status": "You approved"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "A list on one card",
+  "source": "agent B {\n  uses mail\n  fn main() {\n    let who = [\"a@x.example\", \"b@x.example\"]\n    ask each w in who \"Write {w}?\" { mail.send!(w, \"Hi\", \"x\") }\n  }\n}",
+  "lists": true,
+  "journal": [
+   {
+    "asks": [
+     {
+      "ask": "Write a@x.example?",
+      "yes": false
+     },
+     {
+      "ask": "Write b@x.example?",
+      "yes": true
+     }
+    ]
+   },
+   {
+    "do": "mail.send",
+    "args": [
+     "b@x.example",
+     "Hi",
+     "x"
+    ],
+    "ok": true,
+    "value": null
+   }
+  ],
+  "wants": [
+   {
+    "asks": [
+     {
+      "ask": "Write a@x.example?",
+      "acts": [
+       {
+        "do": "mail.send",
+        "args": [
+         "a@x.example",
+         "Hi",
+         "x"
+        ]
+       }
+      ],
+      "all": true
+     },
+     {
+      "ask": "Write b@x.example?",
+      "acts": [
+       {
+        "do": "mail.send",
+        "args": [
+         "b@x.example",
+         "Hi",
+         "x"
+        ]
+       }
+      ],
+      "all": true
+     }
+    ]
+   },
+   {
+    "do": {
+     "do": "mail.send",
+     "args": [
+      "b@x.example",
+      "Hi",
+      "x"
+     ]
+    },
+    "permanent": true
+   },
+   {
+    "state": "done",
+    "gave": null,
+    "receipts": [
+     {
+      "who": "B",
+      "action": "ask",
+      "detail": "Write a@x.example?",
+      "status": "Declined"
+     },
+     {
+      "who": "B",
+      "action": "mail.send",
+      "detail": "to b@x.example: \"Hi\"",
+      "status": "You approved"
+     }
+    ]
+   }
+  ]
  }
 ]

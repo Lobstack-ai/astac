@@ -33,6 +33,8 @@ pub struct Act {
 pub enum Want {
     Do(Act),
     Ask,
+    /// Several questions, for one card. See waiting_list.
+    AskList,
 }
 
 #[derive(Default)]
@@ -43,6 +45,8 @@ pub struct Live {
     /// Asks the outside and waits for its answer, when the run can keep its place while it waits.
     /// Without it the run stops at the first thing it wants, and starts over with the answer.
     pub host: Option<Host>,
+    /// Whoever runs it can show several questions on one card. Otherwise they come one by one.
+    pub lists: bool,
     /// How much of the output and the receipts the outside has been told about.
     pub told: (usize, usize, Option<u64>),
     /// For going through a kept run again (rehearse.rs).
@@ -59,16 +63,16 @@ pub const MAX_RUN: usize = 100_000;
 
 pub fn val_json(v: &Val) -> String {
     match v {
-        Val::Int(n) => n.to_string(),
-        Val::Float(x) => if x.is_finite() { x.to_string() } else { "null".into() },
+        Val::Int(n, _) => n.to_string(),
+        Val::Float(x, _) => if x.is_finite() { x.to_string() } else { "null".into() },
         // An amount travels as words, so nobody downstream rounds it.
-        Val::Money(c) => json::q(&money(*c)),
-        Val::Text(t) => json::q(t),
+        Val::Money(c, _) => json::q(&money(*c)),
+        Val::Text(t, _) => json::q(t),
         Val::Bool(b) => b.to_string(),
         Val::Nothing => "null".into(),
         Val::List(l) => format!("[{}]", l.iter().map(val_json).collect::<Vec<_>>().join(",")),
         Val::Record(_, f) => format!("{{{}}}", f.iter().map(|(k, v)| format!("{}:{}", json::q(k), val_json(v))).collect::<Vec<_>>().join(",")),
-        Val::Data(j) => j.to_string(),
+        Val::Data(j, _) => j.to_string(),
         Val::Map(m) => format!("{{{}}}", m.iter().map(|(k, v)| format!("{}:{}", json::q(&k.val().to_string()), val_json(v))).collect::<Vec<_>>().join(",")),
         other => json::q(&other.to_string()),
     }
@@ -86,7 +90,7 @@ pub(super) fn same(a: &Json, v: &[Val]) -> bool {
 /// What came back, as the type the action gives. None if it isn't that.
 fn read_value(what: &str, j: &Json) -> Option<Val> {
     let texts = |name: &str, keys: &[&str], j: &Json| -> Option<Val> {
-        Some(Val::Record(name.into(), keys.iter().map(|k| Some((k.to_string(), Val::Text(j.get(k).str()?.to_string())))).collect::<Option<_>>()?))
+        Some(Val::Record(name.into(), keys.iter().map(|k| Some((k.to_string(), Val::Text(j.get(k).str()?.to_string(), OWN)))).collect::<Option<_>>()?))
     };
     let list = |f: &dyn Fn(&Json) -> Option<Val>| -> Option<Val> {
         if let Json::List(l) = j { l.iter().map(f).collect::<Option<Vec<_>>>().map(Val::List) } else { None }
@@ -94,21 +98,27 @@ fn read_value(what: &str, j: &Json) -> Option<Val> {
     match what {
         "mail.inbox" => list(&|x| texts("Email", &["from", "subject", "body"], x)),
         "calendar.events" => list(&|x| texts("Event", &["title", "day", "time"], x)),
-        "files.list" => list(&|x| Some(Val::Text(x.str()?.to_string()))),
-        "files.read" | "web.read" | "model.answer" | "helper.ask" => Some(Val::Text(j.str()?.to_string())),
+        "files.list" => list(&|x| Some(Val::Text(x.str()?.to_string(), OWN))),
+        "files.read" | "web.read" | "model.answer" | "helper.ask" => Some(Val::Text(j.str()?.to_string(), OWN)),
         "files.exists" => if let Json::Bool(b) = j { Some(Val::Bool(*b)) } else { None },
-        "workshop.declined" => list(&|x| texts("DeclinedAction", &["day", "question", "about"], x)),
+        "workshop.declined" => list(&|x| match texts("DeclinedAction", &["day", "question", "about"], x)? {
+            Val::Record(n, mut f) => {
+                f.push(("why".into(), Val::Text(x.get("why").str().unwrap_or("").to_string(), OWN)));
+                Some(Val::Record(n, f))
+            }
+            v => Some(v),
+        }),
         "workshop.rehearse" => {
-            let n = |k: &str| if let Json::Num(x) = j.get(k) { Some(Val::Int(*x as i64)) } else { None };
+            let n = |k: &str| if let Json::Num(x) = j.get(k) { Some(Val::Int(*x as i64, OWN)) } else { None };
             let mut f: Vec<(String, Val)> = vec![];
             for k in ["runs", "same", "better", "worse", "different", "unknown"] {
                 f.push((k.into(), n(k)?));
             }
-            f.push(("text".into(), Val::Text(j.get("text").str()?.to_string())));
+            f.push(("text".into(), Val::Text(j.get("text").str()?.to_string(), OWN)));
             Some(Val::Record("Rehearsal".into(), f))
         }
         "code.run" => match j.get("ok") {
-            Json::Bool(b) => Some(Val::Record("Outcome".into(), vec![("ok".into(), Val::Bool(*b)), ("text".into(), Val::Text(j.get("text").str()?.to_string()))])),
+            Json::Bool(b) => Some(Val::Record("Outcome".into(), vec![("ok".into(), Val::Bool(*b)), ("text".into(), Val::Text(j.get("text").str()?.to_string(), OWN))])),
             _ => None,
         },
         _ => Some(Val::Nothing),
@@ -123,16 +133,16 @@ pub fn email(j: &Json) -> Option<Val> {
 pub fn app_value(a: &OpSig, j: &Json) -> Val {
     match &a.ret {
         None => Val::Nothing,
-        Some(TypeExpr::Named(n, _)) if n == "Text" => Val::Text(Val::Data(j.clone()).to_string()),
+        Some(TypeExpr::Named(n, _)) if n == "Text" => Val::Text(Val::Data(j.clone(), OWN).to_string(), OWN),
         Some(TypeExpr::Named(n, _)) if n == "Nothing" => Val::Nothing,
-        _ => Val::Data(j.clone()),
+        _ => Val::Data(j.clone(), OWN),
     }
 }
 
 /// Reading changes nothing, so it can also happen while working out what a yes would do.
 pub fn only_reads(cap: &str, op: &str) -> bool {
     matches!((cap, op), ("files", "list" | "read" | "exists") | ("mail", "inbox") | ("web", "read") | ("calendar", "events") | ("clock", _)
-        | ("memory", "read" | "names") | ("workshop", "guide" | "check" | "test" | "agents" | "program" | "past"))
+        | ("memory", "read" | "names") | ("workshop", "guide" | "check" | "test" | "agents" | "program" | "past" | "dropped"))
 }
 
 /// Whether the outside does this one. The rest is worked out right here.
@@ -144,6 +154,47 @@ pub fn outside(cap: &str) -> bool {
 pub const AHEAD: &str = "\u{0}ahead";
 
 const CHANGED: &str = "This program isn't doing what it did before it stopped to wait, so Astac won't carry on. Start it again.";
+
+/// What a person said with their no, when they said something.
+fn reason(j: &Json) -> String {
+    if *j.get("yes") == Json::Bool(true) { String::new() } else { super::cut(j.get("why").str().unwrap_or(""), 500) }
+}
+
+/// The parts of a kept run one by one, however they were asked.
+pub fn one_by_one(journal: &[Json]) -> Vec<Json> {
+    journal.iter().flat_map(|j| if let Json::List(l) = j.get("asks") { l.clone() } else { vec![j.clone()] }).collect()
+}
+
+/// Where one part of an act came from.
+pub struct Came {
+    /// "Who gets it"
+    pub what: String,
+    /// "an email from ana@a.com"
+    pub words: String,
+    /// It decides who or how much, and isn't only something that's said.
+    pub decides: bool,
+}
+
+impl Act {
+    /// The parts of it the program didn't write itself.
+    pub fn came(&self) -> Vec<Came> {
+        let own: &[(&str, &[usize], bool)] = match self.what.as_str() {
+            "mail.send" => &[("Who it goes to", &[0], true), ("What it says", &[1, 2], false)],
+            "pay.send" => &[("Who gets it", &[0], true), ("How much", &[1], true), ("The note", &[2], false)],
+            "web.send" => &[("The address", &[0], true), ("What is sent", &[1], false)],
+            "web.read" => &[("The address", &[0], true)],
+            "calendar.invite" => &[("Who is invited", &[0], true), ("The event", &[1, 2, 3], false)],
+            "calendar.remove" => &[("The event", &[0, 1], true)],
+            "files.write" => &[("Which file", &[0], true), ("What goes in it", &[1], false)],
+            "files.delete" => &[("Which file", &[0], true)],
+            "code.push" => &[("The message", &[0], false)],
+            _ => &[],
+        };
+        let from = |at: &[usize]| at.iter().filter_map(|i| self.args.get(*i)).fold(crate::origin::OWN, |f, v| f.and(&v.from()));
+        let app = self.names.iter().enumerate().map(|(i, n)| (explain::first_up(&n.replace('_', " ")), from(&[i]), self.args.get(i).is_some_and(|v| v.to_string().chars().count() <= 80)));
+        own.iter().map(|(n, at, d)| (n.to_string(), from(at), *d)).chain(app).filter(|x| !x.1.own()).map(|(what, f, decides)| Came { what, words: f.words(), decides }).collect()
+    }
+}
 
 impl<'p> Runtime<'p> {
     /// The next answer from the journal, or stop and say what's wanted.
@@ -172,16 +223,29 @@ impl<'p> Runtime<'p> {
         Err(Ctrl::Fail(Diag::new(WAITING, span)))
     }
 
-    pub(super) fn ask_live(&mut self, q: &str, span: Span) -> R<bool> {
+    pub(super) fn ask_live(&mut self, q: &str, span: Span) -> R<Said> {
         let j = self.next(Want::Ask, span)?;
         match (j.get("ask").str(), j.get("yes")) {
             (Some(a), Json::Bool(yes)) if a == q => {
                 let rule = j.get("rule").str().map(|s| s.to_string());
                 self.by_rule = rule.filter(|_| !*yes);
-                Ok(*yes)
+                Ok((*yes, reason(&j)))
             }
             _ => fail(CHANGED, span),
         }
+    }
+
+    /// `{ "asks": [{ "ask": "…", "yes": true }, …] }`: an answer for each, in the same order.
+    pub(super) fn ask_live_list(&mut self, qs: &[Question], span: Span) -> R<Vec<Said>> {
+        let j = self.next(Want::AskList, span)?;
+        let said = j.get("asks").list();
+        if said.len() != qs.len() {
+            return fail(CHANGED, span);
+        }
+        said.iter().zip(qs).map(|(j, q)| match (j.get("ask").str(), j.get("yes")) {
+            (Some(a), Json::Bool(yes)) if a == q.ask => Ok((*yes, reason(j))),
+            _ => fail(CHANGED, span),
+        }).collect()
     }
 
     pub(super) fn do_live(&mut self, act: Act, app: Option<&OpSig>, span: Span) -> R<Val> {

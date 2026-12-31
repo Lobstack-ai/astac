@@ -130,6 +130,8 @@ type DeclinedAction {
   day: Text
   question: Text
   about: Text
+  // What they said with their no. Often empty.
+  why: Text
 }
 
 // How a program would have done on work an agent has already done.
@@ -157,6 +159,8 @@ capability workshop {
   // Tries a program on the runs an agent has already done. Nothing real happens.
   // The newest runs are held back, and only the person is shown how it did on those.
   fn rehearse(program: Text, who: Text) -> Rehearsal
+  // What an installed agent checks before something permanent that this program doesn't, in words.
+  fn dropped(program: Text, who: Text) -> List[Text]
   // What the person said no to from an installed agent. The workspace asks them first,
   // unless they already let this agent look, and doesn't work out when they'd rather not.
   fn declined(who: Text) -> List[DeclinedAction]
@@ -188,6 +192,8 @@ capability trial {
   // The person's next answer to an ask. With none left, the answer is no.
   fn yes()
   fn no()
+  // A no with a reason, for else why { … }.
+  fn no_because(why: Text)
   fn today(day: Text)
   fn remember(who: Text, name: Text, text: Text)
   // What an agent has saved with memory.save.

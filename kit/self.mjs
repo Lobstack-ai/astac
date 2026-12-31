@@ -12,8 +12,8 @@ const wasm = fileURLToPath(new URL("../target/wasm32-unknown-unknown/release/ast
 process.env.ASTAC_WASM ??= wasm
 
 const broken = [
-  ["never asks", 'const { person } = await ask({ show: { ask: at.ask, acts, all: at.all, stops: at.stops } })', 'const person = "yes"'],
-  ["takes silence for a yes", 'yes: person === "yes" })', 'yes: person !== "no" })'],
+  ["never asks", 'const { person, why } = await ask({ show: { ask: at.ask, acts, all: at.all, stops: at.stops, from: at.acts.flatMap((a) => a.from) } })', 'const person = "yes", why = ""'],
+  ["takes silence for a yes", 'yes: person === "yes", ...', 'yes: person !== "no", ...'],
   ["shows the question and not what it does", "acts, all: at.all, stops", "acts: [], all: at.all, stops"],
   ["shows other words than the program's", "show: { ask: at.ask,", 'show: { ask: "Continue?",'],
   ["says it showed everything when it couldn't", "all: at.all, stops", "all: true, stops"],
@@ -39,6 +39,9 @@ const broken = [
   ["goes by the rules there were when it started", "await go(first.carryOn.id, start, journal, first.carryOn)", "await go(first.carryOn.id, start, journal, { day: first.carryOn.day, time: first.carryOn.time })"],
   ["goes by the clock when it started", "await go(first.carryOn.id, start, journal, first.carryOn)", "await go(first.carryOn.id, start, journal, { ...first.carryOn, day: start.day, time: start.time })"],
   ["carries on when it can't read the rules", 'if (!r.ok) return { say: "refuse", rule: "Your rules", why: "Your rules can\'t be read, so it wasn\'t done." }', 'if (!r.ok) return { say: "fine" }'],
+  ["doesn't say who came up with the payee", ", from: at.acts.flatMap((a) => a.from)", ""],
+  ["keeps the reason to itself", '...(person !== "yes" && why ? { why } : {})', ""],
+  ["answers for the person when nothing is permanent", "// The person sees the question and", "if (!at.own) { did({ ask: at.ask, yes: true }); continue }\n      // The person sees the question and"],
   ["stops half way", 'if (at.state === "ask") {', 'if (at.state === "ask") {\n      process.exit(1)'],
 ]
 

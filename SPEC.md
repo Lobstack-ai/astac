@@ -1,4 +1,4 @@
-# Astac 0.9: the language of LobstackOS
+# Astac 0.10: the language of LobstackOS
 
 Astac was called Lob until December 24, 2026. Files end in `.astc`.
 
@@ -37,11 +37,21 @@ On top of the three rules, an agent can declare `limit spend $500 per run` and `
 
 **Exactly what will happen** (new in 0.4). Before it asks, Astac works out what a yes would do, without doing it, and the card shows it in full: the email's text, the amount and who gets it. If part of it depends on something that hasn't happened yet, the card says there may be more.
 
+**Where the words came from** (new in 0.10). Every text, number and amount remembers what it was read from: an email and who sent it, a file, a website, an app, the calendar, a model, a helper, or what started the agent. It keeps that through anything a program does to it, through a team, and through what an agent remembers. When who gets something, or how much, came from outside the program, the card says so: `Who gets it: from an email from billing@fly.io`. The exact act comes first on the card, and the program's own question second.
+
+**What this doesn't do.** It follows words, not choices. `if email.body.contains("yes") { … }` leaves no mark on what happens inside. A list doesn't say where its length came from. And a file says only that something was in it, not where the program that saved it had it from.
+
+**A list on one card** (new in 0.10). `ask each inv in invoices "Pay {inv.vendor} {inv.amount}?" { … }` asks about everything in the list at once, and the person ticks the ones they want. Everything has to be known before it asks: the block for one item can't depend on what happened for another, and it gives nothing back. Each item is a yes or a no of its own.
+
+**A no with a reason** (new in 0.10). `else why { … }` gets what the person said with their no, as text. It's often `""`. It is only words: it can't answer the next question.
+
+**How often it can ask** (new in 0.10). 20 times per run, or what `limit asks 40 per run` says, up to 200. Going over stops the run. An `ask each` counts once. A person who said no three times to the same action for the same person isn't asked about it again in that run: it's a no.
+
 **Payments you allow ahead of time** (new in 0.4). Off until a person turns it on, for one installed agent and one payee, up to an amount each time and an amount each day: `astac allow Ledger Fly.io --each '$50' --day '$100'`. Someone new always asks, and so does anything over either amount. It applies only when payments are all a yes would do. Sending, deleting and everything else permanent asks every time. No program can see or change these, and the receipt says **Your permission**. In the Lobstack app, the agent's own wallet rules decide instead.
 
 ## 2. Receipts
 
-Every capability action is recorded: when it happened, which agent did it, what it did, and whether it was **Allowed** (nothing permanent), **You approved**, **Your permission**, **Declined** or **Blocked**. For real, one that was tried and didn't work is **Failed**, and one that was cut off in the middle is **Not known** (new in 0.9). `astac run` prints the receipts at the end, and `--receipts file.json` saves them. These are the same receipts the Lobstack app shows.
+Every capability action is recorded: when it happened, which agent did it, what it did, and whether it was **Allowed** (nothing permanent), **You approved**, **Your permission**, **Declined** or **Blocked**. For real, one that was tried and didn't work is **Failed**, and one that was cut off in the middle is **Not known** (new in 0.9). Receipts kept in a folder carry a fingerprint, worked out from the line and the fingerprint before it (new in 0.10), so changing, removing or moving one shows. `astac receipts Ledger` checks them and prints the last fingerprint. Somebody who can change the file could work them all out again, so keep that last one somewhere else and give it with `--since`. `astac run` prints the receipts at the end, and `--receipts file.json` saves them. These are the same receipts the Lobstack app shows.
 
 ## 3. The language
 
@@ -131,7 +141,7 @@ An agent is a named program with a `uses` line, an optional spend limit, and a `
 
 **Two more lines an agent can have** (new in 0.2)
 
-- `sites "ecb.europa.eu"` lists the only websites it can open. An agent that uses `web` must have this line, and any other site is refused before it starts.
+- `sites "ecb.europa.eu"` lists the only websites it can open. An agent that uses `web` must have this line, and any other site is refused before it starts. Opening an address tells the website what's in it, so one with something the program read from a file, an email or anywhere else private asks first (new in 0.10). When that is the job, the line says what goes there, and the person sees it before they install: `sites "wttr.in" with "cities.txt"`. After `with` comes a file, `mail`, `calendar`, `code`, `helper`, `start` for what started it, or a connected app, joined by `and`. What came from a website or a model doesn't count as private.
 - `runs "every weekday at 8:00"` says when it runs by itself. A run on a timer still stops at every `ask`.
 
 **Starting when something happens** (new in 0.5). `runs` can also say what starts an agent. Its `main` can take what happened.
@@ -182,8 +192,9 @@ The `workshop` capability lets an agent read a guide to Astac, check and test pr
 3. An agent building others can give them only what its own `builds with files, notify` line says, and never `workshop`. People see that line before they install it. It can't loosen an agent that holds something outside that line.
 4. An agent installed by another agent needs tests, and a limit if it can pay.
 5. A new version has to pass the tests the installed one passes. Those tests belong to the person, so an agent can't pass by making them, or the helpers only they use, easier.
-6. `install!` needs a yes like every `!`. Then LobstackOS asks again in its own words, worked out from the code: what the agent could do, what's new, how much changed and who wrote it.
-7. Every version is kept, with who made it and why. A person can go back to any of them.
+6. A new version that checks less than the old one before something permanent says which check is gone (new in 0.10): an `if` that's gone or lets more through, a payee or address that used to be fixed. It's worked out from both programs, without asking either. `workshop.dropped(program, who)` tells the author the same.
+7. `install!` needs a yes like every `!`. Then LobstackOS asks again in its own words, worked out from the code: what the agent could do, what's new, how much changed and who wrote it.
+8. Every version is kept, with who made it and why. A person can go back to any of them.
 
 Agents, their notes and their receipts are kept in `.astac` inside the folder. The `files` capability can't open it. `memory` is private to each agent. When an agent looks at another's receipts it sees what kind of action and whether it was approved, never the details.
 
@@ -227,6 +238,7 @@ app slack {
 - The three rules hold as they do for everything else. An action that isn't marked `!` can only read.
 - `astac explain` and the install question name every action: "read from Slack (list channels)", and "post message in Slack" among what it asks first. Reading one more thing is a new power, so an agent changing itself can't add it.
 - What an action takes can be Text, Int, Float, Bool, `Data`, a type of your own made of those, or a List or Map of them.
+- Looking something up tells the app what was looked for. If that can come from somewhere else, such as an email, `astac explain` and the install question say so (new in 0.10). It doesn't ask each time.
 - What comes back is `Data`: `issue.text("user.login")`, `found.list("issues")`. A part that isn't there is an ordinary miss, so `else` covers it. `Text` as the answer gives all of it as it came.
 - Whoever runs the program matches the declarations with the real app before it's installed. A declaration is a claim, and the language can't know whether it's true.
 - From the command line an app is files in the folder, like everything else: `apps/slack.list_channels.json` is what it answers, and what's sent is added to `apps/slack.sent.txt`.
@@ -264,7 +276,7 @@ rule "No email outside the company after 6 pm" {
 | `clock` | `today()`, `time()` |
 | `memory` (0.3) | `save(name, text)`, `read(name)`, `names()`, `forget(name)`. Kept between runs |
 | `notify` (0.3) | `tell(text)`. Doesn't wait for an answer |
-| `workshop` (0.3) | `guide()`, `check(program)`, `test(program)`, `rehearse(program, who)` (0.6), `declined(who)` (0.9), `agents()`, `program(who)`, `past(who)`, `propose(program, why)`, `install!(program, why)` |
+| `workshop` (0.3) | `guide()`, `check(program)`, `test(program)`, `rehearse(program, who)` (0.6), `declined(who)` (0.9), `dropped(program, who)` (0.10), `agents()`, `program(who)`, `past(who)`, `propose(program, why)`, `install!(program, why)` |
 | `trial` (0.3) | Only in tests. See `astac guide` |
 | `web` (0.2) | `read(address)`, `send!(address, text)`. Only the sites on the `sites` line |
 | `calendar` (0.2) | `events(day)`, `add(title, day, time)`, `invite!(who, title, day, time)`, `remove!(title, day)` |
@@ -301,6 +313,7 @@ astac run digest.astc --folder ./northwind run it, asking on the terminal
 astac install digest.astc --folder ./desk  install it, or a new version of it
 astac start Digest --folder ./desk          run an installed agent
 astac agents, history and restore           see versions and go back
+astac receipts Digest                       see that nobody changed its receipts (0.10)
 astac allow and disallow                    payments that don't need to ask
 astac rules, rules <file> and rules off      what every agent here is held to
 astac server                                for editors: the language server protocol (0.9)

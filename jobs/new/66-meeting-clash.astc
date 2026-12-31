@@ -1,0 +1,35 @@
+// Make an agent called Clash. Its main takes a day like "2026-01-06". It looks
+// at my calendar for that day and tells me about every two events that start
+// at the same time, like "09:00: Dentist and Standup", in the order they are
+// in the calendar. When nothing clashes it says nothing. Its main gives back
+// how many clashes there are.
+agent Clash {
+  uses calendar, notify
+  fn main(day: Text) -> Int {
+    let all = calendar.events(day)
+    var n = 0
+    for i in 0..all.len() {
+      for j in i + 1..all.len() {
+        if all[i].time == all[j].time {
+          notify.tell("{all[i].time}: {all[i].title} and {all[j].title}")
+          n += 1
+        }
+      }
+    }
+    n
+  }
+}
+// ---- hidden tests ----
+test "finds the clash" {
+  trial.event("Standup", "2026-01-06", "09:00")
+  trial.event("Lunch", "2026-01-06", "12:00")
+  trial.event("Dentist", "2026-01-06", "09:00")
+  trial.event("Other day", "2026-01-07", "12:00")
+  expect Clash.run("2026-01-06") == 1
+  expect trial.did("notify.tell \"09:00: Dentist and Standup\"")
+}
+test "a quiet day" {
+  trial.event("Lunch", "2026-01-06", "12:00")
+  expect Clash.run("2026-01-06") == 0
+  expect not trial.did("notify.tell")
+}

@@ -1,0 +1,30 @@
+// Make an agent called Watch. "log.txt" gets longer over time. Each time the
+// agent runs it tells me about every line that has "ERROR" in it and that it
+// hasn't told me about before, one message for each line, with the line as it
+// is. The log is never made shorter. Its main gives back how many it told me
+// about.
+agent Watch {
+  uses files, memory, notify
+  fn main() -> Int {
+    let lines = files.read("log.txt").lines()
+    let seen = parse_int(memory.read("seen") else "0") else 0
+    var n = 0
+    for l in lines.drop(seen) {
+      if l.contains("ERROR") {
+        notify.tell(l)
+        n += 1
+      }
+    }
+    memory.save("seen", "{lines.len()}")
+    n
+  }
+}
+// ---- hidden tests ----
+test "each one once" {
+  trial.file("log.txt", "ok\nERROR disk\nok")
+  expect Watch.run() == 1
+  expect Watch.run() == 0
+  trial.file("log.txt", "ok\nERROR disk\nok\nERROR disk\nfine\nERROR net")
+  expect Watch.run() == 2
+  expect trial.did("notify.tell \"ERROR net\"")
+}

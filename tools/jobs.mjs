@@ -16,6 +16,8 @@
 //                 checker and its own tests said, never what the hidden tests are
 //   --only 07,12  just these
 //   --out x.json  keep the marks
+//   --dir jobs/new  other jobs. These were written after the guide, and the guide
+//                   isn't changed because of how anybody does on them
 //
 // A writer sees the guide and the job, and nothing else. If a command answers
 // with JSON that has `result` and `total_cost_usd`, the cost is added up.
@@ -40,11 +42,12 @@ Answer with the program only.`;
 if (!existsSync(astac)) throw new Error('Build it first: cargo build --release');
 const work = mkdtempSync(join(tmpdir(), 'astac-jobs-'));
 const only = arg('only')?.split(',');
-const jobs = readdirSync(join(root, 'jobs'))
+const from = join(root, arg('dir') ?? 'jobs');
+const jobs = readdirSync(from)
   .filter((f) => f.endsWith('.astc') && (!only || only.includes(f.slice(0, 2))))
   .sort()
   .map((f) => {
-    const all = readFileSync(join(root, 'jobs', f), 'utf8');
+    const all = readFileSync(join(from, f), 'utf8');
     const [answer, tests] = all.split(MARK);
     const words = [];
     for (const line of all.split('\n')) {

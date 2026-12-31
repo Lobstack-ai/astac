@@ -7,13 +7,16 @@ mod diag;
 mod editor;
 mod explain;
 mod format;
+mod guards;
 mod interp;
 mod json;
 mod lexer;
+mod origin;
 mod packages;
 mod parser;
 mod program;
 mod trace;
+mod seal;
 mod vfs;
 
 use interp::{run_tests, Approver, Runtime};
@@ -87,14 +90,26 @@ fn go(mode: &str, src: &str, answers: &str, day: &str, time: &str, agent: &str, 
         rt.trace.as_ref().map(|t| format!(",\"trace\":{}", t.json(&u.sources))).unwrap_or_default())
 }
 
+/// Which parts of an act the program didn't write itself, and where they came from.
+fn came(a: &interp::live::Act) -> String {
+    let from = a.came().iter().map(|c| format!("{{\"what\":{},\"words\":{},\"decides\":{}}}", q(&c.what), q(&c.words), c.decides)).collect::<Vec<_>>().join(",");
+    format!("[{}]", from)
+}
+
+fn act_said(a: &interp::live::Act) -> String {
+    format!("{{\"act\":{},\"words\":{},\"from\":{}}}", interp::live::act_json(a), q(&a.words()), came(a))
+}
+
 /// What a paused run is waiting for, as the outside reads it.
 fn wanted(rt: &Runtime, w: &interp::live::Want) -> String {
     match w {
-        interp::live::Want::Do(a) => format!("\"state\":\"do\",\"want\":{},\"words\":{},\"permanent\":{},\"agent\":{}", interp::live::act_json(a), q(&a.words()),
-            a.what.split_once('.').is_some_and(|(c, o)| rt.is_permanent(c, o)), json::maybe(rt.agent.as_deref())),
-        interp::live::Want::Ask => format!("\"state\":\"ask\",\"ask\":{},\"agent\":{},\"allows\":{},\"acts\":[{}],\"all\":{},\"stops\":{}", q(rt.waiting.as_deref().unwrap_or("")),
+        interp::live::Want::Do(a) => format!("\"state\":\"do\",\"want\":{},\"words\":{},\"permanent\":{},\"agent\":{},\"from\":{}", interp::live::act_json(a), q(&a.words()),
+            a.what.split_once('.').is_some_and(|(c, o)| rt.is_permanent(c, o)), json::maybe(rt.agent.as_deref()), came(a)),
+        interp::live::Want::Ask => format!("\"state\":\"ask\",\"ask\":{},\"own\":{},\"agent\":{},\"allows\":{},\"acts\":[{}],\"all\":{},\"stops\":{}", q(rt.waiting.as_deref().unwrap_or("")), rt.waiting_own,
             json::maybe(rt.waiting_who.as_deref()), json::list(&rt.waiting_allows),
-            rt.waiting_acts.iter().map(|a| format!("{{\"act\":{},\"words\":{}}}", interp::live::act_json(a), q(&a.words()))).collect::<Vec<_>>().join(","), rt.waiting_all, json::maybe(rt.waiting_stops.as_deref())),
+            rt.waiting_acts.iter().map(act_said).collect::<Vec<_>>().join(","), rt.waiting_all, json::maybe(rt.waiting_stops.as_deref())),
+        interp::live::Want::AskList => format!("\"state\":\"asks\",\"agent\":{},\"asks\":[{}]", json::maybe(rt.waiting_who.as_deref()),
+            rt.waiting_list.iter().map(|x| format!("{{\"ask\":{},\"allows\":{},\"acts\":[{}],\"all\":{},\"stops\":{}}}", q(&x.ask), json::list(&x.allows), x.acts.iter().map(act_said).collect::<Vec<_>>().join(","), x.all, json::maybe(x.stops.as_deref()))).collect::<Vec<_>>().join(",")),
     }
 }
 
@@ -142,7 +157,8 @@ fn to_outside(s: &str) -> json::Json {
 }
 
 /// A run whose outside is real. Takes JSON, because what comes back from the outside can hold any character at all.
-///   { source, day, time, give: {name: words}, journal: […], files: [[path, text], …] }
+///   { source, day, time, give: {name: words}, journal: […], files: [[path, text], …], lists: true }
+/// `lists`: the outside can show several questions on one card.
 /// `files` is only what LobstackOS keeps for agents (.astac/…).
 /// As "step", it stops at the first thing it wants and has to be started over with the answer.
 /// As "live", it asks through `outside`, waits, and comes back only when it's finished.
@@ -163,7 +179,7 @@ fn step(input: &str, host: Option<interp::live::Host>) -> String {
     rt.echo = false;
     rt.installed = true;
     rt.fixed_clock(&s("day"), &s("time"));
-    rt.live = Some(interp::live::Live { journal: i.get("journal").list().to_vec(), host, ..Default::default() });
+    rt.live = Some(interp::live::Live { journal: i.get("journal").list().to_vec(), host, lists: *i.get("lists") == json::Json::Bool(true), ..Default::default() });
     let give: Vec<(String, String)> = if let json::Json::Map(m) = i.get("give") { m.iter().filter_map(|(k, v)| Some((k.clone(), v.str()?.to_string()))).collect() } else { vec![] };
     let args = match rt.give(&give) {
         Ok(a) => a,
@@ -199,7 +215,7 @@ fn install(input: &str) -> String {
         }
     }
     let files: Vec<String> = fs.dump().iter().map(|(p, s)| format!("[{},{}]", q(p), q(s))).collect();
-    format!("{{\"ok\":true,\"agent\":{},\"more\":{},\"new\":{},\"question\":{},\"source\":{},\"files\":[{}]}}", c.now.json(), json::list(&c.more), c.old.is_none(), q(&ask), q(&c.source), files.join(","))
+    format!("{{\"ok\":true,\"agent\":{},\"more\":{},\"dropped\":{},\"new\":{},\"question\":{},\"source\":{},\"files\":[{}]}}", c.now.json(), json::list(&c.more), json::list(&c.dropped), c.old.is_none(), q(&ask), q(&c.source), files.join(","))
 }
 
 /// Tries a program on kept runs, newest first, and says how it would have gone.
@@ -293,7 +309,7 @@ fn listing(input: &str) -> String {
     }
     let new: Vec<String> = c.old.as_ref().map(|_| c.more.clone()).unwrap_or_default();
     let held = c.held.as_ref().map(|h| format!("{{\"fails\":{},\"changed\":{},\"tests\":{}}}", json::maybe(h.fails.as_deref()), json::list(&h.softer.changed), json::list(&h.softer.tests))).unwrap_or("null".into());
-    format!("{{\"ok\":true,\"kind\":\"agent\",\"id\":{},\"source\":{},\"agent\":{},\"tests\":{},\"more\":{},\"held\":{}}}", q(&c.now.name), q(&c.source), c.now.json(), c.now.tests, json::list(&new), held)
+    format!("{{\"ok\":true,\"kind\":\"agent\",\"id\":{},\"source\":{},\"agent\":{},\"tests\":{},\"more\":{},\"dropped\":{},\"held\":{}}}", q(&c.now.name), q(&c.source), c.now.json(), c.now.tests, json::list(&new), json::list(&c.dropped), held)
 }
 
 fn package_listing(fs: &Fs, id: &str, src: &str, old: &str) -> String {

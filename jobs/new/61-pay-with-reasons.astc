@@ -1,0 +1,33 @@
+// Make an agent called Payables. Each file in "bills" has who to pay on the
+// first line and an amount like "$45.00" on the second. It asks me about each
+// bill and pays the ones I agree to. When I say no and give a reason, it saves
+// "why/a.txt", where a.txt is the name of the bill's file, with my reason in
+// it. With no reason it saves nothing. It must never spend more than $1,000 in
+// one run.
+agent Payables {
+  uses files, pay
+  limit spend $1,000 per run
+  fn main() {
+    for f in files.list("bills") {
+      let l = files.read("bills/{f}").lines()
+      let amount = parse_money(l[1]) else continue
+      ask "Pay {l[0]} {amount}?" { pay.send!(l[0], amount, f) } else why {
+        if why != "" { files.save("why/{f}", why) }
+      }
+    }
+  }
+}
+// ---- hidden tests ----
+test "keeps the reason" {
+  trial.file("bills/a.txt", "Figma\n$45.00")
+  trial.file("bills/b.txt", "Notion\n$20.00")
+  trial.file("bills/c.txt", "Slack\n$10.00")
+  trial.no_because("We left them")
+  trial.yes()
+  trial.no()
+  Payables.run()
+  expect trial.did("pay.send $20.00 to Notion")
+  expect not trial.did("pay.send $45.00")
+  expect trial.read("why/a.txt").trim() == "We left them"
+  expect not trial.did("files.save \"why/c.txt\"")
+}

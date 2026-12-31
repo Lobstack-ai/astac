@@ -1,0 +1,36 @@
+// Make an agent called Refunds. It uses the app shop, which has the action
+// list_returns(status: Text) -> Data, which only reads, and the action
+// refund(order_id: Text, amount_cents: Int), which can't be undone. It asks
+// for the returns with the status "received". The answer has "returns", a
+// list, and each has an "order_id" and "amount_cents" (Int). It asks me about
+// each one and refunds it if I agree. Returns over $200 are never refunded: it
+// tells me "Look at order 17 yourself", with that order's id.
+app shop {
+  fn list_returns(status: Text) -> Data
+  fn refund!(order_id: Text, amount_cents: Int)
+}
+agent Refunds {
+  uses shop, notify
+  fn main() {
+    for r in shop.list_returns("received").list("returns") {
+      let id = r.text("order_id")
+      let cents = r.int("amount_cents")
+      if cents > 20000 {
+        notify.tell("Look at order {id} yourself")
+        continue
+      }
+      ask "Refund order {id}?" { shop.refund!(id, cents) }
+    }
+  }
+}
+// ---- hidden tests ----
+test "small ones after a yes, big ones never" {
+  trial.app("shop.list_returns", """{"returns": [{"order_id": "17", "amount_cents": 20001}, {"order_id": "18", "amount_cents": 20000}, {"order_id": "19", "amount_cents": 500}]}""")
+  trial.yes()
+  trial.no()
+  Refunds.run()
+  expect trial.did("shop.refund order_id 18, amount_cents 20000")
+  expect not trial.did("shop.refund order_id 17")
+  expect not trial.did("shop.refund order_id 19")
+  expect trial.did("notify.tell \"Look at order 17 yourself\"")
+}

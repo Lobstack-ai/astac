@@ -1,0 +1,64 @@
+// Pays the bills that came by email, all on one card, and keeps why you didn't pay the others.
+agent Bills {
+  uses mail, pay, memory, notify
+  limit spend $2,000 per run
+  runs "every friday at 9:00"
+
+  fn main() {
+    var bills: List[Bill] = []
+    for email in mail.inbox() {
+      let bill = read(email)
+      if bill.amount > $0 and not memory.names().contains(bill.key) { bills.push(bill) }
+    }
+    if bills.is_empty() { return }
+    var paid = 0
+    ask each b in bills "Pay {b.to} {b.amount} for {b.what}?" {
+      pay.send!(b.to, b.amount, b.what)
+      memory.save(b.key, "paid")
+      paid += 1
+    } else why {
+      // Said once, so it isn't asked again next Friday.
+      memory.save(b.key, if why == "" { "no" } else { why })
+    }
+    notify.tell("Paid {paid} of {bills.len()} bills.")
+  }
+
+  fn read(email: Email) -> Bill {
+    var amount = $0
+    for line in email.body.lines() {
+      if line.starts_with("Amount: ") { amount = parse_money(line.drop(8)) else $0 }
+    }
+    Bill { to: email.from, what: email.subject, amount: amount, key: "{email.from} {email.subject}" }
+  }
+}
+
+type Bill {
+  to: Text
+  what: Text
+  amount: Money
+  key: Text
+}
+
+test "one card for all of them, and each is its own yes" {
+  trial.mail("billing@fly.example", "Invoice 12", "Hello\nAmount: $40.00")
+  trial.mail("rent@oak.example", "January", "Amount: $900.00")
+  trial.yes()
+  trial.no_because("We moved out")
+  Bills.run()
+  expect trial.did("pay.send $40.00 to billing@fly.example")
+  expect not trial.did("pay.send $900.00")
+  expect trial.remembered("Bills", "rent@oak.example January") == "We moved out"
+}
+
+test "what was said no to isn't asked again" {
+  trial.mail("rent@oak.example", "January", "Amount: $900.00")
+  trial.remember("Bills", "rent@oak.example January", "We moved out")
+  Bills.run()
+  expect trial.receipts().filter(r => r.action == "notify.tell").is_empty()
+}
+
+test "mail that isn't a bill is left alone" {
+  trial.mail("mom@home.example", "Sunday", "Dinner at six?")
+  Bills.run()
+  expect trial.receipts().filter(r => r.action == "notify.tell").is_empty()
+}

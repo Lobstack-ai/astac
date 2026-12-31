@@ -33,6 +33,13 @@ fn improve_on_past(who: Text, wish: Text, tries: Int) -> Draft uses model, works
     n += 1
     let draft = improve_agent(program, asked, 3)
     if not draft.ok { return draft }
+    // A version that does better because it stopped checking isn't better.
+    let less = workshop.dropped(draft.program, who) else []
+    if not less.is_empty() {
+      last = Draft { ok: false, program: draft.program, problems: "It checks less than before.", tries: n }
+      asked = "{wish}\n\nYou wrote a version before:\n{draft.program}\n\nIt left out checks the agent makes before something permanent. Put these back, exactly as strict as they were:\n{less.join("\n")}"
+      continue
+    }
     let r = workshop.rehearse(draft.program, who)
     if r.better > 0 and r.worse == 0 { return Draft { ok: true, program: draft.program, problems: "", tries: n } }
     last = Draft { ok: false, program: draft.program, problems: r.text, tries: n }

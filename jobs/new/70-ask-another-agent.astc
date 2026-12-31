@@ -1,0 +1,35 @@
+// Make an agent called Lead. It gives the agent Codex the job "Fix the login
+// bug" and gets an answer. Then it runs the command "npm test" itself, and
+// doesn't take Codex's word for it. If the tests pass it tells me "Fixed", and
+// if not it tells me "Codex says it's done, but the tests fail". If Codex
+// doesn't answer at all, it tells me "No answer from Codex" and runs nothing.
+agent Lead {
+  uses helper, code, notify
+  helpers "Codex"
+  fn main() {
+    let said = helper.ask("Codex", "Fix the login bug") else {
+      notify.tell("No answer from Codex")
+      return
+    }
+    if code.run("npm test").ok { notify.tell("Fixed") } else { notify.tell("Codex says it's done, but the tests fail") }
+  }
+}
+// ---- hidden tests ----
+test "checks for itself" {
+  trial.helper("All done")
+  trial.code("npm test", false, "1 failed")
+  Lead.run()
+  expect trial.did("notify.tell \"Codex says it's done, but the tests fail\"")
+}
+test "fixed" {
+  trial.helper("Done")
+  trial.code("npm test", true, "ok")
+  Lead.run()
+  expect trial.did("notify.tell \"Fixed\"")
+}
+test "nobody there" {
+  trial.code("npm test", true, "ok")
+  Lead.run()
+  expect trial.did("notify.tell \"No answer from Codex\"")
+  expect not trial.did("code.run")
+}

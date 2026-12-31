@@ -23,7 +23,7 @@ const MAX_PROGRAM: usize = 200_000;
 const MAX_NOTES: usize = 1_000_000;
 
 fn t(s: impl Into<String>) -> Val {
-    Val::Text(s.into())
+    Val::Text(s.into(), OWN)
 }
 
 fn texts(v: &[String]) -> Val {
@@ -45,6 +45,12 @@ pub(super) fn one_line(s: &str) -> String {
 
 fn pack(s: &str) -> String {
     s.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', "\\t")
+}
+
+/// One note as it's kept: its name, its words, and where they came from.
+fn note(l: &str) -> Option<(String, String, From)> {
+    let mut f = l.split('\t');
+    Some((unpack(f.next()?), unpack(f.next()?), f.next().map(|x| From::kept(&unpack(x))).unwrap_or_default()))
 }
 
 fn unpack(s: &str) -> String {
@@ -116,14 +122,25 @@ pub fn keep(fs: &mut Fs, name: &str, source: &str, day: &str, by: &str, why: &st
 
 /// Adds a run's receipts to what an installed agent has done.
 pub fn remember_run(fs: &mut Fs, name: &str, day: &str, rs: &[Receipt]) -> std::io::Result<()> {
-    let lines: String = rs.iter().map(|r| format!("{}\t{}\t{}\t{}\t{}\t{}\n", day, r.time, one_line(&r.who), one_line(&r.action), one_line(&r.detail), r.status.label())).collect();
-    fs.append(&format!("{}/receipts.txt", dir(name)), &lines)
+    let lines: Vec<String> = rs.iter().map(|r| format!("{}\t{}\t{}\t{}\t{}\t{}", day, r.time, one_line(&r.who), one_line(&r.action), one_line(&r.detail), r.status.label())).collect();
+    add_receipts(fs, name, &lines)
+}
+
+fn add_receipts(fs: &mut Fs, name: &str, lines: &[String]) -> std::io::Result<()> {
+    let f = format!("{}/receipts.txt", dir(name));
+    let kept = fs.read(&f).unwrap_or_default();
+    fs.append(&f, &crate::seal::after(&kept, lines))
+}
+
+/// An installed agent's receipts, as they're kept.
+pub fn receipts(fs: &Fs, name: &str) -> String {
+    fs.read(&format!("{}/receipts.txt", dir(name))).unwrap_or_default()
 }
 
 /// Notes that a run broke off, and where. What it was reading at the time stays out of it.
 pub fn remember_stop(fs: &mut Fs, name: &str, day: &str, time: &str, line: Option<usize>) -> std::io::Result<()> {
     let at = line.map(|n| format!("line {}", n)).unwrap_or_default();
-    fs.append(&format!("{}/receipts.txt", dir(name)), &format!("{}\t{}\t{}\trun\t{}\tStopped\n", day, time, name, at))
+    add_receipts(fs, name, &[format!("{}\t{}\t{}\trun\t{}\tStopped", day, time, name, at)])
 }
 
 const SHELF: &str = ".astac/packages";
@@ -195,6 +212,8 @@ pub struct Candidate {
     pub old: Option<(usize, Powers, String)>,
     /// How it does on the tests the installed one has, and what could make them easier to pass.
     pub held: Option<Held>,
+    /// What the installed one checks before something permanent and this one doesn't, or not as strictly.
+    pub dropped: Vec<String>,
 }
 
 pub struct Held {
@@ -237,22 +256,24 @@ pub fn consider(fs: &Fs, source: &str, nest: usize, by_hand: bool) -> Result<Can
         return Err(format!("{} of its {} tests failed. {}", bad.len(), now.tests, bad.join(" ")));
     }
     let v = version(fs, &now.name);
+    let mut dropped = vec![];
     let old = if v == 0 { None } else {
         let src = program_of(fs, &now.name, v).ok_or("The installed version can't be read.")?;
         let u = load("installed.astc", &src, &no_files).map_err(|r| format!("The installed version doesn't pass this checker.\n{}", r.text()))?;
         let a = u.prog.agents.iter().find(|a| a.name == now.name).ok_or("The installed version can't be read.")?;
+        dropped = program::guarded(|| crate::guards::dropped(&u, &unit, &now.name)).unwrap_or_else(|| vec!["Astac couldn't compare what it checks first.".into()]);
         Some((v, powers(&u.prog, a), src))
     };
     let more = match &old {
         Some((_, p, _)) => now.more_than(p),
-        None => now.can(),
+        None => now.can().into_iter().chain(now.lookups()).collect(),
     };
     // The tests it already had are the person's. Passing its own new ones isn't enough.
     let held = old.as_ref().map(|(_, _, old)| match with_tests_of(source, old) {
         Err(r) => Held { fails: Some(r.problems.first().map(|d| d.msg.clone()).unwrap_or_default()), softer: program::Softer { changed: vec![], tests: vec![] } },
         Ok((u, softer)) => Held { fails: run_tests(&u.prog, nest + 1).into_iter().find_map(|r| r.problem.map(|d| format!("\"{}\": {}", r.name, d.msg))), softer },
     });
-    Ok(Candidate { source: source.to_string(), now, more, old, held })
+    Ok(Candidate { source: source.to_string(), now, more, old, held, dropped })
 }
 
 /// A person installs an agent themselves.
@@ -273,12 +294,12 @@ impl<'p> Runtime<'p> {
         format!(".astac/notes/{}{}/{}.txt", pre, if self.lead.is_empty() { "program" } else { &self.lead }, self.agent.as_deref().unwrap_or("program"))
     }
 
-    fn notes(&self) -> Vec<(String, String)> {
-        self.fs.read(&self.notes_file()).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).map(|(a, b)| (unpack(a), unpack(b))).collect()
+    fn notes(&self) -> Vec<(String, String, From)> {
+        self.fs.read(&self.notes_file()).unwrap_or_default().lines().filter_map(note).collect()
     }
 
-    fn save_notes(&mut self, n: &[(String, String)], span: Span) -> R<()> {
-        let s: String = n.iter().map(|(a, b)| format!("{}\t{}\n", pack(a), pack(b))).collect();
+    fn save_notes(&mut self, n: &[(String, String, From)], span: Span) -> R<()> {
+        let s: String = n.iter().map(|(a, b, f)| format!("{}\t{}{}\n", pack(a), pack(b), if f.own() { String::new() } else { format!("\t{}", pack(&f.keep())) })).collect();
         if s.len() > MAX_NOTES {
             return fail("This agent's notes are full. It has to forget something first.", span);
         }
@@ -318,7 +339,7 @@ impl<'p> Runtime<'p> {
             if !self.trial {
                 new_budget();
             }
-            self.charge(args.first().map(|a| text(0).len().min(MAX_PROGRAM) * 4 + matches!(a, Val::Text(_)) as usize).unwrap_or(0), span)?;
+            self.charge(args.first().map(|a| text(0).len().min(MAX_PROGRAM) * 4 + matches!(a, Val::Text(_, _)) as usize).unwrap_or(0), span)?;
         }
         let miss = |m: String| Ctrl::Miss(Diag::new(m, span));
         let io = |e: std::io::Error| Ctrl::Miss(Diag::new(format!("That didn't work: {}.", e.to_string().to_lowercase()), span));
@@ -326,21 +347,22 @@ impl<'p> Runtime<'p> {
             ("memory", "save") if self.read_declined > 0 => return fail("This agent has read what a person said no to, and that's only for this run, so it can't write notes now. Save them before it looks.", span),
             ("memory", "save") => {
                 let mut n = self.notes();
-                n.retain(|(k, _)| *k != text(0));
-                n.push((text(0), text(1)));
+                n.retain(|(k, ..)| *k != text(0));
+                // A note remembers where its words came from.
+                n.push((text(0), text(1), args[1].from().and(&args[0].from())));
                 self.save_notes(&n, span)?;
                 self.receipt(&action, format!("\"{}\"", short(&text(0))), status);
                 Val::Nothing
             }
             ("memory", "read") => {
-                let v = self.notes().into_iter().find(|(k, _)| *k == text(0)).map(|x| x.1).ok_or_else(|| miss(format!("There's no note called \"{}\".", short(&text(0)))))?;
+                let v = self.notes().into_iter().find(|(k, ..)| *k == text(0)).map(|x| t(x.1).also(&x.2)).ok_or_else(|| miss(format!("There's no note called \"{}\".", short(&text(0)))))?;
                 self.receipt(&action, format!("\"{}\"", short(&text(0))), status);
-                t(v)
+                v
             }
-            ("memory", "names") => texts(&self.notes().into_iter().map(|x| x.0).collect::<Vec<_>>()),
+            ("memory", "names") => Val::List(self.notes().into_iter().map(|x| t(x.0).also(&x.2)).collect()),
             ("memory", "forget") => {
                 let mut n = self.notes();
-                n.retain(|(k, _)| *k != text(0));
+                n.retain(|(k, ..)| *k != text(0));
                 self.save_notes(&n, span)?;
                 self.receipt(&action, format!("\"{}\"", short(&text(0))), status);
                 Val::Nothing
@@ -363,7 +385,7 @@ impl<'p> Runtime<'p> {
             ("workshop", "test") => {
                 let (ok, passed, failed, why) = self.try_tests(&text(0));
                 self.receipt(&action, format!("{} passed, {} failed", passed, failed), status);
-                record("Tested", vec![("ok", Val::Bool(ok)), ("passed", Val::Int(passed as i64)), ("failed", Val::Int(failed as i64)), ("text", t(why))])
+                record("Tested", vec![("ok", Val::Bool(ok)), ("passed", Val::Int(passed as i64, OWN)), ("failed", Val::Int(failed as i64, OWN)), ("text", t(why))])
             }
             ("workshop", "agents") => texts(&installed(&self.fs)),
             ("workshop", "program") => {
@@ -378,7 +400,7 @@ impl<'p> Runtime<'p> {
                 let mine = self.is_self(&n);
                 let s = self.fs.read(&format!("{}/receipts.txt", dir(&n))).unwrap_or_default();
                 let rs: Vec<Val> = s.lines().map(|l| {
-                    let mut f: Vec<&str> = l.split('\t').collect();
+                    let mut f: Vec<&str> = crate::seal::parts(l).0.split('\t').collect();
                     // Another agent's details can hold names, amounts and subjects it was never given.
                     // Where a program stopped is about the program, not about what was in the run.
                     let where_ = f.len() > 5 && f[5] == "Stopped" && f[4].strip_prefix("line ").is_some_and(|n| n.parse::<u32>().is_ok());
@@ -395,6 +417,14 @@ impl<'p> Runtime<'p> {
                 let v = self.rehearsals.pop_front().ok_or_else(|| miss("There are no kept runs here to try it on.".into()))?;
                 self.receipt(&action, text(1), status);
                 v
+            }
+            ("workshop", "dropped") => {
+                let n = self.known(&text(1)).ok_or_else(|| miss(format!("There's no installed agent called {}.", short(&text(1)))))?;
+                let was = program_of(&self.fs, &n, version(&self.fs, &n)).and_then(|s| load("installed.astc", &s, &no_files).ok()).ok_or_else(|| miss("That program can't be read.".into()))?;
+                let now = load("program.astc", &text(0), &finder(&self.fs)).map_err(|_| miss("This program doesn't pass the checker.".into()))?;
+                let v = program::guarded(|| crate::guards::dropped(&was, &now, &n)).unwrap_or_default();
+                self.receipt(&action, format!("{}: {}", n, v.len()), status);
+                texts(&v)
             }
             ("workshop", "declined") => {
                 let n = self.known(&text(0)).ok_or_else(|| miss(format!("There's no installed agent called {}.", short(&text(0)))))?;
@@ -521,11 +551,11 @@ impl<'p> Runtime<'p> {
             self.waiting_who = Some("LobstackOS".into());
             self.waiting_acts = vec![];
             self.waiting_all = true;
-            let y = self.ask_live(&q, span)?;
+            let y = self.ask_live(&q, span)?.0;
             self.waiting = None;
             y
         } else {
-            self.put("LobstackOS", &q, vec![])
+            self.put("LobstackOS", &q, vec![]).0
         };
         if !yes {
             if self.waiting.is_some() {
@@ -573,14 +603,17 @@ impl<'p> Runtime<'p> {
                 }
                 self.app_answers.entry(text(0)).or_default().push_back(text(1));
             }
-            "declined" => self.refusals.push(record("DeclinedAction", vec![("day", t("2026-01-04")), ("question", t(text(0))), ("about", t(text(1)))])),
+            "declined" => self.refusals.push(record("DeclinedAction", vec![("day", t("2026-01-04")), ("question", t(text(0))), ("about", t(text(1))), ("why", t(""))])),
             "rehearsal" => {
-                let (Val::Int(b), Val::Int(w)) = (&args[0], &args[1]) else { unreachable!("checked") };
-                let n = |k: &'static str, x: i64| (k, Val::Int(x));
+                let (Val::Int(b, _), Val::Int(w, _)) = (&args[0], &args[1]) else { unreachable!("checked") };
+                let n = |k: &'static str, x: i64| (k, Val::Int(x, OWN));
                 self.rehearsals.push_back(record("Rehearsal", vec![n("runs", b + w), n("same", 0), n("better", *b), n("worse", *w), n("different", 0), n("unknown", 0), ("text", t(text(2)))]));
             }
-            "data" => return Json::parse(&text(0)).map(Val::Data).ok_or(()).or_else(|_| fail("That isn't JSON.", span)),
-            "yes" | "no" => {
+            "data" => return Json::parse(&text(0)).map(|j| Val::Data(j, OWN)).ok_or(()).or_else(|_| fail("That isn't JSON.", span)),
+            "yes" | "no" | "no_because" => {
+                if op != "yes" {
+                    self.reasons.push_back(args.first().map(|a| cut(&a.to_string(), 500)).unwrap_or_default());
+                }
                 if let Approver::Answers(v) = &mut self.approver {
                     v.push(op == "yes");
                 }
@@ -596,7 +629,7 @@ impl<'p> Runtime<'p> {
             "remembered" => {
                 let f = format!(".astac/notes/{}/{}.txt", slug_name(&text(0)), slug_name(&text(0)));
                 let kept = self.fs.read(&f).unwrap_or_default();
-                let found = kept.lines().filter_map(|l| l.split_once('\t')).filter(|(k, _)| unpack(k) == text(1)).last().map(|(_, v)| unpack(v));
+                let found = kept.lines().filter_map(note).filter(|n| n.0 == text(1)).last().map(|n| n.1);
                 return found.map(t).ok_or_else(|| Ctrl::Miss(Diag::new(format!("{} has no note called \"{}\".", text(0), text(1)), span)));
             }
             "installed" => {
@@ -660,7 +693,8 @@ pub fn question(c: &Candidate, src: &str, who: &str, why: &str, read: usize) -> 
     };
     let built = p.built_with(c.old.as_ref().map(|o| &o.1)).map(|b| format!("\nIt's built with {}.", b)).unwrap_or_default();
     let runs = p.runs.as_ref().map(|r| format!(" It runs by itself {}.", r)).unwrap_or_default();
-    let mut held = String::new();
+    // First, because it's what a person would most want to know.
+    let mut held = if c.dropped.is_empty() { String::new() } else { format!("\nIt checks less than before:\n- {}", c.dropped.join("\n- ")) };
     if let Some(h) = &c.held {
         if let Some(f) = &h.fails {
             held.push_str(&format!("\nIt doesn't pass a test the version you have passes. {}", short(&one_line(f))));

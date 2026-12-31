@@ -23,9 +23,9 @@ pub struct Known {
 const WORDS: &[(&str, &str)] = &[
     ("agent", "A program with a name. `uses` says everything it can touch."),
     ("uses", "Everything this can touch. Anything that isn't here is refused before it runs."),
-    ("ask", "Asks a person. What can't be undone goes inside: `ask \"Send it?\" { mail.send!(…) } else { … }`. An `else` runs on a no."),
-    ("limit", "The most it may do in one run: `limit spend $100 per run`, or `limit model 10 per run`."),
-    ("sites", "The only websites it may open or send to."),
+    ("ask", "Asks a person. What can't be undone goes inside: `ask \"Send it?\" { mail.send!(…) } else { … }`. An `else` runs on a no, and `else why { … }` gets what they said with it. `ask each x in list \"…?\" { … }` puts a whole list on one card."),
+    ("limit", "The most it may do in one run: `limit spend $100 per run`, `limit model 10 per run`, or `limit asks 40 per run`, which is 20 without this line."),
+    ("sites", "The only websites it may open or send to. `with` says what it read may go in the address without asking: `sites \"wttr.in\" with \"cities.txt\"`."),
     ("runs", "When it starts by itself: `runs \"every weekday at 9:00\"`, or `runs \"when mail arrives\"`."),
     ("team", "Agents it can hand work to. None of them can touch more than it can."),
     ("helpers", "Agents outside this program it may give a job to, by name."),

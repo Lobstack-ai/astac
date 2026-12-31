@@ -86,9 +86,11 @@ async function go(id, run, journal, now) {
         did({ ask: at.ask, yes: false, rule: against.rule })
         continue
       }
-      const { person } = await ask({ show: { ask: at.ask, acts, all: at.all, stops: at.stops } })
+      // So is what in it came from outside the program: an email that names who gets paid. (Promise 2)
+      const { person, why } = await ask({ show: { ask: at.ask, acts, all: at.all, stops: at.stops, from: at.acts.flatMap((a) => a.from) } })
       if (person === "yes") yes = acts
-      did({ ask: at.ask, yes: person === "yes" })
+      // What they said with a no goes back to the program as they said it. (Promise 4)
+      did({ ask: at.ask, yes: person === "yes", ...(person !== "yes" && why ? { why } : {}) })
       continue
     }
     const act = at.want
@@ -101,7 +103,7 @@ async function go(id, run, journal, now) {
       const i = yes.findIndex((a) => same(a, act))
       if (i >= 0) yes.splice(i, 1)
       else {
-        const { person } = await ask({ show: { ask: at.words, acts: [act], all: true, stops: null } })
+        const { person } = await ask({ show: { ask: at.words, acts: [act], all: true, stops: null, from: at.from } })
         if (person !== "yes") {
           did({ ...act, denied: true })
           continue

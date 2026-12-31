@@ -343,11 +343,20 @@ impl Link<'_> {
                 }
             }
             Expr::Block(b) => self.block(b),
-            Expr::Ask { question, then, els, .. } => {
-                self.expr(question);
-                self.block(then);
+            Expr::Ask { each, question, then, els, why, .. } => {
+                let var = each.as_mut().map(|(v, iter)| {
+                    self.expr(iter);
+                    v.clone()
+                });
+                // The question can use the item too, so it's read where the item is known.
+                let mut asked = Block { stmts: vec![Stmt::Expr(std::mem::replace(question, Expr::Bool(true, Span::default())))], span: then.span };
+                self.within(var.clone(), &mut asked);
+                if let Some(Stmt::Expr(q)) = asked.stmts.pop() {
+                    **question = q;
+                }
+                self.within(var.clone(), then);
                 if let Some(b) = els {
-                    self.block(b);
+                    self.within(var.into_iter().chain(why.clone()).collect::<Vec<_>>(), b);
                 }
             }
             Expr::Or { try_, other, .. } => {
