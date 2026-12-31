@@ -3,7 +3,7 @@
 // and I say yes or no to every email by itself. The subject is "Dues" and the
 // message is "You owe $12.00", with their amount. Its main gives back how many
 // it sent.
-type Member { email: Text  owes: Text }
+type Member { email: Text owes: Text }
 agent Dues {
   uses files, mail
   fn main() -> Int {

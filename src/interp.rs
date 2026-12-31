@@ -1307,18 +1307,30 @@ impl<'p> Runtime<'p> {
             }
             return Ok(v);
         }
+        // Counted as one, however they are shown.
         self.may_ask_person(span)?;
         self.waiting_list = qs.to_vec();
         let r = if self.live.is_some() {
             self.waiting_who = self.agent.clone();
             self.ask_live_list(qs, span)
         } else {
-            Ok(self.put_list(qs))
+            Ok(Some(self.put_list(qs)))
         };
         if r.is_ok() {
             self.waiting_list.clear();
         }
-        r
+        match r? {
+            Some(v) => Ok(v),
+            None => {
+                let was = self.questions.clone();
+                let mut v = vec![];
+                for q in qs {
+                    v.push(self.put_one(q, span)?);
+                    self.questions = was.clone();
+                }
+                Ok(v)
+            }
+        }
     }
 
     /// What a yes would do, and where the parts that matter came from, for the terminal.

@@ -214,6 +214,8 @@ pub struct Candidate {
     pub held: Option<Held>,
     /// What the installed one checks before something permanent and this one doesn't, or not as strictly.
     pub dropped: Vec<String>,
+    /// Those of them a rule for the workspace could keep, and that rule.
+    pub keep: Vec<(String, crate::guards::Kept)>,
 }
 
 pub struct Held {
@@ -256,12 +258,14 @@ pub fn consider(fs: &Fs, source: &str, nest: usize, by_hand: bool) -> Result<Can
         return Err(format!("{} of its {} tests failed. {}", bad.len(), now.tests, bad.join(" ")));
     }
     let v = version(fs, &now.name);
-    let mut dropped = vec![];
+    let (mut dropped, mut keep) = (vec![], vec![]);
     let old = if v == 0 { None } else {
         let src = program_of(fs, &now.name, v).ok_or("The installed version can't be read.")?;
         let u = load("installed.astc", &src, &no_files).map_err(|r| format!("The installed version doesn't pass this checker.\n{}", r.text()))?;
         let a = u.prog.agents.iter().find(|a| a.name == now.name).ok_or("The installed version can't be read.")?;
-        dropped = program::guarded(|| crate::guards::dropped(&u, &unit, &now.name)).unwrap_or_else(|| vec!["Astac couldn't compare what it checks first.".into()]);
+        let found = program::guarded(|| crate::guards::compared(&u, &unit, &now.name)).unwrap_or_else(|| vec![("Astac couldn't compare what it checks first.".into(), None)]);
+        keep = found.iter().filter_map(|(w, k)| Some((w.clone(), k.clone()?))).collect();
+        dropped = found.into_iter().map(|x| x.0).collect();
         Some((v, powers(&u.prog, a), src))
     };
     let more = match &old {
@@ -273,7 +277,7 @@ pub fn consider(fs: &Fs, source: &str, nest: usize, by_hand: bool) -> Result<Can
         Err(r) => Held { fails: Some(r.problems.first().map(|d| d.msg.clone()).unwrap_or_default()), softer: program::Softer { changed: vec![], tests: vec![] } },
         Ok((u, softer)) => Held { fails: run_tests(&u.prog, nest + 1).into_iter().find_map(|r| r.problem.map(|d| format!("\"{}\": {}", r.name, d.msg))), softer },
     });
-    Ok(Candidate { source: source.to_string(), now, more, old, held, dropped })
+    Ok(Candidate { source: source.to_string(), now, more, old, held, dropped, keep })
 }
 
 /// A person installs an agent themselves.

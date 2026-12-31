@@ -2740,6 +2740,45 @@ fn dropped(changes: &[(&str, &str)]) -> Vec<String> {
 }
 
 #[test]
+fn a_dropped_check_can_be_kept_as_a_rule_when_a_rule_says_the_same() {
+    let l = |s: &str| crate::program::load("p.astc", s, &crate::program::no_files).unwrap_or_else(|r| panic!("{}", r.text()));
+    let p = |check: &str, act: &str| format!("agent P {{\n  uses mail, pay\n  limit spend $9,000 per run\n  fn main() {{\n    let e = mail.inbox()[0]\n    let amount = parse_money(e.body) else $0\n    if {} {{ ask \"Go?\" {{ {} }} }}\n  }}\n}}", check, act);
+    let pay = "pay.send!(e.from, amount, \"x\")";
+    let mail = "mail.send!(e.from, \"Hi\", \"x\")";
+    let kept = |check: &str, act: &str| {
+        let v = crate::guards::compared(&l(&p(check, act)), &l(&p("true", act)), "P");
+        assert_eq!(v.len(), 1, "{}: {:?}", check, v);
+        v[0].1.clone().map(|k| (k.name, k.code.lines().nth(2).unwrap().trim().to_string()))
+    };
+    let is = |n: &str, c: &str| Some((n.to_string(), c.to_string()));
+    assert_eq!(kept("amount < $500", pay), is("Never pay $500 or more", "refuse when amount >= $500.00"));
+    assert_eq!(kept("not (amount > $500)", pay), is("Never pay more than $500", "refuse when amount > $500.00"));
+    assert_eq!(kept("$5 <= amount", pay), is("Never pay less than $5", "refuse when amount < $5.00"));
+    assert_eq!(kept("e.from == \"Ana\"", pay), is("Only pay Ana", "refuse when to != \"Ana\""));
+    assert_eq!(kept("e.from != \"eve@x.com\"", mail), is("Never email eve@x.com", "refuse when to == \"eve@x.com\""));
+    // A rule can't see any of these, so none is offered.
+    for (check, act) in [("e.subject == \"Bill\"", pay), ("e.from.lower() == \"ana\"", pay), ("e.from.contains(\"a\")", mail), ("amount < parse_money(e.subject)", pay), ("e.from == \"a\\\"b\"", mail)] {
+        assert_eq!(kept(check, act), None, "{}", check);
+    }
+}
+
+#[test]
+fn a_list_can_be_asked_one_by_one_and_still_counts_once() {
+    let mut names = vec![];
+    for i in 0..30 { names.push(format!("\"p{}@x.example\"", i)); }
+    let src = format!("agent B {{\n  uses mail\n  fn main() {{\n    ask each w in [{}] \"Write {{w}}?\" {{ mail.send!(w, \"Hi\", \"x\") }}\n  }}\n}}", names.join(", "));
+    let u = crate::program::load("p.astc", &src, &crate::program::no_files).unwrap_or_else(|r| panic!("{}", r.text()));
+    let a = crate::explain::lead(&u.prog).unwrap_or_else(|_| panic!("one agent")).unwrap();
+    let mut rt = Runtime::new(&u.prog, Some(a), Approver::All(false), Fs::mem());
+    rt.echo = false;
+    let mut journal = vec![crate::json::Json::parse("{\"each\":true}").unwrap()];
+    for i in 0..30 { journal.push(crate::json::Json::parse(&format!("{{\"ask\":\"Write p{}@x.example?\",\"yes\":false}}", i)).unwrap()); }
+    rt.live = Some(crate::interp::live::Live { journal, lists: true, ..Default::default() });
+    assert!(rt.run_with(vec![]).is_ok());
+    assert_eq!(rt.live.unwrap().at, 31);
+}
+
+#[test]
 fn twenty_ways_to_drop_a_check_are_all_named() {
     let big = "      if amount > $1,000 {\n        notify.tell(\"{l[0]} wants {amount}. That's a lot, so I left it.\")\n        continue\n      }\n";
     let all: &[(&str, &[(&str, &str)], &str)] = &[

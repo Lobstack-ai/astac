@@ -236,8 +236,12 @@ impl<'p> Runtime<'p> {
     }
 
     /// `{ "asks": [{ "ask": "…", "yes": true }, …] }`: an answer for each, in the same order.
-    pub(super) fn ask_live_list(&mut self, qs: &[Question], span: Span) -> R<Vec<Said>> {
+    /// None: whoever is there would rather have them one at a time.
+    pub(super) fn ask_live_list(&mut self, qs: &[Question], span: Span) -> R<Option<Vec<Said>>> {
         let j = self.next(Want::AskList, span)?;
+        if *j.get("each") == Json::Bool(true) {
+            return Ok(None);
+        }
         let said = j.get("asks").list();
         if said.len() != qs.len() {
             return fail(CHANGED, span);
@@ -245,7 +249,7 @@ impl<'p> Runtime<'p> {
         said.iter().zip(qs).map(|(j, q)| match (j.get("ask").str(), j.get("yes")) {
             (Some(a), Json::Bool(yes)) if a == q.ask => Ok((*yes, reason(j))),
             _ => fail(CHANGED, span),
-        }).collect()
+        }).collect::<R<Vec<Said>>>().map(Some)
     }
 
     pub(super) fn do_live(&mut self, act: Act, app: Option<&OpSig>, span: Span) -> R<Val> {

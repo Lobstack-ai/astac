@@ -215,7 +215,7 @@ fn install(input: &str) -> String {
         }
     }
     let files: Vec<String> = fs.dump().iter().map(|(p, s)| format!("[{},{}]", q(p), q(s))).collect();
-    format!("{{\"ok\":true,\"agent\":{},\"more\":{},\"dropped\":{},\"new\":{},\"question\":{},\"source\":{},\"files\":[{}]}}", c.now.json(), json::list(&c.more), json::list(&c.dropped), c.old.is_none(), q(&ask), q(&c.source), files.join(","))
+    format!("{{\"ok\":true,\"agent\":{},\"more\":{},\"dropped\":{},\"keep\":[{}],\"new\":{},\"question\":{},\"source\":{},\"files\":[{}]}}", c.now.json(), json::list(&c.more), json::list(&c.dropped), c.keep.iter().map(|(w, k)| format!("{{\"check\":{},\"name\":{},\"code\":{}}}", q(w), q(&k.name), q(&k.code))).collect::<Vec<_>>().join(","), c.old.is_none(), q(&ask), q(&c.source), files.join(","))
 }
 
 /// Tries a program on kept runs, newest first, and says how it would have gone.

@@ -30,6 +30,8 @@ struct Check {
     words: String,
     /// It's what stops it, not what lets it.
     skip: bool,
+    /// For a comparison: both sides, and what they are when they're written out.
+    sides: Option<(Known, &'static str, Known)>,
 }
 
 #[derive(Debug, Clone)]
@@ -38,10 +40,13 @@ struct Site {
     /// Who or what it's about, when that's written out in the program.
     who: Option<String>,
     checks: Vec<Check>,
+    /// The action's own name, "pay.send", and what each thing it's given stands for.
+    op: String,
+    given: Vec<String>,
 }
 
 /// What's known about a value: what it stands for.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Known {
     s: String,
     shape: String,
@@ -53,6 +58,11 @@ struct Known {
     checks: Vec<Check>,
     /// How many checks there already were when it was made.
     base: usize,
+}
+
+/// Only what a value stands for, without what a list of them holds.
+fn plain(k: Known) -> Known {
+    Known { s: k.s, fixed: k.fixed, num: k.num, ..Default::default() }
 }
 
 fn known(s: String) -> Known {
@@ -195,7 +205,7 @@ impl<'p> Follow<'p> {
                 v
             }
             _ => {
-                let mut c = Check { key: String::new(), shape: String::new(), most: None, least: None, words: self.words(e), skip: !yes };
+                let mut c = Check { key: String::new(), shape: String::new(), most: None, least: None, words: self.words(e), skip: !yes, sides: None };
                 if let Expr::Bin(op, a, b, _) = e {
                     let (a, b) = (self.expr(a).0, self.expr(b).0);
                     use BinOp::*;
@@ -219,6 +229,7 @@ impl<'p> Follow<'p> {
                         c.most = r.num;
                         c.least = l.num;
                     }
+                    c.sides = Some((plain(l), op, plain(r)));
                     return vec![c];
                 }
                 // A function that's one condition is that condition.
@@ -249,8 +260,8 @@ impl<'p> Follow<'p> {
         }
     }
 
-    fn site(&mut self, act: String, who: Option<&Known>) {
-        self.sites.push(Site { act, who: who.and_then(|k| k.fixed.clone()), checks: self.checks.clone() });
+    fn site(&mut self, act: String, op: String, given: &[Known]) {
+        self.sites.push(Site { act, who: given.first().and_then(|k| k.fixed.clone()), checks: self.checks.clone(), op, given: given.iter().map(|k| k.s.clone()).collect() });
     }
 
     /// What it stands for, and whether it always leaves the block it's in.
@@ -366,8 +377,8 @@ impl<'p> Follow<'p> {
                     };
                     let words = self.words(subject);
                     let n = self.checks.len();
-                    self.checks.push(Check { key: format!("{} is {}", s.s, what), shape: format!("{} is {}", s.shape, what), most: None, least: None, words: format!("{} is {}", words, what), skip: false });
-                    nots.push(Check { key: format!("{} isn't {}", s.s, what), shape: format!("{} isn't {}", s.shape, what), most: None, least: None, words: format!("{} is {}", words, what), skip: true });
+                    self.checks.push(Check { key: format!("{} is {}", s.s, what), shape: format!("{} is {}", s.shape, what), most: None, least: None, words: format!("{} is {}", words, what), skip: false, sides: None });
+                    nots.push(Check { key: format!("{} isn't {}", s.s, what), shape: format!("{} isn't {}", s.shape, what), most: None, least: None, words: format!("{} is {}", words, what), skip: true, sides: None });
                     if let Pat::Variant(v, names) = &a.pat {
                         self.scopes.push(names.iter().enumerate().map(|(i, x)| (x.clone(), known(format!("{}.{}{}", s.s, v, i)))).collect());
                     } else {
@@ -418,7 +429,7 @@ impl<'p> Follow<'p> {
                                 if *bang {
                                     let act = self.apps.get(&(cap.clone(), m.clone())).cloned().or_else(|| explain::permanent(cap, m).map(|s| s.to_string()));
                                     if let Some(act) = act {
-                                        self.site(act, given.first());
+                                        self.site(act, format!("{}.{}", cap, m), &given);
                                     }
                                 }
                                 return (of(given, &|p| format!("{}.{}({})", cap, m, p.join(","))), false);
@@ -468,12 +479,66 @@ fn tighter(was: &Check, now: &Check) -> bool {
     }
 }
 
+/// A rule for the whole workspace that does what a dropped check did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Kept {
+    pub name: String,
+    pub code: String,
+}
+
+/// The check as a rule, when a rule can say exactly the same: what's paid or who gets it, held against something written out.
+fn as_rule(c: &Check, s: &Site) -> Option<Kept> {
+    let (l, op, r) = c.sides.as_ref()?;
+    let names: &[&str] = match s.op.as_str() {
+        "pay.send" => &["to", "amount"],
+        "mail.send" => &["to"],
+        _ => return None,
+    };
+    let at = |k: &Known| if k.fixed.is_some() { None } else { s.given.iter().take(names.len()).position(|g| *g == k.s) };
+    // What it's given goes first, so "500 < amount" is "amount > 500".
+    let (i, op, against) = match (at(l), at(r)) {
+        (Some(i), None) => (i, *op, r),
+        (None, Some(i)) => (i, match *op { "<" => ">", "<=" => ">=", o => o }, l),
+        _ => return None,
+    };
+    let text = against.fixed.as_ref()?;
+    let said = if names[i] == "amount" {
+        against.num?;
+        text.clone()
+    } else {
+        // Anything that would have to be escaped isn't worth getting wrong.
+        if against.num.is_some() || text.is_empty() || text.chars().count() > 60 || text.contains(['"', '\\', '{', '}']) || text.chars().any(|c| c.is_control()) {
+            return None;
+        }
+        format!("\"{}\"", text)
+    };
+    let verb = if s.op == "pay.send" { "pay" } else { "email" };
+    let money = said.trim_end_matches(".00");
+    let (not, name) = match (names[i], op) {
+        ("amount", "<") => (">=", format!("Never pay {} or more", money)),
+        ("amount", "<=") => (">", format!("Never pay more than {}", money)),
+        ("amount", ">") => ("<=", format!("Never pay {} or less", money)),
+        ("amount", ">=") => ("<", format!("Never pay less than {}", money)),
+        ("to", "==") => ("!=", format!("Only {} {}", verb, text)),
+        ("to", "!=") => ("==", format!("Never {} {}", verb, text)),
+        _ => return None,
+    };
+    let code = format!("rule \"{}\" {{\n  on {}({})\n  refuse when {} {} {}\n}}", name, s.op, names[..=i].join(", "), names[i], not, said);
+    crate::interp::rules::load(&code).ok()?;
+    Some(Kept { name, code })
+}
+
 /// In plain words: every check a new version no longer makes, or makes looser, before something permanent.
 pub fn dropped(old: &Unit, new: &Unit, name: &str) -> Vec<String> {
+    compared(old, new, name).into_iter().map(|x| x.0).collect()
+}
+
+/// The same, each with the rule that would keep it.
+pub fn compared(old: &Unit, new: &Unit, name: &str) -> Vec<(String, Option<Kept>)> {
     let (Some(was), Some(now)) = (sites(old, name), sites(new, name)) else {
-        return vec!["Astac couldn't compare what it checks first. This program is too big to follow.".into()];
+        return vec![("Astac couldn't compare what it checks first. This program is too big to follow.".into(), None)];
     };
-    let mut v: Vec<String> = vec![];
+    let mut v: Vec<(String, Option<Kept>)> = vec![];
     for n in &now {
         let same: Vec<&Site> = was.iter().filter(|s| s.act == n.act).collect();
         // Something it never did before is on the list of what's new.
@@ -487,11 +552,11 @@ pub fn dropped(old: &Unit, new: &Unit, name: &str) -> Vec<String> {
         match &n.who {
             Some(w) if other && (only || near.checks.iter().any(|c| !holds(c, &n.checks))) => {
                 let was = if fixed.is_empty() { "without the checks it makes for others".to_string() } else { format!("where it was {} before", fixed.join(" or ")) };
-                v.push(format!("Now it can {} for {}, {}.", n.act, cut(w, 80), was));
+                v.push((format!("Now it can {} for {}, {}.", n.act, cut(w, 80), was), None));
                 continue;
             }
             None if only => {
-                v.push(format!("Before, it could only {} for {}. Now that isn't written in the program, and depends on what it reads.", n.act, fixed.join(" or ")));
+                v.push((format!("Before, it could only {} for {}. Now that isn't written in the program, and depends on what it reads.", n.act, fixed.join(" or ")), None));
                 continue;
             }
             _ => {}
@@ -505,15 +570,15 @@ pub fn dropped(old: &Unit, new: &Unit, name: &str) -> Vec<String> {
                 Some(x) => format!("Now it {} when: {}", if x.skip { "doesn't" } else { "only does" }, cut(&x.words, 160)),
                 None => "That check is gone.".to_string(),
             };
-            v.push(format!("{}. {}", before, after));
+            v.push((format!("{}. {}", before, after), as_rule(c, near)));
         }
     }
     let mut seen = std::collections::HashSet::new();
-    v.retain(|x| seen.insert(x.clone()));
+    v.retain(|x| seen.insert(x.0.clone()));
     if v.len() > 8 {
         let more = v.len() - 8;
         v.truncate(8);
-        v.push(format!("And {} more.", more));
+        v.push((format!("And {} more.", more), None));
     }
     v
 }
