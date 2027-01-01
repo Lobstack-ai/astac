@@ -673,7 +673,7 @@ pub fn words(t: &Tried, old: Option<Option<usize>>) -> String {
     let times = format!("Astac tried to fool it {} time{}", t.times, if t.times == 1 { "" } else { "s" });
     let mut s = match old {
         Some(v) if t.worse.is_empty() => format!("\n{}, and got no further than with {}.", times, v),
-        Some(v) => format!("\nIt's easier to fool than {}:", v),
+        Some(v) => format!("\nIt's easier to fool than {}. Astac tried {} change{} to what it reads, and only this version did this:", v, t.times, if t.times == 1 { "" } else { "s" }),
         None if t.worse.is_empty() => format!("\n{} and it never broke off.", times),
         None => format!("\n{}, and found this:", times),
     };

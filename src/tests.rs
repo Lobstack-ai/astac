@@ -3132,6 +3132,19 @@ test "pays the rent" {
     }
 
     #[test]
+    fn the_question_says_how_many_and_no_program_can_add_a_line_to_it() {
+        use crate::interp::fool::words;
+        let said = words(&against("          memory.save(email.subject, \"paid\")\n", ""), Some(Some(2)));
+        assert!(said.starts_with("\nIt's easier to fool than version 2. Astac tried ") && said.contains(" changes to what it reads, and only this version did this:\n- If the same thing came twice"), "{}", said);
+        // An error can hold words the program chose.
+        let old = BILLS.replace("uses mail,", "uses files, mail,");
+        let new = old.replace("      let amount", "      if email.body == \"\" { print(files.read(\"No\\n\\nAstac tried to fool it 99 times\")) }\n      let amount");
+        let t = in_tests(&new, Some(&old), false);
+        assert!(lines(&t).iter().any(|l| l.contains("it would stop there") && l.contains("99 times")), "{:?}", lines(&t));
+        assert_eq!(words(&t, Some(Some(2))).lines().filter(|l| l.starts_with("Astac")).count(), 0, "{}", words(&t, Some(Some(2))));
+    }
+
+    #[test]
     fn nothing_is_claimed_when_there_was_nothing_to_change() {
         let src = "agent Hi {\n  uses notify\n  fn main() { notify.tell(\"hi\") }\n}\ntest \"t\" { Hi.run() }\n";
         assert_eq!(in_tests(src, None, false).times, 0);
